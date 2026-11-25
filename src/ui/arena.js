@@ -6,27 +6,31 @@ import { MODULE } from '../core/constants.js';
 import { ctx } from '../core/context.js';
 import { settings } from '../core/settings.js';
 import { snapshot, undo } from '../engine/state.js';
-import { playerAction, defend, runPlan, startPlayerTurn, endTurn, setReview, editCombatant, addManualCondition, removeManualCondition } from '../engine/turns.js';
+import { playerAction, defend, runPlan, startPlayerTurn, endTurn, setReview, editCombatant, addManualCondition, removeManualCondition, finishOff } from '../engine/turns.js';
 import { validateReview } from '../engine/validate.js';
 import { parseReply } from '../llm/parse.js';
-import { buildPrompt, DEFAULT_SYSTEM_PROMPT } from '../llm/prompt.js';
+import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePrompt, parseFinale } from '../llm/prompt.js';
 import { askLlm } from '../llm/call.js';
-import { insertIntoInput } from '../bridge/rolldice.js';
+import { insertIntoInput, sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
 import { normalizeForm } from './views/player.js';
+import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised } from '../engine/narrative.js';
+import { attrName, attrRoll } from '../engine/effects.js';
+import { packOf } from '../engine/system.js';
+import { holdDeaths, dropDeaths } from './deaths.js';
 import { headerView } from './views/header.js';
 import { transcriptView } from './views/transcript.js';
 import { rosterView } from './views/roster.js';
 import { turnPanelView } from './views/turnPanel.js';
 import { esc } from '../core/text.js';
-import { debugOn, newDebugEntry, connectionInfo, clearDebug, debugEntries, lastDebugEntry, entryText } from '../core/debug.js';
+import { debugOn, newDebugEntry, connectionInfo, clearDebug, debugEntries, lastDebugEntry, entryText, rollLog, rollStats, clearRolls } from '../core/debug.js';
 
 let st = null;
 let root = null;
 let ui = freshUi();
 
 function freshUi() {
-    return { editTr: null, manual: false, error: '', form: {}, def: { mod: 0, retreat: false }, dbgOpen: {} };
+    return { editTr: null, manual: false, error: '', form: {}, def: { mod: 0, retreat: false }, dbgOpen: {}, check: null, judging: false, judgeError: '' };
 }
 
 export const isOpen = () => !!root;
@@ -91,6 +95,39 @@ function render() {
         </div>
       </div>`;
     [...root.querySelectorAll('.gc-transcript, .gc-turn')].forEach((el, i) => { if (scrollers[i] !== undefined) el.scrollTop = scrollers[i]; });
+    if (st.phase === 'over' && !st.finale) queueMicrotask(runFinale);
+}
+
+/**
+ * The fight just ended: keep the final turn's results (ally actions, the deciding blow) in the transcript,
+ * then one closing LLM call narrates that last exchange and recaps the fight for the summary.
+ */
+async function runFinale() {
+    const mine = st;
+    if (!mine || mine.phase !== 'over' || mine.finale) return;
+    if (!mine.finaleTurn) {
+        mine.finaleTurn = mine.turnLog.slice();
+        if (mine.finaleTurn.length) mine.transcript.push({ who: 'engine', text: mine.finaleTurn.join('\n') });
+    }
+    mine.finale = { status: 'pending', narration: '', recap: '', error: '' };
+    persist(); render();
+    let dbg = null;
+    try {
+        const prompt = buildFinalePrompt(mine);
+        if (debugOn()) {
+            let connection = {};
+            try { connection = connectionInfo(); } catch (e) { connection = { error: e?.message || String(e) }; }
+            dbg = newDebugEntry({ purpose: 'closing narration (fight over)', systemPromptSource: 'built-in', systemPrompt: FINALE_SYSTEM_PROMPT, prompt, connection, pending: true });
+        }
+        const out = parseFinale(await askLlm(prompt, FINALE_SYSTEM_PROMPT, dbg));
+        Object.assign(mine.finale, { status: 'done', ...out });
+        if (out.narration) mine.transcript.push({ who: 'narrator', text: out.narration });
+    } catch (e) {
+        Object.assign(mine.finale, { status: 'error', error: e?.message || String(e) });
+    } finally {
+        if (dbg) dbg.pending = false;
+    }
+    if (st === mine) { persist(); render(); }
 }
 
 /** Apply an engine change with an undo point, then save and redraw. */
@@ -173,6 +210,18 @@ async function onClick(e) {
             return;
         }
         case 'end': return endCombat();
+        case 'finish': {
+            const by = st.combatants.find(c => c.controller === 'user' && c.status === 'ok')?.id || null;
+            change(s => { finishOff(s, d.id, by); if (s.finaleTurn) s.transcript.push({ who: 'engine', text: s.turnLog.at(-1) }); });
+            return;
+        }
+        case 'fin-again': {
+            // drop the old closing narration from the transcript, then ask again
+            const old = st.finale?.narration;
+            if (old) { const i = st.transcript.map(t => t.text).lastIndexOf(old); if (i >= 0) st.transcript.splice(i, 1); }
+            st.finale = null;
+            return runFinale();
+        }
         case 'next':
             change(s => endTurn(s));
             if (st.phase === 'thinking') ask();
@@ -186,6 +235,8 @@ async function onClick(e) {
         case 'dbg-copy': return copyDebug();
         case 'dbg-download': return downloadDebug();
         case 'dbg-clear': clearDebug(); return render();
+        case 'dbg-clear-rolls': clearRolls(); return render();
+        case 'dbg-copy-rolls': return copyText(JSON.stringify({ stats: rollStats(), rolls: rollLog() }, null, 2));
         case 'reparse': {
             const raw = root.querySelector('[data-rv="raw"]')?.value || '';
             ui.error = '';
@@ -223,6 +274,24 @@ async function onClick(e) {
             st.review.reactions.push({ uid: `r${Date.now()}`, actor: actor?.id || '', trigger: 'if_attacked', value: null, action: 'dodge', arg: '', target: null, off: false, raw: '' });
             return revalidate();
         }
+        case 'nar-check': {
+            const f = normalizeForm(st, ui.form);
+            const text = root.querySelector('[data-form="text"]')?.value ?? f.text ?? '';
+            ui.form = { ...f, text };
+            ui.check = proposeCheck(st, f.actor, f.target || null, text);
+            ui.judgeError = '';
+            return render();
+        }
+        case 'nar-cancel': ui.check = null; ui.judgeError = ''; return render();
+        case 'nar-judge': return judgeCheck();
+        case 'nar-roll': {
+            const ck = ui.check;
+            if (!ck || ck.blocked) return;
+            change(s => narrativeAction(s, ck));
+            ui.check = null;
+            ui.form = { ...ui.form, text: '' };
+            return render();
+        }
         case 'do': {
             const f = normalizeForm(st, ui.form);
             change(s => playerAction(s, { actor: f.actor, action: f.action, target: f.target || null, weapon: f.weapon || null, yards: Number(f.yards) || null, mod: Number(f.mod) || 0 }));
@@ -259,13 +328,84 @@ async function onClick(e) {
     }
 }
 
+/** Ask the LLM which roll and modifier fit the free-form action. The engine clamps it and still rolls. */
+async function judgeCheck() {
+    const mine = st;
+    const ck = ui.check;
+    if (!ck || ui.judging) return;
+    ui.judging = true; ui.judgeError = '';
+    render();
+    let dbg = null;
+    try {
+        const prompt = judgePrompt(mine, ck);
+        const systemPrompt = 'You are a fair, experienced tabletop game master. Use common-sense rulings. Reply only in the requested format.';
+        if (debugOn()) {
+            let connection = {};
+            try { connection = connectionInfo(); } catch (e) { connection = { error: e?.message || String(e) }; }
+            dbg = newDebugEntry({ purpose: `judge free-form action: ${ck.text}`, systemPromptSource: 'built-in', systemPrompt, prompt, connection, pending: true });
+        }
+        const reply = await askLlm(prompt, systemPrompt, dbg);
+        if (st !== mine || ui.check !== ck) return;
+        ui.check = applyJudgement(mine, ck, parseJudgement(reply));
+    } catch (e) {
+        ui.judgeError = `The LLM couldn't judge it: ${e?.message || e}. The engine's check still stands.`;
+    } finally {
+        if (dbg) dbg.pending = false;
+        ui.judging = false;
+        render();
+    }
+}
+
+/** Edits to the free-form check card. */
+function onCheckChange(el, key, val) {
+    const ck = ui.check;
+    if (!ck) return;
+    const i = Number(el.dataset.i);
+    const keep = ck.mods.filter(m => m.free);
+    const redo = (intent, mode, weapon) => {
+        const roll = ck.roll;
+        ui.check = proposeCheck(st, ck.actor, ck.target, ck.text, intent, mode, weapon);
+        ui.check.mods.push(...keep);
+        if (mode === ck.mode && roll) ui.check.roll = roll; // keep a roll the user picked
+    };
+    const a = st.combatants.find(c => c.id === ck.actor);
+    if (key === 'intent') redo(val, ck.mode);
+    else if (key === 'mode') redo(val === 'attack' ? 'improvised' : (ck.intent === 'improvised' ? 'other' : ck.intent), val);
+    else if (['object', 'thrown', 'size', 'dtype', 'dn', 'dadd'].includes(key) && ck.weapon && a) {
+        const w = { ...ck.weapon, n: ck.weapon.damage.n, add: ck.weapon.damage.add };
+        if (key === 'object') w.object = String(val).trim() || 'object';
+        if (key === 'thrown') w.ranged = val === 'yes';
+        if (key === 'size') { w.size = val; delete w.n; delete w.add; } // new size: damage from the table again
+        if (key === 'dtype') w.type = val;
+        if (key === 'dn') w.n = Number(val);
+        if (key === 'dadd') w.add = Number(val);
+        redo('improvised', 'attack', buildImprovised(a, w));
+    } else if (key === 'roll') {
+        const a = st.combatants.find(c => c.id === ck.actor);
+        const opt = a && rollOptions(a, st).find(o => o.name === val);
+        if (opt) ck.roll = opt;
+    } else if (key === 'resist') {
+        const t = st.combatants.find(c => c.id === ck.target);
+        ck.resist = val && t ? { name: attrName(t, val, packOf(st)), value: attrRoll(st, t, val), role: val } : null;
+    } else if (key === 'effect') ck.effect = val;
+    else if (key === 'mod-on' && ck.mods[i]) ck.mods[i].on = !!val;
+    else if (key === 'mod-val' && ck.mods[i]) ck.mods[i].value = Math.trunc(Number(val) || 0);
+    else if (key === 'free') {
+        ck.mods = ck.mods.filter(m => !m.user);
+        const n = Math.trunc(Number(val) || 0);
+        if (n) ck.mods.push({ label: 'Your own modifier', value: n, on: true, free: true, user: true });
+    }
+    render();
+}
+
 function onToggle(e) {
     const key = e.target?.dataset?.dbg;
     if (key) ui.dbgOpen[key] = e.target.open;
 }
 
-async function copyDebug() {
-    const text = entryText(lastDebugEntry());
+async function copyDebug() { return copyText(entryText(lastDebugEntry())); }
+
+async function copyText(text) {
     try {
         await navigator.clipboard.writeText(text);
         toastr.success?.('Debug info copied.', 'Combat Mode');
@@ -292,7 +432,20 @@ function onChange(e) {
     const el = e.target;
     const d = el.dataset;
     const val = el.type === 'checkbox' ? el.checked : el.value;
-    if (d.form) { ui.form = { ...normalizeForm(st, ui.form), [d.form]: val }; return render(); }
+    if (d.chk) return onCheckChange(el, d.chk, val);
+    if (d.fin && st.finale) {
+        const old = st.finale[d.fin];
+        st.finale[d.fin] = val;
+        if (d.fin === 'narration' && old) { const i = st.transcript.map(t => t.text).lastIndexOf(old); if (i >= 0) st.transcript[i].text = val; }
+        persist();
+        return;
+    }
+    if (d.form === 'text') { ui.form = { ...ui.form, text: val }; return; }
+    if (d.form) {
+        ui.form = { ...normalizeForm(st, ui.form), [d.form]: val };
+        if (['actor', 'target', 'action'].includes(d.form)) ui.check = null; // the check was for another actor / target
+        return render();
+    }
     if (d.def) { ui.def[d.def] = val; return; }
     if (d.roster) { change(s => editCombatant(s, d.roster, d.f, val)); return; }
     if (d.rv === 'narr') { st.review.narration = val; persist(); return; }
@@ -314,11 +467,11 @@ async function endCombat() {
     const html = `
       <div class="gc-end">
         <h3>End combat</h3>
-        <p>The main chat unlocks. Want to add a summary of the fight to your message box? You can edit it here first.</p>
+        <p>The main chat unlocks. Send a summary of the fight to the chat as your message? You can edit it here first.</p>
         <textarea id="gc_summary" class="text_pole" rows="8">${esc(summary)}</textarea>
       </div>`;
     const popup = new c.Popup(html, c.POPUP_TYPE.CONFIRM, '', {
-        okButton: 'End & add summary', cancelButton: 'Keep fighting',
+        okButton: 'End & send summary', cancelButton: 'Keep fighting',
         customButtons: [{ text: 'End without summary', result: 2 }],
     });
     const showing = popup.show();
@@ -329,6 +482,16 @@ async function endCombat() {
     if (result !== c.POPUP_RESULT.AFFIRMATIVE && result !== 2) return;
     delete c.chatMetadata[MODULE];
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
+    // the dead leave NPC Book's scene when this summary is sent (see deaths.js); without a summary nobody does
+    if (result === c.POPUP_RESULT.AFFIRMATIVE) holdDeaths(st.combatants); else dropDeaths();
     closeArena({ save: false });
-    if (result === c.POPUP_RESULT.AFFIRMATIVE) insertIntoInput(latest);
+    if (result !== c.POPUP_RESULT.AFFIRMATIVE) return;
+    // sent for you: the dead leave the scene on this message (deaths.js), and the LLM answers it
+    try {
+        if (!(await sendAsUser(latest))) { insertIntoInput(latest); toastr.info('Could not send it for you: the summary is in your message box.', 'Combat Mode'); }
+    } catch (e) {
+        console.error('[Combat Mode] sending the summary failed', e);
+        insertIntoInput(latest);
+        toastr.warning('Sending the summary failed: it is in your message box.', 'Combat Mode');
+    }
 }

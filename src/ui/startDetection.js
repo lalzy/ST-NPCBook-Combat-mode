@@ -4,6 +4,7 @@ import { settings } from '../core/settings.js';
 import { openSetup } from './setup.js';
 import { isOpen, openArena } from './arena.js';
 import { getCard } from '../bestiary/store.js';
+import { npcId } from '../engine/combatants.js';
 
 const TITLE = 'Combat Mode';
 const escRx = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -44,9 +45,9 @@ export function sceneText(text, tag) {
     return out.replace(/<npcs>[\s\S]*?<\/npcs>/gi, '').trim().slice(-600);
 }
 
-/** Is a Roll Dice character (key = NPC Book id) an enemy in the scene, or a Bestiary card? */
+/** Is a Roll Dice character (its key holds the NPC Book id) an enemy in the scene, or a Bestiary card? */
 export function isEnemyCharacter(ch) {
-    const key = ch?.key;
+    const key = npcId(ch);
     if (!key || key === 'user') return false;
     const api = window.NPCBook;
     try { if (api?.isEnemy) return !!api.isEnemy(key); } catch { /* older NPC Book */ }

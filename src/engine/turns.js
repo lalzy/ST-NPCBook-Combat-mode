@@ -2,7 +2,7 @@
  * Turn flow. The user always drives it:
  *   player ─Next turn→ thinking ─LLM→ review ─Run plan→ running ─(defenses)→ enemyDone ─Next turn→ thinking → review ─Start your turn→ player …
  */
-import { byId, log, active } from './state.js';
+import { byId, log, active, helpless, downThreshold } from './state.js';
 import { enqueue, runQueue, finishDefense, checkOver, rearmReactions, afterHpChange } from './resolve.js';
 import { tickConditions, addCondition, removeCondition, conditionText } from './effects.js';
 
@@ -71,6 +71,18 @@ export function endTurn(st) {
     return true;
 }
 
+/** A finishing blow on a helpless foe (down, bound, surrendered): it dies. Works during the player's turn and after the fight. */
+export function finishOff(st, id, by = null) {
+    const t = byId(st, id);
+    if (!helpless(t)) return false;
+    const was = t.status;
+    t.status = 'dead';
+    log(st, `${by ? `${by} finishes off` : 'Finishing blow:'} ${t.id} (${was}) · ${t.id} is dead`);
+    if (by) { const a = byId(st, by); if (a) a.acted = true; }
+    checkOver(st);
+    return true;
+}
+
 /** Store the parsed LLM reply for review. */
 export function setReview(st, review) {
     st.review = review;
@@ -85,7 +97,7 @@ export function editCombatant(st, id, field, value) {
         const before = c.hp;
         c.hp = Math.trunc(Number(value) || 0);
         log(st, `(edit) ${c.id} HP ${before} → ${c.hp}`);
-        if (c.hp > st.rules.downAtHp && c.status === 'down') c.status = 'ok';
+        if (c.hp > downThreshold(st.rules, c) && c.status === 'down') c.status = 'ok';
         afterHpChange(st, c, before);
         runQueue(st);
     } else if (field === 'fp') {
@@ -96,7 +108,7 @@ export function editCombatant(st, id, field, value) {
         c.pos = Number(value) || 0;
         log(st, `(edit) ${c.id} position → ${c.pos} yd`);
     } else if (field === 'status') {
-        c.status = ['ok', 'down', 'fled', 'surrendered'].includes(value) ? value : c.status;
+        c.status = ['ok', 'down', 'dead', 'fled', 'surrendered', 'bound'].includes(value) ? value : c.status;
         log(st, `(edit) ${c.id} status → ${c.status}`);
     }
     if (st.phase === 'over' && c.status === 'ok') st.phase = st.next === 'enemy' ? 'enemyDone' : 'player';
@@ -132,6 +144,26 @@ function pushTranscript(st, rv) {
 
 export function stepText(s) {
     return [s.actor, s.action, s.target && `→ ${s.target}`, s.weapon && `with ${s.weapon}`, s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
+}
+
+const DEFENSE_VERB = { dodge: 'dodges', block: 'blocks', parry: 'parries', none: "doesn't defend" };
+const ACTION_VERB = { attack: 'attacks', cast: 'casts', move: 'moves closer', retreat: 'backs off', aim: 'takes aim', ready: 'readies', hold: 'holds its ground', flee: 'flees', surrender: 'surrenders' };
+
+/** A reaction in plain words: "Seraphina: when attacked, dodges." */
+export function reactionSentence(r, st) {
+    const who = (id) => { const c = id && st?.combatants?.find(x => x.id === id); return c ? (c.name === c.id || /#/.test(c.id) ? c.id : c.name) : id; };
+    const name = r.actor ? who(r.actor) : 'Nobody picked yet';
+    const other = r.target ? who(r.target) : null;
+    const when = {
+        if_attacked: `when ${other ? `${other} attacks` : 'attacked'}`,
+        if_retreats: `when ${other || 'an opponent'} backs away`,
+        if_approached: `when ${other || 'an opponent'} comes closer`,
+        if_ally_down: 'when one of its allies goes down',
+        if_hp_below: `when its HP drops below ${r.value ?? '?'}`,
+    }[r.trigger] || String(r.trigger || '?').replace(/_/g, ' ');
+    const verb = DEFENSE_VERB[r.action] || ACTION_VERB[r.action] || `${String(r.action || '?').replace(/_/g, ' ')}s`;
+    const detail = r.arg ? (DEFENSE_VERB[r.action] || r.action === 'attack' ? ` with ${r.arg}` : ` ${r.arg}`) : '';
+    return `${name}: ${when}, ${verb}${detail}.`;
 }
 
 export function reactionText(r) {

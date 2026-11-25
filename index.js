@@ -16,14 +16,17 @@ import { closeArena, isOpen } from './src/ui/arena.js';
 import { openSetup } from './src/ui/setup.js';
 import { initBestiary } from './src/bestiary/npcbook.js';
 import { openBestiary } from './src/bestiary/modal.js';
-import { debugEntries, lastDebugEntry, clearDebug } from './src/core/debug.js';
+import { debugEntries, lastDebugEntry, clearDebug, startRollLog, rollLog, rollStats, clearRolls } from './src/core/debug.js';
+import { watchDeaths } from './src/ui/deaths.js';
 
 (async function init() {
     if (typeof SillyTavern === 'undefined') return; // loaded outside ST (tests)
     settings();
+    startRollLog(); // records combat rolls while Debug is on
     mountSettingsPanel();
     mountWandButton();
     watchForStartTag();
+    watchDeaths(); // the dead leave NPC Book's scene when the combat summary is sent
     updateTagInstruction();
     initBestiary(); // Bestiary of enemies, inside NPC Book's window (needs NPC Book API 9+)
 
@@ -36,8 +39,7 @@ import { debugEntries, lastDebugEntry, clearDebug } from './src/core/debug.js';
         }
     });
 
-    window.CombatMode = { version: 2, open: startOrResume, setup: openSetup, openBestiary, debug: { entries: debugEntries, last: lastDebugEntry, clear: clearDebug } };
-    window.GurpsCombat = window.CombatMode; // old name, kept for anything that used it
+    window.CombatMode = { version: 2, open: startOrResume, setup: openSetup, openBestiary, debug: { entries: debugEntries, last: lastDebugEntry, clear: clearDebug, rolls: rollLog, rollStats, clearRolls } };
 
     const rd = await waitForRollDice();
     if (!rd) toastr.warning('Roll Dice isn\'t loaded. Combat Mode needs it for character sheets.', 'Combat Mode');

@@ -3,7 +3,7 @@ import { ctx } from '../core/context.js';
 import { openSetup } from './setup.js';
 import { openArena, isOpen } from './arena.js';
 
-const ID = 'gurps_combat_wand';
+const ID = 'combat_mode_wand';
 
 /** Resume the chat's saved fight, or set up a new one. */
 export function startOrResume() {

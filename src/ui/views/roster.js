@@ -3,7 +3,7 @@ import { options, icon } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';
 import { conditions, conditionText, effDr, effMove, STATS } from '../../engine/effects.js';
 
-const STATUSES = ['ok', 'down', 'fled', 'surrendered'];
+const STATUSES = ['ok', 'down', 'dead', 'fled', 'surrendered', 'bound'];
 
 export function rosterView(st) {
     const rows = st.combatants.map(c => {

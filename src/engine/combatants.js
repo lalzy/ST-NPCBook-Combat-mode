@@ -1,7 +1,14 @@
 import { norm, firstNumber } from '../core/text.js';
+import { ROLES, statNames } from './system.js';
 
 const RANGED_RX = /\b(bows?|crossbows?|slings?|guns?|pistols?|rifles?|muskets?|blasters?|thrown|throwing|javelins?|darts?|ranged|spit)\b/i;
-const DEF_RX = /\b(dodge|parry|block)\b/i;
+const DEFAULT_DEFENSES = ['dodge', 'parry', 'block'];
+const escRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Matches the defense names of the pack (active defenses); nothing when the pack has none. */
+const defenseRx = (pack) => {
+    const names = pack?.defense ? pack.defense.names : DEFAULT_DEFENSES;
+    return names.length ? new RegExp(`\\b(${names.map(escRx).join('|')})\\b`, 'i') : /(?!)/;
+};
 const WEAPON_GROUP_RX = /\b(attack|melee|ranged|weapon)/i;
 
 export function slug(s) {
@@ -39,7 +46,7 @@ export function linkDamage(attack, damages) {
     return best;
 }
 
-/** Hit points, Move, Basic Speed and DR from whatever fields the sheet source provides. */
+/** Hit points, Move, speed, DR and armor class from whatever fields the sheet source provides. */
 export function readStats(ch, rules) {
     const a = ch.attributes || ch.stats || {};
     return {
@@ -48,20 +55,40 @@ export function readStats(ch, rules) {
         speed: firstNumber(ch.speed, ch.basicSpeed, a.speed, a['Basic Speed']) ?? 0,
         dr: Math.max(0, Math.trunc(firstNumber(ch.dr, ch.DR, a.dr, a.DR) ?? 0)),
         fp: firstNumber(ch.fp, ch.FP, ch.maxFp, a.fp, a.FP) ?? 0,
+        ac: firstNumber(ch.ac, ch.AC, ch.armorClass, a.ac, a.AC) ?? null,
     };
 }
 
-/** Attributes for resistance rolls (ST DX IQ HT Will Per), from `attrs` or the matching rollables. */
+/** Every attribute on the sheet (`attrs`, plus rollables in the Attributes group), under the sheet's own names. */
 export function readAttrs(ch) {
     const out = {};
     const src = ch.attrs || ch.attributes || {};
+    for (const [k, v] of Object.entries(src)) if (Number.isFinite(Number(v)) && v !== null && v !== '') out[k] = Number(v);
     const rollables = Array.isArray(ch.rollables) ? ch.rollables : [];
-    for (const k of ['ST', 'DX', 'IQ', 'HT', 'Will', 'Per']) {
-        const r = rollables.find(x => String(x.name).toLowerCase() === k.toLowerCase());
-        const v = firstNumber(src[k], src[k.toLowerCase()], r?.target);
-        if (v !== undefined) out[k] = v;
+    for (const r of rollables) {
+        if (!/attribute/i.test(String(r.group || ''))) continue;
+        if (out[r.name] === undefined && Number.isFinite(Number(r.target))) out[r.name] = Number(r.target);
+    }
+    // older sources: only rollables named like an attribute
+    for (const names of Object.values(statNames())) {
+        for (const k of names) {
+            if (Object.keys(out).some(x => x.toLowerCase() === k.toLowerCase())) continue;
+            const r = rollables.find(x => String(x.name).toLowerCase() === k.toLowerCase());
+            if (r && Number.isFinite(Number(r.target))) out[k] = Number(r.target);
+        }
     }
     return out;
+}
+
+/** Each attribute role (strength, agility…) → { stats: score, statNames: the sheet's name for it }. */
+export function readRoles(attrs, pack) {
+    const names = statNames(pack);
+    const stats = {}, labels = {};
+    for (const role of ROLES) {
+        const key = names[role].map(n => Object.keys(attrs).find(k => k.toLowerCase() === n.toLowerCase())).find(Boolean);
+        if (key !== undefined) { stats[role] = attrs[key]; labels[role] = key; }
+    }
+    return { stats, statNames: labels };
 }
 
 const num = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
@@ -80,7 +107,7 @@ function attackOption(r, dmg, rules) {
         ranged,
         reach: ranged ? null : (num(r.reach) ?? parseReach(text) ?? 1),
         range: ranged ? (num(r.range) ?? parseRange(text) ?? rules.defaultRangedRange) : null,
-        damage: dmg ? { n: Number(dmg.n) || 1, add: Number(dmg.add) || 0, type: String(dmg.type || ''), mult: Number(dmg.mult) || 1 } : null,
+        damage: dmg ? { n: Number(dmg.n) || 1, sides: Number(dmg.sides) || 6, add: Number(dmg.add) || 0, type: String(dmg.type || ''), mult: Number(dmg.mult) || 1 } : null,
     };
     if (r.ability) {
         w.ability = String(r.ability);
@@ -92,14 +119,15 @@ function attackOption(r, dmg, rules) {
         w.resist = String(r.resist || '');
         if (['buff', 'debuff'].includes(w.fx)) { w.stat = String(r.stat || 'all'); w.mod = Number(r.mod) || 0; }
         if (['buff', 'debuff', 'stun'].includes(w.fx)) w.duration = Math.max(1, Number(r.duration) || (w.fx === 'stun' ? 1 : 3));
-        if (r.amount && Number.isFinite(Number(r.amount.n))) w.amount = { n: Number(r.amount.n), add: Number(r.amount.add) || 0 };
+        if (r.amount && Number.isFinite(Number(r.amount.n))) w.amount = { n: Number(r.amount.n), sides: Number(r.amount.sides) || 6, add: Number(r.amount.add) || 0 };
         if (r.effect) w.effect = String(r.effect);
     }
     return w;
 }
 
 /** Weapons and abilities (attack linked to damage), defenses and skills from a Roll Dice source character. */
-export function readSheet(ch, rules) {
+export function readSheet(ch, rules, pack = null) {
+    const DEF_RX = defenseRx(pack);
     const combat = Array.isArray(ch.combat) ? ch.combat : [];
     const rollables = Array.isArray(ch.rollables) ? ch.rollables : [];
     const damages = combat.filter(r => r && r.kind === 'damage');
@@ -136,18 +164,33 @@ export function readSheet(ch, rules) {
 }
 
 /**
+ * The NPC Book id of a Roll Dice character. Roll Dice prefixes each key with its source ("<source id>:<key>"),
+ * and the character-sheet source's key is the NPC Book instance id (or 'user').
+ */
+export function npcId(ch) {
+    const key = String(ch?.key ?? '');
+    const src = String(ch?.sourceId ?? '');
+    if (src && key.startsWith(`${src}:`)) return key.slice(src.length + 1);
+    const at = key.indexOf(':');
+    return at >= 0 ? key.slice(at + 1) : key;
+}
+
+/**
  * Build a combatant.
  * @param {object} ch Roll Dice source character
  * side is the team ('player' = your party and allies, 'enemy'); role says which part of it: 'party' | 'ally' | 'enemy'.
- * @param {{id:string, side:'player'|'enemy', role?:string, controller:'user'|'llm', pos:number, hp?:number, move?:number, dr?:number}} opts
+ * @param {{id:string, side:'player'|'enemy', role?:string, controller:'user'|'llm', pos:number, hp?:number, move?:number, dr?:number, ac?:number}} opts
+ * @param {object} [pack] the fight's game system pack (which defenses to read, attribute names)
  */
-export function buildCombatant(ch, opts, rules) {
+export function buildCombatant(ch, opts, rules, pack = null) {
     const stats = readStats(ch, rules);
-    const sheet = readSheet(ch, rules);
+    const sheet = readSheet(ch, rules, pack);
+    const attrs = readAttrs(ch);
     const hp = firstNumber(opts.hp) ?? stats.hp;
     return {
         id: opts.id,
         key: ch.key || '',
+        npcId: npcId(ch),
         name: String(ch.name || opts.id).replace(/ \(you\)$/, ''),
         side: opts.side,
         role: opts.role || (opts.side === 'enemy' ? 'enemy' : opts.controller === 'user' ? 'party' : 'ally'),
@@ -159,7 +202,9 @@ export function buildCombatant(ch, opts, rules) {
         dr: firstNumber(opts.dr) ?? stats.dr,
         fp: firstNumber(opts.fp) ?? stats.fp,
         maxFp: firstNumber(opts.fp) ?? stats.fp,
-        attrs: readAttrs(ch),
+        ac: firstNumber(opts.ac) ?? stats.ac,
+        attrs,
+        ...readRoles(attrs, pack),
         conditions: [],
         disarmed: [],
         pos: Number(opts.pos) || 0,

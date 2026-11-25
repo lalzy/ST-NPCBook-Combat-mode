@@ -1,5 +1,9 @@
 import { esc } from '../../core/text.js';
-import { debugOn, lastDebugEntry, debugEntries } from '../../core/debug.js';
+import { debugOn, lastDebugEntry, debugEntries, rollLog, rollStats, chance } from '../../core/debug.js';
+import { condMod, conditions, conditionText, attrValue, attrName, effDr, effMove } from '../../engine/effects.js';
+import { packOf, chanceOf, valueText, ROLES } from '../../engine/system.js';
+import { defenseNumber } from '../../engine/resolve.js';
+import { describeWeapon } from '../../engine/lookup.js';
 import { button, icon } from '../html.js';
 
 /** Best guesses at why a call failed, from the captured traffic. */
@@ -83,7 +87,10 @@ export function debugView(st, ui) {
         ${button('dbg-download', `${icon('download')} Save`, { cls: 'gc-btn-small', title: 'Download all logged calls as a JSON file', disabled: !e })}
         ${button('dbg-clear', `${icon('trash')} Clear`, { cls: 'gc-btn-small', disabled: !e })}
       </div>`;
-    if (!e) return `<section class="gc-debug">${head}<div class="gc-muted gc-small">No LLM call logged yet. Press Next turn or Ask again.</div>${section('parse', 'Parse (current reply)', parseBlock(st), ui)}</section>`;
+    const fightBlocks = `
+        ${section('sheets', `Combatants: full stat sheets (${st.combatants.length})`, sheetsBlock(st), ui)}
+        ${section('rolls', `Combat rolls: ${rollLog().length} logged, by combatant`, rollsBlock(ui), ui)}`;
+    if (!e) return `<section class="gc-debug">${head}<div class="gc-muted gc-small">No LLM call logged yet. Press Next turn or Ask again.</div>${section('parse', 'Parse (current reply)', parseBlock(st), ui)}${fightBlocks}</section>`;
 
     const status = e.pending ? `${icon('spinner fa-spin')} waiting for the reply…`
         : e.error ? `<span class="gc-warn-text">${icon('triangle-exclamation')} ${esc(e.error.message)}</span> <span class="gc-muted">(${esc(e.error.where || '')})</span>`
@@ -102,5 +109,51 @@ export function debugView(st, ui) {
         ${section('ret', 'Value returned by generateRaw', e.response ? pre(`type: ${e.response.type}\n\n${e.response.value}`) : '<div class="gc-muted gc-small">Nothing returned.</div>', ui)}
         ${e.error ? section('err', 'Error', pre(`${e.error.message}\n\n${e.error.stack || ''}`), ui) : ''}
         ${section('parse', 'Parse (current reply)', parseBlock(st), ui)}
+        ${fightBlocks}
       </section>`;
+}
+
+const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
+const pct = (x) => `${Math.round(x * 100)}%`;
+
+/** Everything the engine uses for each combatant, with condition modifiers applied. */
+function sheetsBlock(st) {
+    const p = packOf(st);
+    const sys = `Game system: ${p.name} · ${p.test === 'under' ? `${p.dice.count}d${p.dice.die} at or under the value` : `${p.dice.count}d${p.dice.die} + bonus vs ${p.labels.target}`} · ${p.defense.model === 'passive' ? `attacks vs ${p.defense.passiveName}` : `defense rolls (${p.defense.names.join(', ')})`} · armor ${p.armor === 'reduce' ? 'reduces damage' : `adds to ${p.defense.passiveName}`}`;
+    return pre(sys) + st.combatants.map(c => {
+        const mods = ['attack', 'defense', 'skill', 'resist'].map(k => [k, condMod(c, k)]).filter(([, v]) => v);
+        const dmod = condMod(c, 'defense');
+        const lines = [
+            `${c.id} (${c.name}) · side ${c.side}${c.role ? ` / ${c.role}` : ''} · played by ${c.controller === 'user' ? 'you' : 'the LLM'} · ${c.status}${c.acted ? ' · acted' : ''}`,
+            `HP ${c.hp}/${c.maxHp} · FP ${c.fp}/${c.maxFp} · Move ${c.move} (now ${effMove(c)}) · DR ${c.dr} (now ${effDr(c)})${p.defense.model === 'passive' ? ` · ${p.defense.passiveName} ${defenseNumber(st, c)}${Number.isFinite(Number(c.ac)) && c.ac !== null ? '' : ' (worked out)'}` : ''} · pos ${c.pos} yd${c.aimed ? ' · aimed' : ''}`,
+            `attributes: ${ROLES.map(r => `${attrName(c, r, p)} ${attrValue(c, r)}${c.stats?.[r] === undefined ? '*' : ''}`).join(' · ')}  (* = not on the sheet: from a skill of that name, or 10)`,
+            `condition modifiers: ${mods.length ? mods.map(([k, v]) => `${k} ${sgn(v)}`).join(', ') : 'none'}`,
+            `conditions: ${conditions(c).length ? conditions(c).map(conditionText).join(', ') : 'none'}`,
+            'weapons and abilities:',
+            ...(c.weapons.length ? c.weapons.map(w => `  ${w.name} · ${p.labels.value} ${valueText(st, w.skill)}${condMod(c, 'attack') ? ` (now ${valueText(st, w.skill + condMod(c, 'attack'))})` : ''} · ${describeWeapon(w)}${w.ability ? ` · fx ${w.fx || 'damage'}, aim ${w.aim || '?'}, use ${w.use || '?'}${w.resist ? `, resisted by ${w.resist}` : ''}` : ''}`) : ['  (none)']),
+            p.defense.model === 'passive' ? `defense: no defense rolls; attacks must reach ${p.defense.passiveName} ${defenseNumber(st, c)}` : `defenses: ${c.defenses.length ? c.defenses.map(d => `${d.name} ${d.value}${dmod ? ` (now ${d.value + dmod})` : ''} · succeeds ${pct(chanceOf(st, d.value + dmod))} of the time`).join('; ') : 'none (attacks always land)'}`,
+            `dropped weapons: ${(c.disarmed || []).map(x => x.weapon.name).join(', ') || 'none'}`,
+            `skills: ${(c.skills || []).map(k => `${k.name} ${k.value}`).join(', ') || 'none'}`,
+        ];
+        return pre(lines.join('\n'));
+    }).join('');
+}
+
+/** Every combat roll, grouped by combatant and kind, with how often it succeeded vs how often it should. */
+function rollsBlock(ui) {
+    const list = rollLog();
+    if (!list.length) return '<div class="gc-muted gc-small">No rolls yet. Rolls are recorded while Debug is on.</div>';
+    const rows = rollStats(list).map(g => {
+        const off = g.n >= 8 && Math.abs(g.ok - g.expected) > 2.5 * Math.sqrt(g.variance || 1);
+        return `<tr${off ? ' class="gc-debug-odd"' : ''}><td>${esc(g.who)}</td><td>${esc(g.kind)}</td><td class="gc-num-r">${g.n}</td><td class="gc-num-r">${g.ok} (${pct(g.ok / g.n)})</td><td class="gc-num-r">${g.expected.toFixed(1)} (${pct(g.expected / g.n)})</td><td class="gc-num-r">${g.longest} ${g.longestOk ? 'successes' : 'failures'}</td></tr>`;
+    }).join('');
+    const recent = list.slice(-200).map(r => `R${r.round} · ${r.who} ${r.what}: ${r.dice.join('+')}${r.test === 'over' && r.value ? `${r.value > 0 ? '+' : ''}${r.value}` : ''}=${r.total} vs ${r.vs ? `${r.vs} ` : ''}${r.target} → ${r.crit ? `critical ${r.crit}` : r.success ? `success by ${r.margin}` : `failure by ${-r.margin}`} (chance ${pct(Number.isFinite(r.chance) ? r.chance : chance(r.target))})`).join('\n');
+    return `
+      <div class="gc-muted gc-small">Expected = the sum of each roll's chance, worked out from the game system's dice. Rows far from expected over many rolls are marked.</div>
+      <div class="gc-debug-scroll"><table class="gc-debug-table">
+        <thead><tr><th>Who</th><th>Kind</th><th>Rolls</th><th>Succeeded</th><th>Expected</th><th>Longest run</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <div class="gc-row-end">${button('dbg-copy-rolls', `${icon('copy')} Copy all rolls`, { cls: 'gc-btn-small' })}${button('dbg-clear-rolls', `${icon('trash')} Clear rolls`, { cls: 'gc-btn-small' })}</div>
+      <div class="gc-sub">Last ${Math.min(200, list.length)} rolls</div>${pre(recent)}`;
 }

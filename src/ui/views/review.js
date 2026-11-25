@@ -2,6 +2,7 @@ import { esc } from '../../core/text.js';
 import { DEFENSES, TRIGGER_IDS } from '../../core/constants.js';
 import { allActionIds } from '../../engine/lookup.js';
 import { options, button, icon, flags } from '../html.js';
+import { reactionSentence } from '../../engine/turns.js';
 
 export function reviewView(st, ui) {
     const rv = st.review;
@@ -36,10 +37,12 @@ export function reviewView(st, ui) {
     const reactRow = (r) => {
         const err = r.flags?.some(f => f.level === 'error') && !r.off;
         const acts = [...DEFENSES, ...actions];
+        const who = [{ value: '', label: 'Who reacts?' }, ...llm.map(c => c.id), ...(r.actor && !llm.some(c => c.id === r.actor) ? [{ value: r.actor, label: `${r.actor} (yours)` }] : [])];
         return `
           <div class="gc-step${r.off ? ' gc-off' : ''}${err ? ' gc-err' : ''}">
+            <div class="gc-react-say">${esc(reactionSentence(r, st))}</div>
             <div class="gc-step-row">
-              <select class="text_pole" data-rv="react" data-uid="${r.uid}" data-f="actor" aria-label="Who reacts">${options([{ value: '', label: '?' }, ...llm.map(c => c.id)], r.actor)}</select>
+              <select class="text_pole" data-rv="react" data-uid="${r.uid}" data-f="actor" aria-label="Who reacts">${options(who, r.actor)}</select>
               <select class="text_pole" data-rv="react" data-uid="${r.uid}" data-f="trigger" aria-label="Trigger">${options(TRIGGER_IDS.map(t => ({ value: t, label: t.replace('if_', 'if ').replace('_', ' ') })), r.trigger)}</select>
               ${r.trigger === 'if_hp_below' ? `<input class="text_pole gc-yd" type="number" step="1" data-rv="react" data-uid="${r.uid}" data-f="value" value="${r.value ?? ''}" aria-label="HP threshold">` : ''}
               <span class="gc-muted">→</span>
@@ -48,7 +51,7 @@ export function reviewView(st, ui) {
               ${button('toggle', r.off ? 'Restore' : 'Remove', { cls: 'gc-btn-small', attrs: `data-kind="react" data-uid="${r.uid}"` })}
             </div>
             ${r.raw ? `<div class="gc-raw-line">“${esc(r.raw)}”</div>` : ''}
-            ${r.off ? '' : flags(r.flags, 'react', r.uid)}
+            ${r.off && !r.ownSide ? '' : flags(r.flags, 'react', r.uid)}
           </div>`;
     };
 
@@ -63,8 +66,9 @@ export function reviewView(st, ui) {
         ${rv.steps.map(stepRow).join('') || '<div class="gc-muted">No steps. The enemy side will do nothing.</div>'}
         ${button('add-step', `${icon('plus')} Add step`, { cls: 'gc-btn-small' })}`
         : (rv.steps.length ? `<div class="gc-flag gc-flag-warn">${icon('circle-info')} The reply had ${rv.steps.length} plan step(s), but it's your turn next, so they're ignored.</div>` : '')}
-      <div class="gc-sub">Reactions <span class="gc-muted">· used automatically during your next turn</span></div>
-      ${rv.reactions.map(reactRow).join('') || '<div class="gc-muted">No reactions. Attacked foes will use their best defense.</div>'}
+      <div class="gc-sub">Reactions</div>
+      <div class="gc-muted gc-small">Standing orders for the LLM's combatants (${esc(llm.map(c => c.id).join(', ') || 'none')}) during ${enemyNext ? 'the turn after this one' : 'your coming turn'}. The engine fires them by itself, without asking the LLM again: for example "when attacked, blocks with shield" or "when an opponent backs away, attacks". Your own characters never get reactions: when they're attacked, you pick the defense.</div>
+      ${rv.reactions.map(reactRow).join('') || '<div class="gc-muted">No reactions. The LLM\'s combatants will use their best defense when attacked.</div>'}
       ${button('add-react', `${icon('plus')} Add reaction`, { cls: 'gc-btn-small' })}
       ${rv.unparsed?.length ? `<div class="gc-flag gc-flag-warn">${icon('circle-info')} Lines not understood: ${rv.unparsed.map(l => `“${esc(l)}”`).join(', ')}</div>` : ''}
       <details class="gc-details"${ui.error || ui.manual ? ' open' : ''}>

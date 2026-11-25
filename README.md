@@ -1,10 +1,10 @@
 # Combat Mode (SillyTavern extension)
 
-A combat screen for use with the GURPS® system. Combat as its own mode. The main chat is the story; a fight runs on a separate screen with its own transcript and its own LLM calls. You press **Next turn** every time, so you can check and correct anything before it goes further.
+A generic combat screen. Game systems are rule packs of generic mechanics (Classic 3d6 roll-under and Generic d20 are built in). Combat as its own mode. The main chat is the story; a fight runs on a separate screen with its own transcript and its own LLM calls. You press **Next turn** every time, so you can check and correct anything before it goes further.
 
 ## Requirements
 
-- **Roll Dice v3+**: provides character sheets through its source registry (`window.RollDice.getCharacters()`).
+- **Roll Dice 1.2+ (API 4)**: provides character sheets through its source registry (`window.RollDice.getCharacters()`) and the game system packs every roll goes through (`window.RollDice.system`).
 - A sheet source registered with Roll Dice, e.g. **NPC Book Character Sheet**.
 
 ## The turn loop
@@ -16,7 +16,11 @@ A combat screen for use with the GURPS® system. Combat as its own mode. The mai
 5. **Run plan.** Steps run in order. An attack on you pauses for your defense; the steps after it run whatever the result.
 6. **Next turn** again: the LLM narrates the enemy turn and pre-plans reactions for yours.
 
-**Undo** works for every change. HP, position and status can be edited in the roster at any time. Transcript entries can be edited or deleted, which changes what the LLM sees. **End combat** offers an editable summary for your message box, and you decide whether to send it.
+**End of the fight.** When the last foe falls (or your side is out), the final turn's results, including ally actions and the deciding blow, are kept in the transcript. One closing LLM call then narrates that last exchange and writes a short recap of the whole fight. Both are shown on the *Combat over* panel, where you can edit them or ask again, and they go into the end-of-combat summary. If the call fails, the summary lists the final turn's results instead.
+
+**Down and dead.** At 0 HP or less a combatant is **down** (unconscious, out of the fight, can still be healed). It is **dead** at or below the rules pack's `deathAtHp` formula, for example `"-{HPMAX}"` (12 HP: -12). It ships empty: nobody dies from HP alone until you set it (see Rules pack). A foe that is down, bound or surrendered is helpless: on your turn, an attack on it lands with no roll and no defense, and the free-form "finish it off" kills it outright. After the fight, the *Combat over* panel lists foes still alive with a **Finish off** button. When you end combat, the dead are taken out of NPC Book's scene for good (needs NPC Book API 11; their cards stay in the NPC Library / Bestiary).
+
+**Undo** works for every change. HP, position and status can be edited in the roster at any time. Transcript entries can be edited or deleted, which changes what the LLM sees. **End combat** shows an editable summary. **End & send summary** sends it to the chat as your message and the LLM answers it; anyone who died leaves the scene on that message, so deleting that message undoes the death. **End without summary** sends nothing.
 
 The fight is saved in the chat's metadata, so reloading or switching chats and coming back resumes it.
 
@@ -57,9 +61,28 @@ NPC Book Character Sheet (1.2 and later) sheets have an **Abilities** section. E
 
 Bestiary enemies use the same NPC Book Character Sheet, so monsters get abilities the same way, from you or from the LLM.
 
+## Game system (Roll Dice)
+
+Every roll goes through the chat's **game system pack**, which lives in Roll Dice (Extensions → Roll Dice → Game system, or Extensions → Combat Mode → Game system for this chat). A fight keeps the pack it started with.
+
+| | Classic 3d6 | Generic d20 |
+|---|---|---|
+| Check | 3d6, at or under the skill | 1d20 + bonus, meet or beat the target (DC 15 by default) |
+| Criticals | none (add them in a custom pack) | a natural 20 hits and doubles the damage dice, a natural 1 misses |
+| Defense | the defender rolls dodge / parry / block | none: the attack must reach the target's AC (sheet `ac`, else 10 + agility modifier + armor) |
+| Armor | DR subtracts from damage | adds to AC, doesn't soak |
+| Damage | weapon dice × the sheet's wound multiplier | weapon dice + strength (melee) or agility (ranged) modifier |
+| Attributes | rolled as they are | rolled as a modifier, (score − 10) / 2 |
+| Free-form caps | situation ±6, LLM ±4 | situation ±5, LLM ±4 |
+| Check difficulty | easy +3, hard −3 | DC 10 easy, 15 normal, 20 hard |
+
+A pack also names attributes by role (strength, agility, mind, health, will, perception) and lists the sheet names for each (Strength/Str, Agility/Agi/Dexterity/Dex, Mind/Intellect/Int, Health/Body/Constitution/Con, Will/Resolve, Perception/Awareness). Sheets that use other names: add them to `stats` in a custom pack. Custom packs are JSON in Roll Dice's settings.
+
+**Down and death** are not part of a game system: they are formulas in the Combat rules pack (`downAtHp`, `deathAtHp`).
+
 ## Rules pack (Extensions → Combat Mode)
 
-The extension ships **generic mechanics only**: turns, one-line range and movement, 3d6 roll-under checks, damage minus DR times the sheet's multiplier, and HP. Book-specific data is for each user to fill in from their own copy:
+The extension ships **generic mechanics only**: turns, one-line range and movement, checks through the game system pack, damage, and HP. Book-specific data is for each user to fill in from their own copy:
 
 ```json
 {
@@ -69,17 +92,38 @@ The extension ships **generic mechanics only**: turns, one-line range and moveme
     { "id": "feint", "effect": "skill", "skill": "Sword", "aliases": ["fake out"] }
   ],
   "aimBonus": 0, "retreatBonus": 0,
-  "critSuccessMax": null, "critFailureMin": null,
-  "minDamage": 0, "downAtHp": 0, "escapeDistance": 50,
+  "critSuccessMax": null, "critFailureMin": null,   // optional: replace the game system's critical totals
+  "minDamage": 0, "escapeDistance": 50,
+  "downAtHp": "0", "deathAtHp": "",
   "defaultRangedRange": 100, "defaultMove": 5, "defaultHp": 10
 }
 ```
+
+`downAtHp` and `deathAtHp` are formulas: a combatant at or below the result is down / dead. They can use `{HPMAX}`, `{HP}`, `{FPMAX}`, `{FP}`, numbers, `+ - * /`, brackets and `floor ceil round abs min max`. Examples: `"-{HPMAX}"` (12 HP dies at -12), `"-{HPMAX} * 2"`, `"-2"`, `"floor(-{HPMAX} / 2)"`. An empty `deathAtHp` (`""`) means no death by HP. Your saved rules are never rewritten: only missing keys get a default. Older values (`deathHpMultiple`, or a number) are still read.
 
 Effects: `attack`, `skill`, `move_toward`, `move_away`, `aim`, `flee`, `surrender`, `none`. Reaction triggers are fixed: `if_attacked`, `if_retreats`, `if_approached`, `if_ally_down`, `if_hp_below <n>`.
 
 ## Reply length
 
 Combat Mode uses SillyTavern's own **Response (tokens)** from your connection settings. Reasoning models need room to think before they answer, so give it 2000 or more. If replies come back empty or cut off, the Debug panel says so.
+
+## Free-form actions
+
+On your turn, pick **✎ free-form** as the action and describe what you do: *"I demand it surrender"*, *"I tie it up with my rope"*, *"I kick sand in its eyes"*. **Work out the check** shows a check card before anything is rolled:
+
+- **Resolve as** one of four shapes:
+  - **Improvised attack:** something at hand, thrown or swung, like a rock, a bottle or a chair. It runs through the normal attack: your roll (a throwing or weapon skill, else DX, with an improvised-weapon penalty), then the target's own dodge, block or parry, then damage. Damage comes from the object's size (small, medium, large or heavy) and your ST, capped at 3d±4. Thrown range also depends on size and ST, and swinging needs you within 1 yd. You can edit the object, size, damage and type.
+  - **Contest:** you roll, and the target resists (threats, grabs, shoves, tricks; see below).
+  - **Plain check:** one roll that nobody resists (climbing, spotting, patching someone up).
+  - **No roll:** it just happens, and the LLM narrates it.
+- **Trying to (contest and check):** demand surrender, talk down, restrain / tie up, shove / trip, disarm, distract / feint, or something else. It's guessed from your words.
+- **You roll** a fitting skill from the sheet (Intimidation, Diplomacy, Knot-Tying, Wrestling…), or the attribute behind it (Will, IQ, DX, ST).
+- **Situation:** common-sense modifiers, each listed and editable. They cover how hurt the target is, who is stronger, who is outnumbered, how many of its side already fell, and whether it is stunned. Together they are capped at ±6. A goblin at full HP rarely gives up; one at 1/12 HP facing a much stronger fighter often does.
+- **Resists with:** a target that can still fight back gets a resistance roll (Will against threats and talk, ST or DX against grabs and shoves) and has to beat your margin. A downed or surrendered foe is tied up without a roll. Grabs, shoves and disarms need you within 1 yd.
+- **If it works:** the target surrenders, is tied up (out of the fight), is knocked down (loses its next action), drops its weapon, or is distracted (-2 to defend). "Something else" has no automatic effect, and the LLM narrates the result.
+- **Ask the LLM to judge** lets the LLM pick the shape (attack, contest, check or no roll), the roll, the resistance, and for an attack the object, size, damage type and whether it's thrown. It can also add one modifier (capped at ±4). The engine builds the weapon, clamps everything and still rolls the dice.
+
+Every number goes into the turn's results, so the LLM narrates what happened.
 
 ## Debug (Extensions → Combat Mode → Debug)
 
@@ -91,11 +135,13 @@ Off by default. When on, the combat screen shows a **Debug · last LLM call** pa
 - **Network**: every POST to SillyTavern's `/api/` during the call, with endpoint, HTTP status, the request body (messages, params) and the raw server reply.
 - **Value returned by generateRaw**, **Error** (message and stack) and **Parse** (format, steps, reactions, lines not understood, validation flags).
 
+Two more sections cover the fight itself. **Combatants** shows every combatant's full stat sheet as the engine sees it: attributes, weapons and abilities with skill and reach, defenses with their chance to succeed, and condition modifiers. **Combat rolls** records every roll while Debug is on, grouped by combatant and kind (attack, defense, resist, free-form). For each group it shows how many succeeded against how many should have, plus the longest streak, and marks groups that are far off. The last 200 rolls are listed in full.
+
 **Copy** puts the entry on the clipboard as JSON, **Save** downloads the last 10 calls. The log lives in memory only. From the browser console: `CombatMode.debug.last()`.
 
 ## Sheet data it reads
 
-From each Roll Dice character: `combat` entries (attacks with `target`, `kind: "damage"` entries with `n/add/type/mult`, and Dodge/Parry/Block defenses), `rollables` (skills), plus `hp`, `fp`, `move`, `dr`, `speed` and `attrs` (for resistance rolls) when the source provides them. Entries flagged `ability` are abilities (`use`, `fx`, `aim`, `resist`, `stat`, `mod`, `duration`, `amount`, `ranged`, `range`, `reach`, `cost`); their damage links only to damage entries also flagged `ability`. Attacks are linked to damage entries by name. Reach and range are read from notes such as `Reach 1` or `Range 150/200`. Anything missing can be set in the setup dialog.
+From each Roll Dice character: `combat` entries (attacks with `target`, `kind: "damage"` entries with `n/sides/add/type/mult`, and the defenses the game system names, e.g. Dodge/Parry/Block), `rollables` (skills), plus `hp`, `fp`, `move`, `dr`, `ac` (armor class), `speed` and `attrs` (every attribute, any names) when the source provides them. In a roll-over pack, `target` is read as a bonus. Entries flagged `ability` are abilities (`use`, `fx`, `aim`, `resist`, `stat`, `mod`, `duration`, `amount`, `ranged`, `range`, `reach`, `cost`); their damage links only to damage entries also flagged `ability`. Attacks are linked to damage entries by name. Reach and range are read from notes such as `Reach 1` or `Range 150/200`. Anything missing can be set in the setup dialog.
 
 ## Development
 
@@ -103,12 +149,7 @@ Engine and parser are pure modules (`src/engine`, `src/llm/parse.js`) and can be
 
 ```
 npm test
+npm run test:ui
 ```
 
-## Legal
-
-Combat Mode is an unofficial fan tool. It contains no rules text, tables or art from any Steve Jackson Games product.
-
-The material presented here is my original creation, intended for use with the [GURPS](https://www.sjgames.com/gurps/) system from [Steve Jackson Games](https://www.sjgames.com/). This material is not official and is not endorsed by Steve Jackson Games.
-
-[GURPS](https://www.sjgames.com/gurps/) is a registered trademark of Steve Jackson Games. All rights are reserved by SJ Games. This material is used here in accordance with the SJ Games [online policy](https://www.sjgames.com/general/online_policy.html).
+The tests load Roll Dice's game system code from a sibling `RollDice` folder (`../RollDice`). `test:ui` needs `jsdom`.

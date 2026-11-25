@@ -7,21 +7,22 @@
  *   aim  enemy | ally | self | any
  *   resist  '' or an attribute (HT, Will…): the target resists in a opposed roll against the caster's margin
  *   stat / mod / duration  for buff, debuff (and duration for stun)
- *   amount {n, add}        dice for heal / fp
+ *   amount {n, sides, add} dice for heal / fp
  *
  * Conditions live on the combatant: [{ name, kind: buff|debuff|stun|manual, stat, mod, turns, source, fresh }]
  * and count down at the end of their owner's side's turn. `fresh` skips the first countdown when the
  * condition was applied during its owner's own turn, so "1 turn" always means one full turn.
  */
 import { signed } from '../core/text.js';
-import { rollDice, sum, successRoll, describeRoll } from './dice.js';
+import { rollDice, sum } from './dice.js';
+import { check, describeRoll, packOf, roleOf, statNames, statMod } from './system.js';
 import { log } from './state.js';
 
 export const FX = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'none'];
 export const STATS = ['attack', 'defense', 'skill', 'resist', 'dr', 'move', 'all'];
 /** Stats that 'all' covers (DR and Move are only changed when named). */
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
-export const STUN_DEFENSE = -4;
+export const STUN_DEFENSE = -2;
 
 export const fxOf = (w) => (w?.ability ? (FX.includes(w.fx) ? w.fx : 'damage') : 'damage');
 export const aimOf = (w) => (w?.ability && ['enemy', 'ally', 'self', 'any'].includes(w.aim) ? w.aim : (['heal', 'fp', 'buff'].includes(fxOf(w)) ? 'ally' : 'enemy'));
@@ -85,13 +86,32 @@ export function tickConditions(st, side) {
 
 // ── resistance ─────────────────────────────────────────────────────────
 
-/** A combatant's attribute for resistance rolls: sheet attrs, else a rollable of that name, else 10. */
+/**
+ * A combatant's score for an attribute, by its sheet name ("DX", "Dex") or its role ("agility"):
+ * sheet attributes, else a rollable of that name, else 10.
+ */
 export function attrValue(c, key) {
     const a = c.attrs || {};
-    const hit = Object.keys(a).find(k => k.toLowerCase() === String(key).toLowerCase());
+    const role = roleOf(key);
+    if (role && Number.isFinite(Number(c.stats?.[role]))) return Number(c.stats[role]);
+    const lower = String(key).toLowerCase();
+    let hit = Object.keys(a).find(k => k.toLowerCase() === lower);
+    if (!hit && role) hit = Object.keys(a).find(k => statNames()[role].some(n => n.toLowerCase() === k.toLowerCase()));
     if (hit && Number.isFinite(Number(a[hit]))) return Number(a[hit]);
-    const sk = (c.skills || []).find(s => s.name.toLowerCase() === String(key).toLowerCase());
+    const sk = (c.skills || []).find(s => s.name.toLowerCase() === lower);
     return sk ? sk.value : 10;
+}
+
+/** How an attribute is named on this combatant's sheet ("DX", "Dex"…), for logs and menus. */
+export function attrName(c, key, pack = null) {
+    const role = roleOf(key, pack);
+    if (!role) return String(key);
+    return c?.statNames?.[role] || pack?.stats?.[role]?.[0] || statNames(pack)[role][0];
+}
+
+/** The number rolled with for an attribute: the score (roll-under packs) or its modifier (d20-style packs). */
+export function attrRoll(st, c, key) {
+    return statMod(st, attrValue(c, key));
 }
 
 /**
@@ -100,19 +120,20 @@ export function attrValue(c, key) {
  */
 export function resists(st, caster, t, w, margin) {
     if (!w.resist || t.id === caster.id || t.side === caster.side) return false;
-    const r = successRoll(attrValue(t, w.resist) + condMod(t, 'resist'), st.rules);
+    const r = check(st, attrRoll(st, t, w.resist) + condMod(t, 'resist'));
     const won = r.success && r.margin >= margin;
-    log(st, `${t.id} resists with ${w.resist}: ${describeRoll(r)} → ${won ? 'resisted' : 'fails to resist'}`);
+    log(st, `${t.id} resists with ${attrName(t, w.resist, packOf(st))}: ${describeRoll(r)} → ${won ? 'resisted' : 'fails to resist'}`);
     return won;
 }
 
 // ── effects ────────────────────────────────────────────────────────────
 
 function rollAmount(w) {
-    const a = w.amount || (w.damage ? { n: w.damage.n, add: w.damage.add } : null);
+    const a = w.amount || (w.damage ? { n: w.damage.n, sides: w.damage.sides, add: w.damage.add } : null);
     if (!a) return null;
-    const dice = rollDice(a.n);
-    return { dice, total: Math.max(0, sum(dice) + (Number(a.add) || 0)), text: `${a.n}d${a.add ? signed(a.add) : ''}` };
+    const sides = Number(a.sides) || 6;
+    const dice = rollDice(a.n, sides);
+    return { dice, total: Math.max(0, sum(dice) + (Number(a.add) || 0)), text: `${a.n}d${sides}${a.add ? signed(a.add) : ''}` };
 }
 
 /**

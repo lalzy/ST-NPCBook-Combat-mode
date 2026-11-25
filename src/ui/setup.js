@@ -2,7 +2,9 @@ import { ctx } from '../core/context.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { esc } from '../core/text.js';
 import { getCharacters } from '../bridge/rolldice.js';
-import { readStats, readSheet, buildCombatant, assignIds } from '../engine/combatants.js';
+import { readStats, readSheet, buildCombatant, assignIds, npcId } from '../engine/combatants.js';
+import { packFor } from '../engine/system.js';
+import { normalizeRules } from '../core/rules.js';
 import { createCombat } from '../engine/state.js';
 import { getCard } from '../bestiary/store.js';
 import { enemyFlag, looksLikeEnemy } from '../bestiary/claim.js';
@@ -33,8 +35,9 @@ export function guessSide(ch) {
     if (isPlayerish(ch)) return { side: 'party', why: 'your persona', weak: false };
     const api = window.NPCBook;
     let inst = null;
-    try { inst = ch.key ? api?.getInstance?.(ch.key) : null; } catch { /* older NPC Book */ }
-    if (getCard(inst?.instanceOf ?? ch.key)) return { side: 'enemy', why: 'Bestiary card', weak: false };
+    const id = npcId(ch);
+    try { inst = id ? api?.getInstance?.(id) : null; } catch { /* older NPC Book */ }
+    if (getCard(inst?.instanceOf ?? id)) return { side: 'enemy', why: 'Bestiary card', weak: false };
     const flag = enemyFlag(inst);
     if (flag === true) return { side: 'enemy', why: 'the LLM marked it "enemy"', weak: false };
     if (inst && looksLikeEnemy(inst)) {
@@ -43,7 +46,7 @@ export function guessSide(ch) {
         return { side: 'enemy', why: `guessed from ${what || 'its traits'}`, weak: true };
     }
     let nb = false;
-    try { nb = !!(ch.key && api?.isEnemy?.(ch.key)); } catch { /* older NPC Book */ }
+    try { nb = !!(id && api?.isEnemy?.(id)); } catch { /* older NPC Book */ }
     if (nb) return { side: 'enemy', why: 'NPC Book lists it as an enemy', weak: false };
     if (flag === false) return { side: 'neutral', why: 'the LLM marked it "enemy": false', weak: false };
     if (inst) return { side: 'neutral', why: 'NPC, not marked as an enemy', weak: false };
@@ -128,12 +131,14 @@ export async function openSetup({ scene = '', include = null } = {}) {
         toastr.warning('No characters found. Add some in your sheet extension (e.g. NPC Book) first.', 'Combat Mode');
         return;
     }
-    const rules = settings().rules;
+    const rules = normalizeRules(settings().rules); // a working copy; the saved rules are never rewritten
+    let pack;
+    try { pack = packFor(rules); } catch (e) { toastr.error(e.message, 'Combat Mode'); return; }
     const rows = chars.map(ch => {
         const g = guessSide(ch);
         const stats = readStats(ch, rules);
         return {
-            ch, sheet: readSheet(ch, rules), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
+            ch, sheet: readSheet(ch, rules, pack), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
             include: g.side === 'party' || !!include?.(ch), count: 1, pos: DEFAULT_POS[g.side],
             hp: stats.hp, fp: stats.fp, move: stats.move, dr: stats.dr,
         };
@@ -143,6 +148,7 @@ export async function openSetup({ scene = '', include = null } = {}) {
     const html = `
       <div class="gc-setup gc-su">
         <h3>Set up the fight</h3>
+        <div class="gc-muted gc-small gc-su-system">Game system: <b>${esc(pack.name)}</b> · change it for this chat in Extensions → Roll Dice → Game system</div>
         <div class="gc-su-top">
           <label class="gc-block">Scene <small class="gc-muted">(the LLM sees this)</small>
             <textarea id="gc_scene" class="text_pole" rows="2" placeholder="e.g. A goblin ambush on the forest road">${esc(scene)}</textarea>
@@ -246,8 +252,8 @@ export async function openSetup({ scene = '', include = null } = {}) {
         controller: r.side === 'party' || (r.side === 'ally' && model.allyCtl === 'user') ? 'user' : 'llm',
         pos: r.pos || 0, hp: r.hp, fp: r.fp, move: r.move, dr: r.dr,
     })));
-    const combatants = entries.map(e => buildCombatant(e.ch, e, rules));
+    const combatants = entries.map(e => buildCombatant(e.ch, e, rules, pack));
     const bystanders = picked.filter(r => r.side === 'neutral').map(r => ({ name: String(r.ch.name).replace(/ \(you\)$/, '') }));
     const title = (model.scene.trim().split(/[.\n]/)[0] || 'Combat').slice(0, 60);
-    openArena(createCombat({ title, scene: model.scene.trim(), combatants, bystanders, rules: structuredClone(rules), first: model.first }));
+    openArena(createCombat({ title, scene: model.scene.trim(), combatants, bystanders, rules: structuredClone(rules), pack, first: model.first }));
 }

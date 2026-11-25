@@ -99,3 +99,70 @@ export function entryText(e) {
     if (!e) return 'No LLM call logged yet.';
     return JSON.stringify(e, null, 2);
 }
+
+// ── combat roll log (Debug on only) ─────────────────────────────────────
+
+import { hooks } from '../engine/hooks.js';
+import { describeRoll } from '../engine/system.js';
+
+const MAX_ROLLS = 3000;
+const rolls = [];
+let waiting = [];
+
+/** Every success roll, matched to the log line that reports it: [{ who, what, kind, total, target, success, crit, margin, dice, round, line }] */
+export const rollLog = () => rolls;
+export function clearRolls() { rolls.length = 0; waiting = []; }
+
+function rollKind(what) {
+    if (/→/.test(what)) return 'attack';
+    if (/^resists\b/i.test(what)) return 'resist';
+    if (/\b(dodge|parry|block)\b/i.test(what)) return 'defense';
+    if (/free-form/i.test(what)) return 'free-form';
+    return 'other';
+}
+
+export function startRollLog() {
+    hooks.roll = (r) => { if (debugOn()) { waiting.push(r); if (waiting.length > 20) waiting.shift(); } };
+    hooks.line = (st, line) => {
+        if (!waiting.length) return;
+        const i = waiting.findIndex(r => line.includes(describeRoll(r)));
+        if (i < 0) return;
+        const [r] = waiting.splice(i, 1);
+        const head = line.slice(0, line.indexOf(describeRoll(r))).replace(/:\s*$/, '');
+        const sp = head.indexOf(' ');
+        const who = sp > 0 ? head.slice(0, sp) : head;
+        const what = sp > 0 ? head.slice(sp + 1) : '';
+        rolls.push({ who, what, kind: rollKind(what), total: r.total, target: r.target, value: r.value, test: r.test, vs: r.vsLabel || '', chance: r.chance, success: r.success, crit: r.crit, margin: r.margin, dice: r.dice, round: st.round, fight: st.title, line });
+        while (rolls.length > MAX_ROLLS) rolls.shift();
+    };
+}
+
+// chance that 3d6 rolls the target or less (rolls logged before game system packs; new rolls carry their own chance)
+const LE = (() => {
+    const n = Array(19).fill(0);
+    for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) for (let c = 1; c <= 6; c++) n[a + b + c]++;
+    const out = Array(19).fill(0);
+    let acc = 0;
+    for (let t = 3; t <= 18; t++) { acc += n[t]; out[t] = acc / 216; }
+    return out;
+})();
+export const chance = (target) => (target < 3 ? 0 : target >= 18 ? 1 : LE[Math.floor(target)]);
+
+/** Per combatant and kind: rolls, successes, expected successes, longest run of the same result. */
+export function rollStats(list = rolls) {
+    const groups = new Map();
+    for (const r of list) {
+        const key = `${r.who}\u0000${r.kind}`;
+        if (!groups.has(key)) groups.set(key, { who: r.who, kind: r.kind, n: 0, ok: 0, expected: 0, variance: 0, run: 0, runOk: null, longest: 0, longestOk: null });
+        const g = groups.get(key);
+        g.n++;
+        if (r.success) g.ok++;
+        const p = Number.isFinite(r.chance) ? r.chance : chance(r.target);
+        g.expected += p;
+        g.variance += p * (1 - p);
+        g.run = g.runOk === r.success ? g.run + 1 : 1;
+        g.runOk = r.success;
+        if (g.run > g.longest) { g.longest = g.run; g.longestOk = r.success; }
+    }
+    return [...groups.values()].sort((a, b) => a.who.localeCompare(b.who) || a.kind.localeCompare(b.kind));
+}

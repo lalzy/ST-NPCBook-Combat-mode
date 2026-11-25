@@ -102,3 +102,66 @@ export function addEnemyRules(text, userName = 'the user') {
     }
     return out;
 }
+
+const TEMP_ID = /^(to_be_allocated|generated)(_\d+)?$/i;
+const title = (v) => String(v ?? '').replace(/[_-]+/g, ' ').trim().replace(/\s+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+
+/**
+ * A new enemy written without a "name" ({"id": "goblin", "new": true, "enemy": true, …}) skips NPC Book's
+ * "is this someone you know?" picker, so a fresh card was made every time. Give it a name from its id
+ * (or its race / role when the id is a placeholder), so the picker can offer the goblins you already have.
+ * Returns the fixed entry, or undefined to keep it as it is.
+ */
+export function nameNewEnemy(entry, { guess = true } = {}) {
+    if (!entry || typeof entry !== 'object' || String(entry.name ?? '').trim()) return undefined;
+    const isNew = entry.new === true || String(entry.new).toLowerCase() === 'true';
+    if (!isNew || !isEnemyEntry(entry, { guess })) return undefined;
+    const id = String(entry.id ?? '').trim();
+    const t = entry.traits && typeof entry.traits === 'object' ? entry.traits : {};
+    const name = id && !TEMP_ID.test(id) ? title(id) : title(t.race || entry.race || t.role || entry.role || '');
+    return name ? { ...entry, name } : undefined;
+}
+
+// ── matching a new enemy to the ones you have ────────────────────────────────────────────────
+// Monsters are not people: "Goblin Scout", "Grunt the Goblin" and "Gob" are all goblins, "Bandit #23" and
+// "Bandit Leader" are both bandits. A new enemy matches a card when any word of what it is (name, id, race,
+// species, kind) shares its start with a word of the card's: "gob" ~ "goblin", "kob" ~ "kobold" / "kobbla".
+const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'de', 'von', 'van', 'le', 'la']);
+const MIN_PREFIX = 3;
+
+function kindWords(x) {
+    const t = x?.traits && typeof x.traits === 'object' ? x.traits : {};
+    const parts = [x?.name, x?.id, t.race, t.species, t.kind, t.type, x?.race, x?.species];
+    return [...new Set(parts.filter(v => typeof v === 'string').join(' ').toLowerCase()
+        .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+        .split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !STOP.has(w) && !/^\d+$/.test(w)))];
+}
+
+/** How alike two words are by their shared start (0–1): "gob" / "goblin" = 0.5, "goblin" / "goblin" = 1. */
+function wordMatch(a, b) {
+    if (a === b) return 1;
+    let n = 0;
+    while (n < a.length && n < b.length && a[n] === b[n]) n++;
+    if (n < Math.min(MIN_PREFIX, a.length, b.length)) return 0;
+    return n / Math.max(a.length, b.length);
+}
+
+/** Score of a card against an entry: the best word pair (0–1). */
+export function kindScore(entry, card) {
+    const ew = kindWords(entry), cw = kindWords(card);
+    let best = 0;
+    for (const a of ew) for (const b of cw) best = Math.max(best, wordMatch(a, b));
+    return best;
+}
+
+/** Candidates for NPC Book's pick dialog: [{ id, score, name, role }], best first, score >= min (20%). */
+export function kindCandidates(entry, pool, { min = 0.2, limit = 5 } = {}) {
+    const out = [];
+    for (const t of Object.values(pool || {})) {
+        if (!t?.id || t.dead) continue; // a dead one is not coming back
+        const score = kindScore(entry, t);
+        if (score >= min) out.push({ id: t.id, score, name: score, role: 0 });
+    }
+    out.sort((a, b) => b.score - a.score || String(pool[a.id]?.name ?? '').localeCompare(String(pool[b.id]?.name ?? '')));
+    return out.slice(0, limit);
+}

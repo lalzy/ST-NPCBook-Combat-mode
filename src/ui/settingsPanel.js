@@ -1,10 +1,13 @@
 import { DEFAULT_RULES } from '../core/constants.js';
 import { settings, saveSettings } from '../core/settings.js';
-import { normalizeRules } from '../core/rules.js';
+import { normalizeRules, fillRules } from '../core/rules.js';
+import { formulaError } from '../core/formula.js';
 import { esc } from '../core/text.js';
 import { DEFAULT_SYSTEM_PROMPT } from '../llm/prompt.js';
 import { updateTagInstruction } from './startDetection.js';
 import { bestiarySettingChanged } from '../bestiary/npcbook.js';
+import { system } from '../engine/system.js';
+import { ctx } from '../core/context.js';
 
 /** Extensions → Combat Mode drawer. */
 export function mountSettingsPanel() {
@@ -39,8 +42,13 @@ export function mountSettingsPanel() {
           <label class="checkbox_label"><input type="checkbox" id="gc_debug"${s.debug ? ' checked' : ''}> Show debug panels in the combat screen: the exact prompt sent to the LLM, the endpoint and request body, the raw server reply, errors, and how the reply was parsed</label>
           <small>Kept in memory only (last 10 calls). Also in the browser console as <code>CombatMode.debug.entries()</code>.</small>
           <hr>
+          <b>Game system</b>
+          <small>How rolls work (dice, roll under or over, defense rolls or armor class, damage). The packs live in Roll Dice; a fight keeps the system it started with.</small>
+          <label>This chat <select id="gc_pack" class="text_pole"></select></label>
+          <small id="gc_pack_info"></small>
+          <hr>
           <b>Rules pack</b>
-          <small>The extension ships generic mechanics only. Add your table's actions and values here from your own books. It's saved in your settings, never shipped.</small>
+          <small>The extension ships generic mechanics only. Add your table's actions and values here from your own books. It's saved in your settings, never shipped. <code>downAtHp</code> and <code>deathAtHp</code> are formulas: e.g. <code>"0"</code>, <code>"-{HPMAX}"</code>, <code>"-{HPMAX} * 2"</code> or <code>"-2"</code> (variables {HPMAX} {HP} {FPMAX} {FP}; <code>""</code> = no death by HP).</small>
           <textarea id="gc_rules" class="text_pole gc-mono" rows="12">${esc(JSON.stringify(s.rules, null, 2))}</textarea>
           <div class="gc-row-end">
             <div class="menu_button" id="gc_rules_reset">Reset to generic</div>
@@ -50,10 +58,6 @@ export function mountSettingsPanel() {
             <div class="menu_button" id="gc_rules_apply">Apply</div>
           </div>
           <small id="gc_rules_msg"></small>
-          <hr>
-          <small class="gc-credit">Combat Mode is a combat screen for use with the GURPS® system. It ships no rules text or tables.</small>
-          <small class="gc-credit"><p>The material presented here is my original creation, intended for use with the <a href="https://www.sjgames.com/gurps/" target="_blank" rel="noopener">GURPS</a> system from <a href="https://www.sjgames.com/" target="_blank" rel="noopener">Steve Jackson Games</a>. This material is not official and is not endorsed by Steve Jackson Games.</p>
-          <p><a href="https://www.sjgames.com/gurps/" target="_blank" rel="noopener">GURPS</a> is a registered trademark of Steve Jackson Games. All rights are reserved by SJ Games. This material is used here in accordance with the SJ Games <a href="https://www.sjgames.com/general/online_policy.html" target="_blank" rel="noopener">online policy</a>.</p></small>
           </div>
         </div>
       </div>`);
@@ -69,11 +73,39 @@ export function mountSettingsPanel() {
     $('gc_debug').addEventListener('change', (e) => { settings().debug = e.target.checked; saveSettings(); document.dispatchEvent(new CustomEvent('gc-debug-changed')); });
     $('gc_sys').addEventListener('change', (e) => { settings().systemPrompt = e.target.value; saveSettings(); });
 
+    // ── game system (Roll Dice) ──
+    const fillPacks = () => {
+        const sys = system();
+        const sel = $('gc_pack');
+        if (!sel) return;
+        if (!sys) {
+            sel.innerHTML = '<option>Classic 3d6</option>';
+            sel.disabled = true;
+            $('gc_pack_info').textContent = 'Roll Dice 1.2 (API 4) or later holds the game systems. Update Roll Dice to choose one.';
+            return;
+        }
+        sel.disabled = false;
+        const chosen = sys.chatPackId();
+        const def = sys.list().find(p => p.id === sys.defaultPackId());
+        sel.innerHTML = `<option value="">Roll Dice default (${esc(def?.name || '?')})</option>`
+            + sys.list().map(p => `<option value="${esc(p.id)}"${p.id === chosen ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+        const p = sys.active();
+        $('gc_pack_info').textContent = `${p.name}: ${p.test === 'under' ? `${p.dice.count}d${p.dice.die}, roll at or under the ${p.labels.value}` : `${p.dice.count}d${p.dice.die} + ${p.labels.value}, meet or beat the ${p.labels.target}`}; ${p.defense.model === 'active' ? 'the defender rolls to defend' : `attacks must reach the target's ${p.defense.passiveName}`}; armor ${p.armor === 'reduce' ? 'reduces damage' : `adds to ${p.defense.passiveName}`}.`;
+    };
+    $('gc_pack').addEventListener('change', (e) => { system()?.setChatPack(e.target.value); fillPacks(); });
+    document.addEventListener('rolldice:pack', fillPacks);
+    document.addEventListener('rolldice:ready', fillPacks);
+    try { const c = ctx(); c.eventSource?.on?.(c.event_types?.CHAT_CHANGED, fillPacks); } catch { /* ignore */ }
+    fillPacks();
+
     const applyRules = (obj) => {
-        const r = normalizeRules(obj);
-        settings().rules = r;
+        const saved = fillRules(obj); // exactly what you wrote, plus any missing keys
+        settings().rules = saved;
         saveSettings();
-        $('gc_rules').value = JSON.stringify(r, null, 2);
+        $('gc_rules').value = JSON.stringify(saved, null, 2);
+        const r = normalizeRules(saved);
+        const bad = ['downAtHp', 'deathAtHp'].map(k => [k, saved[k]]).filter(([, v]) => typeof v === 'string' && formulaError(v)).map(([k, v]) => `${k} "${v}": ${formulaError(v)}`);
+        if (bad.length) { msg(`Saved as written, but a fight can't read ${bad.join('; ')}, so it uses the default there until you fix it.`); return; }
         msg(`Saved "${r.name}" with ${r.actions.length} custom action(s). New fights use it; a running fight keeps its own copy.`);
     };
     $('gc_rules_apply').addEventListener('click', () => {
@@ -84,7 +116,7 @@ export function mountSettingsPanel() {
         const blob = new Blob([JSON.stringify(settings().rules, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = 'gurps-combat-rules.json';
+        a.download = 'combat-rules.json';
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     });

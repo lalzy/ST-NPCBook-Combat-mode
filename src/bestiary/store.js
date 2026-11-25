@@ -1,4 +1,4 @@
-// The Bestiary: enemy / monster cards, stored in this extension's settings (extensionSettings.gurps_combat.bestiary).
+// The Bestiary: enemy / monster cards, stored in this extension's settings (the bestiary key).
 // A card has the same shape as an NPC Book card ({ id, name, portrait, description, details, traits, color, ext, … }),
 // so NPC Book can put an enemy into a chat scene exactly like an NPC, and sister extensions (e.g. NPC Book Character Sheet)
 // keep their data in card.ext as usual. Ids are unique across the Bestiary and NPC Book's NPC Library.

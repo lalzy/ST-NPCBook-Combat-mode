@@ -38,10 +38,11 @@ export const DEFAULT_RULES = {
     actions: [],              // [{ id, effect, skill, aliases: [] }]
     aimBonus: 0,
     retreatBonus: 0,
-    critSuccessMax: null,     // a 3d6 total at or below this is a critical success (null = off)
-    critFailureMin: null,     // a 3d6 total at or above this is a critical failure (null = off)
+    critSuccessMax: null,     // optional: a dice total at or below this is a critical success (replaces the game system's; null = use the system's)
+    critFailureMin: null,     // optional: a dice total at or above this is a critical failure (null = use the system's)
     minDamage: 0,
-    downAtHp: 0,              // HP at or below this takes a combatant out of the fight
+    downAtHp: '0',            // formula: HP at or below this = down (unconscious, out of the fight, can still be healed)
+    deathAtHp: '',            // formula: HP at or below this = dead, e.g. '-{HPMAX}' or '-10'. Variables {HPMAX} {HP} {FPMAX} {FP}; '' = no death by HP
     escapeDistance: 50,       // flee succeeds once this far from every opponent
     defaultRangedRange: 100,
     defaultMove: 5,

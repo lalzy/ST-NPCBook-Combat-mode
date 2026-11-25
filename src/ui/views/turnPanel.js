@@ -22,6 +22,39 @@ function nextBar(text) {
       </div>`;
 }
 
+/** The LLM's closing narration and recap of the fight (editable; used in the end-of-combat summary). */
+function finaleBlock(st) {
+    const f = st.finale;
+    if (!f || f.status === 'pending') {
+        return `<div class="gc-finale"><p>${icon('spinner fa-spin')} The LLM is narrating how the fight ended…</p></div>`;
+    }
+    if (f.status === 'error') {
+        return `<div class="gc-finale"><div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} No closing narration: ${esc(f.error)}. The summary will list the final turn's results instead.</div>
+          <div class="gc-row-end">${button('fin-again', `${icon('rotate-right')} Narrate the ending again`, { cls: 'gc-btn-small' })}</div></div>`;
+    }
+    return `
+      <div class="gc-finale">
+        <label class="gc-block">How it ended <small class="gc-muted">(edit freely; goes into the summary)</small>
+          <textarea class="text_pole" rows="4" data-fin="narration">${esc(f.narration)}</textarea>
+        </label>
+        <label class="gc-block">Recap of the whole fight
+          <textarea class="text_pole" rows="3" data-fin="recap">${esc(f.recap)}</textarea>
+        </label>
+        <div class="gc-row-end">${button('fin-again', `${icon('rotate-right')} Narrate the ending again`, { cls: 'gc-btn-small' })}</div>
+      </div>`;
+}
+
+/** Foes left down, bound or surrendered: leave them, or finish them off before going back to the story. */
+function helplessBlock(st) {
+    const list = st.combatants.filter(c => c.side === 'enemy' && ['down', 'bound', 'surrendered'].includes(c.status));
+    if (!list.length) return '';
+    return `
+      <div class="gc-helpless">
+        <div class="gc-sub">Foes still alive <span class="gc-muted gc-small">· they stay in the story as they are, unless you finish them off</span></div>
+        ${list.map(c => `<div class="gc-row-end"><span class="gc-grow">${esc(c.name)} (${esc(c.id)}) · ${esc(c.status)} · HP ${esc(c.hp)}/${esc(c.maxHp)}</span>${button('finish', `${icon('skull')} Finish off`, { cls: 'gc-btn-small', attrs: `data-id="${esc(c.id)}"` })}</div>`).join('')}
+      </div>`;
+}
+
 export function turnPanelView(st, ui) {
     let body;
     if (st.pending) body = defendView(st, ui) + resultsBlock(st);
@@ -36,7 +69,7 @@ export function turnPanelView(st, ui) {
             body = reviewView(st, ui);
             break;
         case 'player':
-            body = playerView(st, ui.form) + resultsBlock(st)
+            body = playerView(st, ui.form, ui) + resultsBlock(st)
                 + nextBar('When you\'re happy with the results, Next turn sends them to the LLM, which narrates and plans the enemy turn.');
             break;
         case 'running':
@@ -47,7 +80,7 @@ export function turnPanelView(st, ui) {
                 + nextBar('Next turn: the LLM narrates this and pre-plans reactions for your turn.');
             break;
         case 'over':
-            body = `<h3>Combat over</h3>${resultsBlock(st)}
+            body = `<h3>Combat over</h3>${finaleBlock(st)}${helplessBlock(st)}${resultsBlock(st)}
               <div class="gc-next"><span class="gc-grow">Undo if this was a mistake, or end combat and go back to the story.</span>${button('end', `${icon('door-open')} End combat`, { cls: 'gc-primary gc-big' })}</div>`;
             break;
         default:

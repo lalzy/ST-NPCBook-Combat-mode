@@ -34,7 +34,7 @@ const ok = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); console.
 
 await import(`${G}/index.js`);
 await tick();
-ok($('#gurps_combat_wand'), 'wand button mounted');
+ok($('#combat_mode_wand'), 'wand button mounted');
 ok($('#gc_settings'), 'settings panel mounted');
 
 // ── setup dialog: include the two goblins, start
@@ -55,7 +55,7 @@ ok($('#gc_overlay').textContent.includes('goblin#1 if attacked'.replace(' if ', 
 function $$len(s) { return document.querySelectorAll(s).length; }
 click('[data-act="apply"]'); await tick();
 ok(meta.gurps_combat.phase === 'player', 'player phase');
-ok($('.gc-reactions')?.textContent.includes('block shield'), 'pre-planned reactions shown');
+ok($('.gc-reactions')?.textContent.includes('goblin#1: when attacked, blocks with shield.'), 'pre-planned reactions shown as sentences');
 
 // ── Bob attacks goblin#1 (adjacent? no: goblin#1 starts at 20 yd) → move first
 const action = $('[data-form="action"]'); action.value = 'move'; action.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();

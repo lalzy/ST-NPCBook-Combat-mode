@@ -6,9 +6,10 @@
 //     every new character must say "enemy": true or false; without it, a guess from race / role fills in.
 import { settings } from '../core/settings.js';
 import { bestiary, getCard, putCard } from './store.js';
-import { isEnemyEntry, addEnemyRules } from './claim.js';
+import { isEnemyEntry, addEnemyRules, nameNewEnemy, kindCandidates } from './claim.js';
 import { ctx } from '../core/context.js';
 import { openBestiary, refreshBestiary } from './modal.js';
+import { chatId, watchPrune } from './prune.js';
 
 export const EXT_ID = 'gurps_combat_bestiary';
 const MIN_API = 9;
@@ -26,6 +27,8 @@ function register(api) {
         id: EXT_ID,
         label: 'Bestiary',
         entryKeys: ['enemy', 'is_enemy', 'hostile'],
+        // a new enemy without a "name" gets one, so NPC Book's best-fit picker offers the enemies you already have
+        transformEntry: (entry) => (enabled() ? nameNewEnemy(entry, { guess: guessing() }) : undefined),
         // Scene bar (NPC Book API 10): Bestiary enemies on the right, after a divider; everyone else on the left.
         sceneSide: (inst) => (inst?.enemy === true || inst?.kind === 'enemy' || getCard(inst?.instanceOf ?? inst?.id) ? 'enemy' : undefined),
         modalButton: {
@@ -37,8 +40,11 @@ function register(api) {
             label: 'Bestiary',
             getAll: () => bestiary(),
             claim: (entry) => enabled() && isEnemyEntry(entry, { guess: guessing() }),
+            // who a new enemy may be: matched by what it is (goblin ~ goblin), not like a person by name (NPC Book API 11+)
+            match: (entry, pool) => kindCandidates(entry, pool),
             add: (template, entry) => {
-                const card = { ...template, enemy: true };
+                // auto: made by the AI; fromChat: dropped again if no message of that chat uses it (regenerate / revert)
+                const card = { ...template, enemy: true, auto: true, fromChat: chatId() };
                 delete card.folder;
                 putCard(card);
                 refreshBestiary();
@@ -53,6 +59,7 @@ function register(api) {
 
 /** Register now if NPC Book is loaded, otherwise when it announces itself. */
 export function initBestiary() {
+    watchPrune(() => refreshBestiary());
     if (window.NPCBook?.registerExtension) register(window.NPCBook);
     else document.addEventListener('npcbook:ready', (e) => register(e.detail || window.NPCBook), { once: true });
 }

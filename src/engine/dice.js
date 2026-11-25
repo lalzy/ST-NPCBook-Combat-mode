@@ -23,24 +23,3 @@ export function rollDice(n, sides = 6) {
 }
 
 export const sum = (a) => a.reduce((x, y) => x + y, 0);
-
-/**
- * 3d6 roll-under check. Criticals only apply when the rules pack defines them.
- * @returns {{dice:number[], total:number, target:number, success:boolean, crit:null|'success'|'failure', margin:number}}
- */
-export function successRoll(target, rules) {
-    const dice = rollDice(3);
-    const total = sum(dice);
-    let crit = null;
-    if (rules.critSuccessMax !== null && total <= rules.critSuccessMax) crit = 'success';
-    else if (rules.critFailureMin !== null && total >= rules.critFailureMin) crit = 'failure';
-    const success = crit ? crit === 'success' : total <= target;
-    return { dice, total, target, success, crit, margin: target - total };
-}
-
-export function describeRoll(r) {
-    const verdict = r.crit
-        ? `critical ${r.crit}`
-        : r.success ? `success by ${r.margin}` : `failure by ${-r.margin}`;
-    return `${r.dice.join(' + ')} = ${r.total} vs ${r.target} · ${verdict}`;
-}

@@ -93,7 +93,7 @@ export function describeWeapon(w) {
 
 /** What an ability does, in a few words. */
 export function fxDesc(w) {
-    const dice = (d) => (d ? `${d.n}d${signed(d.add)}` : '?');
+    const dice = (d) => (d ? `${d.n}d${d.sides || 6}${signed(d.add)}` : '?');
     const turns = (n) => `${n} turn${n === 1 ? '' : 's'}`;
     switch (fxOf(w)) {
         case 'damage': return w.damage ? `${dice(w.damage)} ${w.damage.type}`.trim() : 'damage';

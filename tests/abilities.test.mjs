@@ -19,7 +19,7 @@ test('abilities become attack options next to weapons, with their own damage, ra
     assert.equal(fb.ranged, true);
     assert.equal(fb.range, 25);
     assert.equal(fb.cost, 4);
-    assert.deepEqual(fb.damage, { n: 3, add: 0, type: 'burn', mult: 1 });
+    assert.deepEqual(fb.damage, { n: 3, sides: 6, add: 0, type: 'burn', mult: 1 });
     const claws = mira.weapons.find(w => w.name === 'Claws');
     assert.equal(claws.ranged, false);
     assert.equal(claws.reach, 2);
@@ -67,7 +67,7 @@ test('LLM sees abilities and FP, and "casts" maps to the cast action with the ab
     st.next = 'enemy';
     const prompt = buildPrompt(st);
     assert.match(prompt, /hexer \(Hexer\) · YOURS · ok · HP 10\/10 · FP 6\/6/);
-    assert.match(prompt, /abilities: Fireball \(spell, 3d burn, range 25, 4 FP\); Claws \(power, 1d cut, reach 2\)/);
+    assert.match(prompt, /abilities: Fireball \(spell, 3d6 burn, range 25, 4 FP\); Claws \(power, 1d6 cut, reach 2\)/);
     assert.match(prompt, /weapons: Dagger Attack/);
 
     const rv = validateReview(st, parseReply('NARRATION: Sparks.\nPLAN:\n- hexer casts fireball at mira\n- hexer casts fireball at mira\nREACTIONS:\n- hexer if_attacked -> dodge', st));
@@ -75,4 +75,18 @@ test('LLM sees abilities and FP, and "casts" maps to the cast action with the ab
     assert.ok(!rv.steps[0].flags.some(f => /FP/.test(f.msg)));
     assert.ok(rv.steps[1].flags.some(f => /has 2 FP, Fireball needs 4/.test(f.msg)));
     assert.equal(rv.blocking, false);
+});
+
+test('LLM-played ally caster: sides grouped, and the spell in range is offered as "can hit now"', () => {
+    const st = makeMageCombat();
+    const mira = byId(st, 'mira');
+    mira.controller = 'llm'; mira.role = 'ally';
+    st.next = 'enemy';
+    const prompt = buildPrompt(st);
+    assert.match(prompt, /\[Player's side\] foes: the enemy side/);
+    assert.match(prompt, /mira \(Mira\) · YOURS · ALLY of the player/);
+    assert.match(prompt, /\[Enemy side\] YOURS\. Foes: the player's side\./);
+    assert.match(prompt, /can hit now: cast Fireball → goblin \(20 yd\)/);
+    assert.match(prompt, /hexer \(Hexer\)[\s\S]*?can hit now: nothing in reach/);
+    assert.ok(prompt.indexOf('mira (Mira)') < prompt.indexOf('[Enemy side]'), 'ally listed under the player side');
 });

@@ -252,6 +252,7 @@ function save(ed, t, isNew) {
         ext: clone(state.draftExt || {}),
         enemy: true,
         auto: isNew ? false : !!t.auto,
+        kept: true, // saved by you: never dropped with the chat history that made it
         created: t.created || Date.now(),
         updated: Date.now(),
     });

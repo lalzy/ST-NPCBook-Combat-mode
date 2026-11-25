@@ -156,3 +156,17 @@ body.gc-combat-active #send_form { opacity: .35; pointer-events: none; }
 .gc-su-check-note { opacity: .7; }
 @media (max-width: 1000px) { .gc-su-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .gc-su-top, .gc-su-lanes { grid-template-columns: 1fr; } }
+.gc-react-say { font-weight: 600; }
+
+/* Free-form action check */
+.gc-ff-check { border: 1px solid var(--gc-border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.gc-ff-mod { display: flex; gap: 8px; align-items: center; font-size: .9em; }
+.gc-ff-mod input[type="checkbox"] { margin: 0; }
+.gc-ff-mod .gc-yd { margin: 0; }
+.gc-debug-scroll { overflow-x: auto; }
+.gc-debug-table { border-collapse: collapse; font-size: .85em; width: 100%; }
+.gc-debug-table th, .gc-debug-table td { padding: 3px 6px; border-bottom: 1px solid var(--gc-border); text-align: left; white-space: nowrap; }
+.gc-debug-table .gc-num-r { text-align: right; }
+.gc-debug-odd td { color: var(--gc-orange); font-weight: 600; }
+.gc-ff-check .gc-row { display: flex; gap: 4px; align-items: center; }
+.gc-finale { display: flex; flex-direction: column; gap: 6px; }

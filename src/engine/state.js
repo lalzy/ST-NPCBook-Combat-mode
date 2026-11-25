@@ -1,6 +1,7 @@
 /** Combat state: plain JSON so it can live in chat metadata and be snapshotted for undo. */
+import { evalFormula, formulaVars } from '../core/formula.js';
 
-export function createCombat({ title, scene, combatants, rules, first, bystanders = [] }) {
+export function createCombat({ title, scene, combatants, rules, first, bystanders = [], pack = null }) {
     return {
         v: 1,
         title: title || 'Combat',
@@ -18,13 +19,38 @@ export function createCombat({ title, scene, combatants, rules, first, bystander
         reactions: [],              // active reactions for the current player turn
         review: null,               // parsed LLM reply awaiting the user's check
         rules,
+        pack,                       // the game system pack this fight plays by (Roll Dice); null = Classic 3d6
         history: [],
     };
 }
 
 export const byId = (st, id) => st.combatants.find(c => c.id === id);
-export const log = (st, line) => { st.turnLog.push(line); };
+import { hooks } from './hooks.js';
+
+export const log = (st, line) => {
+    st.turnLog.push(line);
+    try { hooks.line?.(st, line); } catch { /* debug only */ }
+};
 export const active = (c) => c && c.status === 'ok';
+/** Out of the fight but still alive and in reach of a finishing blow. */
+export const helpless = (c) => !!c && ['down', 'bound', 'surrendered'].includes(c.status);
+/** HP at or below which a combatant is down (the rules' downAtHp formula; 0 if it can't be worked out). */
+export function downThreshold(rules, c) {
+    const v = evalFormula(rules?.downAtHp ?? '0', formulaVars(c));
+    return v === null ? 0 : Math.round(v);
+}
+
+/** HP at or below which a combatant dies (the rules' deathAtHp formula; null = no death by HP). Fights saved with the older multiple still work. */
+export function deathThreshold(rules, c) {
+    let src = rules?.deathAtHp;
+    if ((src === null || src === undefined) && rules && 'deathHpMultiple' in rules) {
+        src = rules.deathHpMultiple === null ? '' : `${Number(rules.deathHpMultiple)} * {HPMAX}`;
+    }
+    if (src === undefined) src = '-{HPMAX}';
+    const v = evalFormula(src, formulaVars(c));
+    return v === null ? null : Math.round(v);
+}
+
 export const sideOut = (st, side) => !st.combatants.some(c => c.side === side && active(c));
 
 /** Save the current state for undo (keeps the last 25). */

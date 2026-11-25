@@ -68,7 +68,7 @@ ok(/chat-completions\/generate/.test(text) && /HTTP 200/.test(text), 'endpoint a
 ok(/reasoning/.test(text) && /Let me think/.test(text), 'raw server reply captured');
 ok(/only reasoning/.test(text) && /token limit/.test(text), 'diagnosis explains reasoning-only + cut off');
 ok(/openrouter/.test(text), 'connection info shown');
-ok(/\[Combatants\]/.test(text), 'prompt shown');
+ok(/\[Enemy side\]/.test(text), "prompt shown");
 ok(window.CombatMode.debug.last()?.error?.message === 'No message generated', 'console API has the entry');
 ok(globalThis.fetch.name !== 'wrapped', 'fetch restored after the call');
 

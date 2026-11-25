@@ -55,8 +55,11 @@ function combatantMatchers(st) {
         if (name && counts[name] === 1) pats.push(rx(name).replace(/\s+/g, '\\s+'));
         out.push({ id: c.id, re: new RegExp(`(?<![a-z0-9])(?:${pats.join('|')})(?![a-z0-9])`, 'g') });
     }
+    // "player", "user", "{{user}}"… mean the player's own character (the only user-controlled one, or the only party member)
     const users = st.combatants.filter(c => c.controller === 'user');
-    if (users.length === 1) out.push({ id: users[0].id, re: /(?<![a-z])(?:the\s+)?(?:player|user|hero|pc)(?![a-z])/g });
+    const party = users.filter(c => c.role === 'party');
+    const me = users.length === 1 ? users[0] : party.length === 1 ? party[0] : null;
+    if (me) out.push({ id: me.id, re: /(?<![a-z])(?:the\s+)?(?:player|user|hero|pc)(?![a-z])/g });
     return out;
 }
 
@@ -212,8 +215,11 @@ function parseReaction(text, env) {
     const line = text.replace(BULLET, '').trim();
     if (!line) return null;
     let cond, cons;
-    const arrow = /\s*(?:->|→|=>)\s*/.exec(line);
+    const arrow = /\s*(?:->|→|=>|-&gt;|=&gt;)\s*/.exec(line);
+    // no arrow, but a trigger id: "seraphina if_attacked [dodge]", "goblin if_hp_below 4 flee", "x if_attacked: block (shield)"
+    const tid = arrow ? null : new RegExp(`(?<![a-z])(?:${TRIGGERS.map(t => t.id).join('|')})(?![a-z_])(?:\\s*[:=]?\\s*\\d+)?`, 'i').exec(line);
     if (arrow) { cond = line.slice(0, arrow.index); cons = line.slice(arrow.index + arrow[0].length); }
+    else if (tid) { cond = line.slice(0, tid.index + tid[0].length); cons = line.slice(tid.index + tid[0].length); }
     else {
         const m = /^(.*?(?<![a-z])(?:if|when|whenever|should)(?![a-z])[^,:]*?)\s*[,:]\s*(.+)$/i.exec(line)
             || /^(.*?)\bthen\b\s*(.+)$/i.exec(line)
@@ -221,13 +227,21 @@ function parseReaction(text, env) {
         if (!m) return null;
         cond = m[1]; cons = m[2];
     }
+    // brackets / quotes the LLM copied from the format: "[dodge]", "(block shield)", "<flee>"
+    cons = cons.replace(/[[\]()<>"`*]/g, ' ').replace(/^\s*[:=,;-]+\s*/, '').replace(/\s+/g, ' ').trim();
+    if (!cons) return null;
     const lcCond = cond.toLowerCase();
     const trig = findTrigger(lcCond);
     if (!trig) return null;
     const value = trig.id === 'if_hp_below' ? Number((/(\d+)/.exec(lcCond.slice(trig.index)) || [])[1]) : null;
     const llm = (id) => env.byId(id)?.controller === 'llm';
-    const target = trig.id === 'if_ally_down' ? null : findCombatants(lcCond, env.matchers).find(m => !llm(m.id))?.id || null;
-    const actor = pickReactionActor(cond, cons, trig, env);
+    const mentions = findCombatants(lcCond, env.matchers);
+    // "user if_attacked -> dodge": the line is about one of the player's own combatants (the validator sets it aside)
+    const ifAt = /(?<![a-z])(if|when|whenever|should)(?![a-z])/.exec(lcCond)?.index ?? trig.index;
+    const lead = mentions.filter(m => m.index < ifAt);
+    const ownSide = lead.length && !lead.some(m => llm(m.id)) ? lead[lead.length - 1].id : null;
+    const target = ownSide || trig.id === 'if_ally_down' ? null : mentions.find(m => !llm(m.id))?.id || null;
+    const actor = ownSide || pickReactionActor(cond, cons, trig, env);
     const { action, arg } = reactionAction(cons, env);
     return { actor: actor || null, trigger: trig.id, value: Number.isFinite(value) ? value : null, action, arg, target, raw: line };
 }
@@ -288,7 +302,9 @@ export function parseReply(text, st) {
         effect: (id) => (BUILTIN_ACTIONS[id]?.effect || (st.rules.actions || []).find(a => a.id === id)?.effect || null),
     };
     const out = { narration: '', steps: [], reactions: [], unparsed: [], raw, next: st.next };
-    const sec = splitSections(raw);
+    // {{user}} (an unfilled macro) means the player; written as "user" so it isn't read as a {…} reaction block
+    const work = raw.replace(/\{\{\s*user\s*\}\}/gi, 'user');
+    const sec = splitSections(work);
     out.format = sec ? 'sections' : 'prose'; // debug: NARRATION/PLAN/REACTIONS headers found, or loose prose
 
     const addReactionLine = (line, strict) => {
@@ -315,7 +331,7 @@ export function parseReply(text, st) {
         }
     } else {
         out.narration = raw;
-        for (const s of sentences(raw)) {
+        for (const s of sentences(work)) {
             if (/\{[^}]*\}/.test(s) || /^\W*(if|when|whenever|should)\b/i.test(s)) { addReactionLine(s, false); continue; }
             let actor = null;
             for (const cl of clauses(s)) {

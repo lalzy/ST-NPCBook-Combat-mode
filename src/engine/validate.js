@@ -4,6 +4,7 @@
  * Errors block "Run plan"; warnings don't. Movement is simulated so reach checks see earlier moves.
  */
 import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
+import { packOf } from './system.js';
 import { dist, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
 import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, fpCost } from './lookup.js';
 import { isStunned, effMove } from './effects.js';
@@ -74,14 +75,24 @@ export function validateReview(st, review) {
 
     for (const r of review.reactions) {
         r.flags = [];
-        if (r.off) continue;
         const a = get(r.actor);
+        // a reaction for a combatant the player controls: the player picks that defense, so it is set aside
+        if (a && !isLlm(a)) {
+            r.ownSide = true;
+            r.off = true;
+            r.flags.push({ level: 'warn', msg: `${a.name} is yours: you choose their defense when they're attacked, so this reaction is ignored. Pick one of the LLM's combatants to use it.` });
+            continue;
+        }
+        if (r.ownSide) { r.ownSide = false; r.off = false; } // actor changed to an LLM combatant
+        if (r.off) continue;
         if (!a) { r.flags.push({ level: 'error', msg: r.actor ? `No combatant "${r.actor}"` : 'Which combatant?' }); continue; }
         if (!isLlm(a)) { r.flags.push({ level: 'error', msg: `${a.id} isn't controlled by the LLM` }); continue; }
         if (!TRIGGER_IDS.includes(r.trigger)) { r.flags.push({ level: 'error', msg: `Unknown trigger "${r.trigger}"` }); continue; }
         if (r.trigger === 'if_hp_below' && !Number.isFinite(Number(r.value))) { r.flags.push({ level: 'error', msg: 'HP threshold missing' }); continue; }
         if (r.target && !get(r.target)) { r.flags.push({ level: 'error', msg: `No combatant "${r.target}"` }); continue; }
-        if (DEFENSES.includes(r.action)) {
+        if (DEFENSES.includes(r.action) && r.action !== 'none' && packOf(st).defense.model === 'passive') {
+            r.flags.push({ level: 'warn', msg: `This game system has no defense rolls (attacks must reach ${packOf(st).defense.passiveName}), so "${r.action}" does nothing` });
+        } else if (DEFENSES.includes(r.action)) {
             if (r.trigger !== 'if_attacked') r.flags.push({ level: 'warn', msg: 'Defenses only apply to "if attacked"' });
             else if (r.action !== 'none' && !findDefense(a, r.action, r.arg)) r.flags.push({ level: 'warn', msg: `${a.id} has no ${r.action} on its sheet, so its best defense is used` });
         } else if (!effectOf(st.rules, r.action)) {

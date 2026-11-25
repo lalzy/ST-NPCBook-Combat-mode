@@ -14,7 +14,8 @@ class Popup { constructor(html) { this.dlg = document.createElement('dialog'); t
 // NPC Book: Mira is a companion wrongly guessed as enemy (role raider); Tobb is a farmer flagged enemy: false
 const MIRA = { ...SPEARMAN, key: 'npcbook:mira', name: 'Mira' };
 const TOBB = { key: 'npcbook:tobb', name: 'Tobb', hp: 10, combat: [] };
-window.NPCBook = { getInstance: (k) => ({ 'npcbook:mira': { traits: { role: 'raider' } }, 'npcbook:tobb': { enemy: false }, 'npcbook:gob_spear': { enemy: true }, 'npcbook:gob_bow': { enemy: true } })[k] || null };
+// NPC Book is asked with its own ids (Roll Dice's key without the "npcbook:" source prefix)
+window.NPCBook = { getInstance: (k) => ({ 'mira': { traits: { role: 'raider' } }, 'tobb': { enemy: false }, 'gob_spear': { enemy: true }, 'gob_bow': { enemy: true } })[k] || null };
 const prompts = [];
 const meta = {};
 const context = {
@@ -59,8 +60,8 @@ const st = meta.gurps_combat;
 ok(st && st.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join() === 'bob:player:party:user,mira:player:ally:llm,goblin#1:enemy:enemy:llm,goblin#2:enemy:enemy:llm', 'combatants: ' + st?.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join());
 ok(st.bystanders.map(b => b.name).join() === 'Tobb', 'bystander stored');
 ok(context.extensionSettings.gurps_combat.sideMemory['npcbook:mira'] === 'ally', 'Mira\'s side remembered');
-ok(/mira \(Mira\) · YOURS \(ally of the player/.test(prompts[0]) && /\[Bystanders, present but not fighting\] Tobb/.test(prompts[0]), 'prompt marks the ally and the bystander');
-ok(/bob \(Bob\) · player's side/.test(prompts[0]), 'party marked as the player\'s side');
+ok(/mira \(Mira\) · YOURS · ALLY of the player/.test(prompts[0]) && /\[Bystanders, present but not fighting\] Tobb/.test(prompts[0]), 'prompt marks the ally and the bystander');
+ok(/\[Player's side\][^\n]*\n- bob \(Bob\) · the player acts/.test(prompts[0]), 'party listed under the player\'s side');
 
 // ally told to attack the party is blocked, with a fix
 const { setReview } = await import(`${G}/src/engine/turns.js`);
@@ -72,6 +73,14 @@ ok(rv.steps[0].target !== 'bob', 'parser never aims an ally at the party: ' + rv
 rv.steps[0].target = 'bob'; // picked by hand in the review
 validateReview(s2, rv);
 ok(rv.blocking && rv.steps[0].flags.some(f => /own side/.test(f.msg) && f.fix?.value?.startsWith('goblin')), 'ally attacking the party is blocked, fix targets a goblin');
+// reactions written for the player's own side: "user", {{user}} and the persona name all mean Bob; set aside, not blocking
+const { reactionSentence } = await import(`${G}/src/engine/turns.js`);
+const rr = validateReview(s2, parseReply('NARRATION:\nGo.\nREACTIONS:\n- user if_attacked -> dodge\n- {{user}} if_attacked -> block\n- Bob if_retreats -> attack\n- mira if_attacked -> dodge', s2));
+ok(rr.reactions.slice(0, 3).every(r => r.actor === 'bob' && !r.target && r.off && r.ownSide), 'user / {{user}} / persona name resolve to bob: ' + JSON.stringify(rr.reactions.map(r => [r.actor, r.target, r.off])));
+ok(!rr.blocking && rr.reactions[0].flags[0].msg.includes('you choose their defense'), 'own-side reactions are ignored with a note, not an error');
+ok(rr.reactions[3].actor === 'mira' && !rr.reactions[3].off, 'ally reaction kept');
+ok(reactionSentence(rr.reactions[3], s2) === 'Mira: when attacked, dodges.', 'sentence: ' + reactionSentence(rr.reactions[3], s2));
+ok(reactionSentence({ actor: 'goblin#1', trigger: 'if_retreats', target: 'bob', action: 'attack', arg: 'spear' }, s2) === 'goblin#1: when Bob backs away, attacks with spear.', 'sentence with target and weapon');
 closeArena({ save: false }); delete meta.gurps_combat;
 
 // ── second fight: Mira starts as an ally (remembered); nobody in the party blocks the start

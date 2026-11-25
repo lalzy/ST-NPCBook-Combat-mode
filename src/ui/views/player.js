@@ -1,9 +1,15 @@
 import { esc } from '../../core/text.js';
 import { BUILTIN_ACTIONS } from '../../core/constants.js';
 import { options, button, icon } from '../html.js';
-import { reactionText } from '../../engine/turns.js';
+import { reactionSentence } from '../../engine/turns.js';
 import { opponents, allies, nearestOpponent } from '../../engine/geometry.js';
+import { helpless } from '../../engine/state.js';
 import { isStunned, conditions, conditionText } from '../../engine/effects.js';
+import { INTENTS, EFFECTS, ATTRS, MODES, SIZES, DAMAGE_TYPES, rollOptions, checkTarget, weaponText, capsOf } from '../../engine/narrative.js';
+import { packOf, valueText } from '../../engine/system.js';
+import { attrName } from '../../engine/effects.js';
+
+export const FREEFORM = 'freeform';
 
 /** Fill in sensible defaults for the action form. */
 export function normalizeForm(st, form) {
@@ -11,28 +17,30 @@ export function normalizeForm(st, form) {
     const f = { action: 'attack', weapon: '', yards: '', mod: 0, ...form };
     if (!mine.some(c => c.id === f.actor)) f.actor = (mine.find(c => !c.acted) || mine[0])?.id || '';
     const actor = mine.find(c => c.id === f.actor);
-    const opp = actor ? opponents(st, actor) : [];
+    const opp = actor ? [...opponents(st, actor), ...st.combatants.filter(c => c.side !== actor.side && helpless(c))] : [];
     const mates = actor ? [actor, ...allies(st, actor), ...st.combatants.filter(c => c.side === actor.side && c.status === 'down')] : [];
     if (!opp.some(o => o.id === f.target) && !mates.some(o => o.id === f.target)) f.target = actor ? nearestOpponent(st, actor)?.id || '' : '';
     if (actor && f.weapon && !actor.weapons.some(w => w.name === f.weapon)) f.weapon = '';
     return f;
 }
 
-export function playerView(st, form) {
+export function playerView(st, form, ui = {}) {
     const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok');
     if (!mine.length) return '<p class="gc-muted">None of your combatants can act. Press Next turn.</p>';
     const f = normalizeForm(st, form);
     const actor = mine.find(c => c.id === f.actor);
-    const actions = [...Object.keys(BUILTIN_ACTIONS), ...st.rules.actions.map(a => a.id).filter(id => !BUILTIN_ACTIONS[id])];
+    const actions = [...Object.keys(BUILTIN_ACTIONS), ...st.rules.actions.map(a => a.id).filter(id => !BUILTIN_ACTIONS[id]), { value: FREEFORM, label: '✎ free-form (describe it)' }];
+    const free = f.action === FREEFORM;
     const targets = [
         ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${Math.abs(o.pos - actor.pos)} yd)` })),
+        ...st.combatants.filter(c => c.side !== actor.side && helpless(c)).map(o => ({ value: o.id, label: `${o.id} (${o.status}, helpless) (${Math.abs(o.pos - actor.pos)} yd)` })),
         { value: actor.id, label: `${actor.id} (self)` },
         ...st.combatants.filter(c => c.side === actor.side && c.id !== actor.id && ['ok', 'down'].includes(c.status))
             .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${Math.abs(o.pos - actor.pos)} yd)` })),
     ];
     const weapons = [{ value: '', label: '(best in reach)' }, ...actor.weapons.map(w => ({
         value: w.name,
-        label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.skill}${w.cost ? ` · ${w.cost} FP` : ''}` : `${w.name} · ${w.skill}`,
+        label: w.ability ? `✦ ${w.name} (${w.ability}) · ${valueText(st, w.skill)}${w.cost ? ` · ${w.cost} FP` : ''}` : `${w.name} · ${valueText(st, w.skill)}`,
     }))];
 
     return `
@@ -41,25 +49,89 @@ export function playerView(st, form) {
         ${mine.length > 1 ? `<label>Who<select class="text_pole" data-form="actor">${options(mine.map(c => ({ value: c.id, label: `${c.id}${c.acted ? ' (acted)' : ''}` })), f.actor)}</select></label>` : ''}
         <label>Action<select class="text_pole" data-form="action">${options(actions, f.action)}</select></label>
         <label>Target<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>
-        <label>Weapon / ability<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>
+        ${free ? '' : `<label>Weapon / ability<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>
         <label>Yards<input class="text_pole" type="number" min="0" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${actor.move}"></label>
         <label>Mod<input class="text_pole" type="number" step="1" data-form="mod" value="${esc(f.mod)}"></label>
-        ${button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary' })}
+        ${button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary' })}`}
       </div>
+      ${free ? freeformView(st, f, actor, ui) : ''}
       ${isStunned(actor) ? `<p class="gc-warn-text gc-small">${esc(actor.id)} is stunned and can't act this turn (${esc(conditions(actor).map(conditionText).join(', '))}).</p>` : ''}
       ${actor.acted ? `<p class="gc-muted gc-small">${esc(actor.id)} already acted this turn. The engine won't stop you, so it's your call.</p>` : ''}
       ${reactionsBox(st)}`;
 }
 
 function reactionsBox(st) {
-    if (!st.reactions.length) return '<p class="gc-muted gc-small">No enemy reactions planned. Attacked foes use their best defense.</p>';
+    if (!st.reactions.length) return '<p class="gc-muted gc-small">No reactions planned. The LLM\'s combatants use their best defense when attacked.</p>';
     return `
       <div class="gc-reactions">
-        <b>Enemy reactions, pre-planned by the LLM</b>
+        <b>Reactions the LLM planned for this turn</b>
+        <div class="gc-muted gc-small">They fire on their own while you act, without asking the LLM again.</div>
         ${st.reactions.map((r, i) => `
           <div class="gc-reaction${r.fired ? ' gc-off' : ''}">
-            <code>${esc(reactionText(r))}</code>${r.fired ? ' <span class="gc-muted">(used)</span>' : ''}
+            <span>${esc(reactionSentence(r, st))}</span>${r.fired ? ' <span class="gc-muted">(used)</span>' : ''}
             <button type="button" class="gc-icon-btn" data-act="rm-reaction" data-i="${i}" aria-label="Remove reaction">${icon('xmark')}</button>
           </div>`).join('')}
+      </div>`;
+}
+
+/** Free-form action: the player's words, then the check the engine worked out, editable before the roll. */
+function freeformView(st, f, actor, ui) {
+    const ck = ui.check && ui.check.actor === actor.id ? ui.check : null;
+    const ask = `
+      <label class="gc-block">What do you do? <small class="gc-muted">e.g. "I demand it surrender", "I tie it up with my rope", "I kick sand in its eyes"</small>
+        <textarea class="text_pole" rows="2" data-form="text" placeholder="Describe the action in your own words">${esc(f.text || '')}</textarea>
+      </label>
+      <div class="gc-row-end">${button('nar-check', `${icon('scale-balanced')} Work out the check`, { cls: ck ? '' : 'gc-primary' })}</div>`;
+    if (!ck) return ask;
+    const t = ck.target ? st.combatants.find(c => c.id === ck.target) : null;
+    const total = checkTarget(ck);
+    const pack = packOf(st);
+    const { situation: SITUATION_LIMIT, judge: LLM_MOD_LIMIT } = capsOf(ck);
+    const rolls = rollOptions(actor, st).map(o => ({ value: o.name, label: `${o.name} ${valueText(st, o.value)}${o.kind === 'skill' ? '' : ' (attribute)'}` }));
+    if (ck.roll && !rolls.some(r => r.value === ck.roll.name)) rolls.unshift({ value: ck.roll.name, label: `${ck.roll.name} ${valueText(st, ck.roll.value)}` });
+    const rollLine = pack.test === 'under'
+        ? `Roll ${pack.dice.count}d${pack.dice.die}: ${total} or less`
+        : `Roll ${pack.dice.count}d${pack.dice.die} ${valueText(st, total)}${ck.mode === 'attack' ? ` vs ${t ? `${t.id}'s ` : ''}${pack.defense.model === 'passive' ? pack.defense.passiveName : pack.labels.target}` : ` vs ${pack.labels.target} ${pack.checks.normal}`}`;
+    const sit = ck.mods.filter(m => !m.free);
+    const extra = ck.mods.filter(m => m.free);
+    const mine = extra.find(m => m.user);
+    const sitSum = sit.filter(m => m.on).reduce((n, m) => n + (Number(m.value) || 0), 0);
+    const modRow = (m, i) => `
+        <div class="gc-ff-mod${m.on ? '' : ' gc-off'}">
+          <input type="checkbox" data-chk="mod-on" data-i="${i}"${m.on ? ' checked' : ''} aria-label="Use this modifier">
+          <input class="text_pole gc-yd" type="number" step="1" data-chk="mod-val" data-i="${i}" value="${esc(m.value)}" aria-label="Modifier">
+          <span>${esc(m.label)}</span>
+        </div>`;
+    return `${ask}
+      <div class="gc-ff-check">
+        <div class="gc-ff-head"><b>The check</b> <span class="gc-muted gc-small">· change anything, then roll</span></div>
+        <div class="gc-form">
+          <label>Resolve as<select class="text_pole" data-chk="mode">${options(Object.entries(MODES).map(([id, label]) => ({ value: id, label })), ck.mode)}</select></label>
+          ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>Trying to<select class="text_pole" data-chk="intent">${options(Object.entries(INTENTS).filter(([id]) => id !== 'improvised').map(([id, x]) => ({ value: id, label: x.label })), ck.intent)}</select></label>` : ''}
+          ${ck.mode !== 'narrative' ? `<label>${esc(actor.id)} rolls<select class="text_pole" data-chk="roll">${options(rolls, ck.roll?.name)}</select></label>` : ''}
+          ${ck.mode === 'contest' ? `<label>${t ? `${esc(t.id)} resists with` : 'Resisted by'}<select class="text_pole" data-chk="resist">${options([{ value: '', label: 'nothing (no resistance roll)' }, ...ATTRS.map(a => ({ value: a, label: attrName(t || actor, a, pack) }))], ck.resist?.role || '')}</select></label>` : ''}
+          ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>If it works<select class="text_pole" data-chk="effect">${options(Object.entries(EFFECTS).filter(([id]) => id !== 'damage').map(([id, label]) => ({ value: id, label })), ck.effect)}</select></label>` : ''}
+        </div>
+        ${ck.mode === 'attack' && ck.weapon ? `
+        <div class="gc-form">
+          <label>Object<input class="text_pole" type="text" data-chk="object" value="${esc(ck.weapon.object)}"></label>
+          <label>Used<select class="text_pole" data-chk="thrown">${options([{ value: 'yes', label: 'thrown' }, { value: 'no', label: 'swung / hand-held' }], ck.weapon.ranged ? 'yes' : 'no')}</select></label>
+          <label>Size<select class="text_pole" data-chk="size">${options(Object.entries(SIZES).map(([id, x]) => ({ value: id, label: x.label })), ck.weapon.size)}</select></label>
+          <label>Damage<span class="gc-row"><input class="text_pole gc-yd" type="number" min="1" max="3" data-chk="dn" value="${esc(ck.weapon.damage.n)}" aria-label="Dice">d<input class="text_pole gc-yd" type="number" min="-4" max="4" data-chk="dadd" value="${esc(ck.weapon.damage.add)}" aria-label="Plus"><select class="text_pole" data-chk="dtype" aria-label="Damage type">${options(Object.keys(DAMAGE_TYPES), ck.weapon.type)}</select></span></label>
+        </div>
+        <div class="gc-muted gc-small">${esc(weaponText(ck.weapon))} · damage from size and ${esc(actor.id)}'s ${esc(attrName(actor, 'strength', pack))}, at most 3 dice ±4</div>` : ''}
+        ${ck.mode === 'narrative' ? '' : `<div class="gc-sub">Situation <span class="gc-muted gc-small">· common-sense modifiers, capped at ±${SITUATION_LIMIT} in total${sitSum !== Math.max(-SITUATION_LIMIT, Math.min(SITUATION_LIMIT, sitSum)) ? ` (now ${sitSum > 0 ? '+' : ''}${sitSum}, so capped)` : ''}</span></div>
+        ${ck.mods.map((m, i) => (m.free ? '' : modRow(m, i))).join('') || '<div class="gc-muted gc-small">Nothing in the situation helps or hurts.</div>'}
+        ${extra.filter(m => !m.user).map(m => modRow(m, ck.mods.indexOf(m))).join('')}
+        <div class="gc-ff-mod"><span class="gc-muted">Your own modifier</span> <input class="text_pole gc-yd" type="number" step="1" data-chk="free" value="${esc(mine?.value ?? 0)}" aria-label="Your own modifier"></div>`}
+        ${ck.notes.map(n => `<div class="gc-muted gc-small">${icon('circle-info')} ${esc(n)}</div>`).join('')}
+        ${ui.judgeError ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ui.judgeError)}</div>` : ''}
+        ${ck.blocked ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ck.blocked)}</div>` : ''}
+        <div class="gc-row-end">
+          <span class="gc-grow"><b>${ck.auto ? 'No roll needed' : esc(rollLine)}</b>${ck.resist && !ck.auto ? `<span class="gc-muted gc-small"> · then ${esc(t?.id || 'the target')} resists with ${esc(ck.resist.name)} ${esc(valueText(st, ck.resist.value))} and must beat your margin</span>` : ''}${ck.mode === 'attack' ? `<span class="gc-muted gc-small"> · then ${esc(t?.id || 'the target')} defends as usual, and a hit deals ${esc(ck.weapon.damage.n)}d6${ck.weapon.damage.add ? esc((ck.weapon.damage.add > 0 ? '+' : '') + ck.weapon.damage.add) : ''} ${esc(ck.weapon.type)}</span>` : ''}</span>
+          ${button('nar-judge', ui.judging ? `${icon('spinner fa-spin')} Asking…` : `${icon('wand-magic-sparkles')} Ask the LLM to judge`, { disabled: !!ui.judging, title: `The LLM picks the roll and adds one modifier (at most ±${LLM_MOD_LIMIT}). The engine still rolls.` })}
+          ${button('nar-cancel', 'Cancel')}
+          ${button('nar-roll', ck.mode === 'narrative' ? `${icon('feather')} Do it` : `${icon('dice')} Roll`, { cls: 'gc-primary', disabled: !!ck.blocked })}
+        </div>
       </div>`;
 }

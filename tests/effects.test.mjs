@@ -50,7 +50,7 @@ test('effect abilities are read from the sheet', () => {
     const ansel = byId(st, 'ansel');
     assert.equal(ansel.weapons.length, 7);
     const heal = ansel.weapons.find(w => w.name === 'Minor Healing');
-    assert.deepEqual([heal.fx, heal.aim, heal.use, heal.amount], ['heal', 'ally', 'utility', { n: 1, add: 1 }]);
+    assert.deepEqual([heal.fx, heal.aim, heal.use, heal.amount], ['heal', 'ally', 'utility', { n: 1, sides: 6, add: 1 }]);
     assert.equal(heal.damage, null);
     assert.equal(byId(st, 'goblin').attrs.HT, 10);
 });
@@ -83,7 +83,7 @@ test('stun: resisted by HT in a opposed roll, stunned loses its action, wears of
     act(st, { actor: 'ansel', action: 'cast', target: 'goblin', weapon: 'Daze' });
     const gob = byId(st, 'goblin');
     assert.ok(isStunned(gob));
-    assert.equal(condMod(gob, 'defense'), -4);
+    assert.equal(condMod(gob, 'defense'), -2);
     endTurn(st); // player turn ends: the goblin's stun doesn't count down yet
     assert.ok(isStunned(gob));
     st.next = 'enemy';
@@ -152,7 +152,7 @@ test('LLM: "heals" with an ally ability targets the ally; manual conditions', ()
     const rv = validateReview(st, parseReply('PLAN:\n- ansel heals bob with minor healing\n- ansel casts daze at goblin\nREACTIONS:\n- ansel if_attacked -> dodge', st));
     assert.deepEqual(rv.steps.map(s => [s.actor, s.action, s.target]), [['ansel', 'cast', 'bob'], ['ansel', 'cast', 'goblin']]);
     assert.ok(rv.steps.every(s => !s.flags.some(f => f.level === 'error')));
-    assert.match(buildPrompt(st), /Minor Healing \(spell, heals 1d\+1 HP, on ally, no defense, any range, 2 FP\)/);
+    assert.match(buildPrompt(st), /Minor Healing \(spell, heals 1d6\+1 HP, on ally, no defense, any range, 2 FP\)/);
 
     addManualCondition(st, 'goblin', { name: 'Blinded', kind: 'debuff', stat: 'attack', mod: -6, turns: 2 });
     assert.equal(condMod(byId(st, 'goblin'), 'attack'), -6);
