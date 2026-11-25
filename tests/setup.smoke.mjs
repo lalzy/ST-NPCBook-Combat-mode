@@ -1,0 +1,86 @@
+// Fight setup smoke test: sides, LLM guesses, overrides, memory, allies and bystanders. node tests/setup.smoke.mjs (needs jsdom)
+import { JSDOM } from 'jsdom';
+const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div></body>', { url: 'http://localhost/' });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement });
+const G = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { BOB, SPEARMAN, ARCHER } = await import(`${G}/tests/fixtures.mjs`);
+
+const toasts = [];
+globalThis.toastr = { info() {}, warning: (...a) => toasts.push(a), error: (...a) => toasts.push(a), success() {} };
+let popupAnswer = 1; const popups = [];
+class Popup { constructor(html) { this.dlg = document.createElement('dialog'); this.dlg.innerHTML = html; document.body.appendChild(this.dlg); popups.push(this); }
+  show() { return new Promise(res => { this.close = () => { this.dlg.remove(); res(popupAnswer); }; }); } }
+
+// NPC Book: Mira is a companion wrongly guessed as enemy (role raider); Tobb is a farmer flagged enemy: false
+const MIRA = { ...SPEARMAN, key: 'npcbook:mira', name: 'Mira' };
+const TOBB = { key: 'npcbook:tobb', name: 'Tobb', hp: 10, combat: [] };
+window.NPCBook = { getInstance: (k) => ({ 'npcbook:mira': { traits: { role: 'raider' } }, 'npcbook:tobb': { enemy: false }, 'npcbook:gob_spear': { enemy: true }, 'npcbook:gob_bow': { enemy: true } })[k] || null };
+const prompts = [];
+const meta = {};
+const context = {
+  chatMetadata: meta, extensionSettings: {}, name1: 'Bob', chat: [],
+  saveSettingsDebounced() {}, saveMetadata() {}, setExtensionPrompt() {},
+  eventSource: { on() {} }, event_types: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' },
+  Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 },
+  generateRaw: async ({ prompt }) => { prompts.push(prompt); return 'NARRATION:\nSteel.\nPLAN:\n- mira attack bob\nREACTIONS:\n- goblin#1 if_attacked -> dodge'; },
+};
+globalThis.SillyTavern = { getContext: () => context };
+window.RollDice = { version: 3, getCharacters: () => [BOB, MIRA, SPEARMAN, ARCHER, TOBB], insertIntoInput() {} };
+
+const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
+const ok = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); };
+const ev = (el, type) => el.dispatchEvent(new window.Event(type, { bubbles: true }));
+const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+await import(`${G}/index.js`);
+await tick();
+const { openSetup } = await import(`${G}/src/ui/setup.js`);
+const { closeArena } = await import(`${G}/src/ui/arena.js`);
+const lane = (dlg, side) => dlg.querySelector(`[data-lane="${side}"]`).textContent;
+
+// ── first fight
+let p = openSetup({ scene: 'Goblins on the road', include: (ch) => ch.key !== 'npcbook:tobb' });
+await tick(1);
+let dlg = popups.at(-1).dlg;
+ok(/Bob/.test(lane(dlg, 'party')), 'Bob in party (persona)');
+ok(/Mira/.test(lane(dlg, 'enemy')) && /guessed from raider/.test(lane(dlg, 'enemy')), 'Mira guessed enemy from role, with the reason');
+ok(/Goblin/.test(lane(dlg, 'enemy')) && /marked it "enemy"/.test(lane(dlg, 'enemy')), 'goblins enemy from the LLM flag');
+ok(/Tobb/.test(lane(dlg, 'neutral')), 'Tobb a bystander (enemy: false)');
+ok(/Mira is an enemy only by guess/.test(dlg.querySelector('#gc_checks').textContent), 'weak guess flagged in checks');
+
+click(dlg.querySelector('[data-side="ally"][data-i="1"]'));
+ok(/Mira/.test(lane(dlg, 'ally')) && /changed/.test(lane(dlg, 'ally')), 'Mira moved to allies, marked changed');
+const rem = dlg.querySelector('[data-k="remember"][data-i="1"]'); rem.checked = true; ev(rem, 'change');
+const tobb = dlg.querySelector('[data-k="include"][data-i="4"]'); tobb.checked = true; ev(tobb, 'change');
+ok(/Bystanders \(the LLM is told/.test(dlg.querySelector('#gc_checks').textContent), 'bystander listed in checks');
+popups.at(-1).close(); await p; await tick(40);
+
+const st = meta.gurps_combat;
+ok(st && st.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join() === 'bob:player:party:user,mira:player:ally:llm,goblin#1:enemy:enemy:llm,goblin#2:enemy:enemy:llm', 'combatants: ' + st?.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join());
+ok(st.bystanders.map(b => b.name).join() === 'Tobb', 'bystander stored');
+ok(context.extensionSettings.gurps_combat.sideMemory['npcbook:mira'] === 'ally', 'Mira\'s side remembered');
+ok(/mira \(Mira\) · YOURS \(ally of the player/.test(prompts[0]) && /\[Bystanders, present but not fighting\] Tobb/.test(prompts[0]), 'prompt marks the ally and the bystander');
+ok(/bob \(Bob\) · player's side/.test(prompts[0]), 'party marked as the player\'s side');
+
+// ally told to attack the party is blocked, with a fix
+const { setReview } = await import(`${G}/src/engine/turns.js`);
+const { parseReply } = await import(`${G}/src/llm/parse.js`);
+const { validateReview } = await import(`${G}/src/engine/validate.js`);
+const s2 = JSON.parse(JSON.stringify(st)); s2.next = 'enemy';
+const rv = validateReview(s2, parseReply('PLAN:\n- mira attack bob', s2));
+ok(rv.steps[0].target !== 'bob', 'parser never aims an ally at the party: ' + rv.steps[0].target);
+rv.steps[0].target = 'bob'; // picked by hand in the review
+validateReview(s2, rv);
+ok(rv.blocking && rv.steps[0].flags.some(f => /own side/.test(f.msg) && f.fix?.value?.startsWith('goblin')), 'ally attacking the party is blocked, fix targets a goblin');
+closeArena({ save: false }); delete meta.gurps_combat;
+
+// ── second fight: Mira starts as an ally (remembered); nobody in the party blocks the start
+p = openSetup({ scene: 'Again' });
+await tick(1);
+dlg = popups.at(-1).dlg;
+ok(/Mira/.test(lane(dlg, 'ally')) && /remembered/.test(lane(dlg, 'ally')), 'Mira remembered as ally next time');
+const bob = dlg.querySelector('[data-k="include"][data-i="0"]'); bob.checked = false; ev(bob, 'change');
+ok(/Nobody in your party/.test(dlg.querySelector('#gc_checks').textContent), 'empty party shown as a problem');
+popups.at(-1).close(); await p; await tick(20);
+ok(!meta.gurps_combat && toasts.some(t => /at least one character in your party/.test(t[0])), 'start refused without a party');
+console.log('\nALL SETUP SMOKE CHECKS PASSED');

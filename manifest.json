@@ -1,0 +1,11 @@
+{
+    "display_name": "Combat Mode (for use with GURPS®)",
+    "loading_order": 20,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "",
+    "version": "0.6.0",
+    "homePage": ""
+}

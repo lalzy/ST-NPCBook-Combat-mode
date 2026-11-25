@@ -1,0 +1,333 @@
+/**
+ * Turn an LLM reply into { narration, steps, reactions }.
+ * Accepts the requested NARRATION/PLAN/REACTIONS format, and also loose prose such as
+ *   "I want to use goblin#2, it will shoot at Bob with its bow, then immediately move closer."
+ *   "If Bob attacks, block with the shield."   "goblin#1: {defend: shield, player-retreat: grapple}"
+ * Nothing here checks the sheets; validate.js does that.
+ */
+import { BUILTIN_ACTIONS, TRIGGERS } from '../core/constants.js';
+import { rx } from '../core/text.js';
+import { findWeapon } from '../engine/lookup.js';
+import { aimOf } from '../engine/effects.js';
+
+const NOT_WEAPONS = new Set(['turn', 'way', 'ground', 'position', 'place', 'head', 'eyes', 'friend', 'ally', 'comrade', 'partner', 'target', 'foe', 'enemy', 'best', 'last', 'chance', 'move', 'side', 'back', 'feet', 'footing', 'breath']);
+const BULLET = /^\s*(?:[-*•]|\d+[.)]|\d+\s+(?=[a-z]))\s*/i;
+
+// ── vocabulary ─────────────────────────────────────────────────────────
+
+function actionVocab(rules) {
+    const list = [];
+    for (const a of rules.actions || []) list.push({ id: a.id, words: [a.id, a.id.replace(/_/g, ' '), ...a.aliases] });
+    for (const [id, a] of Object.entries(BUILTIN_ACTIONS)) list.push({ id, words: [id, ...a.aliases] });
+    return list.map(x => ({ id: x.id, words: [...new Set(x.words.map(w => w.toLowerCase()))] }));
+}
+
+/** All action words in lowercase text, earliest first; at the same spot the longer phrase wins. */
+function findActions(lc, vocab) {
+    const hits = [];
+    for (const v of vocab) {
+        for (const w of v.words) {
+            const re = new RegExp(`(?<![a-z])${rx(w)}`, 'g');
+            let m;
+            while ((m = re.exec(lc))) hits.push({ id: v.id, index: m.index, len: w.length });
+        }
+    }
+    hits.sort((a, b) => a.index - b.index || b.len - a.len);
+    const out = [];
+    for (const h of hits) {
+        const last = out[out.length - 1];
+        if (last && h.index < last.index + last.len) continue; // overlaps a longer/earlier hit
+        out.push(h);
+    }
+    return out;
+}
+
+function combatantMatchers(st) {
+    const counts = {};
+    for (const c of st.combatants) { const n = c.name.toLowerCase().trim(); counts[n] = (counts[n] || 0) + 1; }
+    const out = [];
+    for (const c of st.combatants) {
+        const pats = [];
+        const m = /^(.*)#(\d+)$/.exec(c.id);
+        if (m) pats.push(`${rx(m[1]).replace(/_/g, '[\\s_]*')}\\s*(?:#|no\\.?|number)?\\s*${m[2]}(?![0-9])`);
+        else pats.push(rx(c.id).replace(/_/g, '[\\s_]*'));
+        const name = c.name.toLowerCase().trim();
+        if (name && counts[name] === 1) pats.push(rx(name).replace(/\s+/g, '\\s+'));
+        out.push({ id: c.id, re: new RegExp(`(?<![a-z0-9])(?:${pats.join('|')})(?![a-z0-9])`, 'g') });
+    }
+    const users = st.combatants.filter(c => c.controller === 'user');
+    if (users.length === 1) out.push({ id: users[0].id, re: /(?<![a-z])(?:the\s+)?(?:player|user|hero|pc)(?![a-z])/g });
+    return out;
+}
+
+/** Combatants mentioned in lowercase text, non-overlapping, in order. */
+function findCombatants(lc, matchers) {
+    const hits = [];
+    for (const mt of matchers) {
+        mt.re.lastIndex = 0;
+        let m;
+        while ((m = mt.re.exec(lc))) hits.push({ id: mt.id, index: m.index, end: m.index + m[0].length });
+    }
+    hits.sort((a, b) => a.index - b.index || (b.end - b.index) - (a.end - a.index));
+    const out = [];
+    for (const h of hits) {
+        const last = out[out.length - 1];
+        if (last && h.index < last.end) continue;
+        out.push(h);
+    }
+    return out;
+}
+
+function stripMentions(text, matchers) {
+    let lc = text.toLowerCase();
+    for (const h of findCombatants(lc, matchers).reverse()) lc = lc.slice(0, h.index) + ' ' + lc.slice(h.end);
+    return lc;
+}
+
+/** Text after a matched word, skipping the rest of that word ("flee" in "flees"). */
+const afterWord = (text, hit) => text.slice(hit.index + hit.len).replace(/^[a-z']*/i, '');
+
+const cleanArg = (s) => s.replace(/\b(with|using|use|the|its|it's|his|her|their|a|an|at|him|them|on|to)\b/gi, ' ')
+    .replace(/[^a-z0-9#' -]/gi, ' ').replace(/\s+/g, ' ').trim();
+
+// ── text splitting ─────────────────────────────────────────────────────
+
+function sentences(text) {
+    return String(text).split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9"'(])/).map(s => s.trim()).filter(Boolean);
+}
+
+function clauses(sentence) {
+    return sentence.replace(BULLET, '')
+        .split(/\s*(?:,\s*(?:and\s+)?then\b|\band\s+then\b|;|\bthen\b)\s*/i)
+        .map(s => s.trim().replace(/^[,.\s]+|[,.\s]+$/g, ''))
+        .filter(Boolean);
+}
+
+// ── plan steps ─────────────────────────────────────────────────────────
+
+function parseStep(clause, env, prevActor, structured) {
+    const lc = clause.toLowerCase();
+    // action words inside a combatant's name don't count ("healer#1", "hexer")
+    const names = findCombatants(lc, env.matchers);
+    const acts = findActions(lc, env.vocab).filter(h => !names.some(m => h.index >= m.index && h.index < m.end));
+    if (!acts.length) return [];
+    // one clause may hold several actions: "shoots at Bob and moves closer"
+    const cuts = [acts[0]];
+    for (const a of acts.slice(1)) if (a.id !== cuts[cuts.length - 1].id) cuts.push(a);
+    const steps = [];
+    let actor = prevActor;
+    cuts.forEach((act, i) => {
+        const start = i === 0 ? 0 : act.index;
+        const end = i + 1 < cuts.length ? cuts[i + 1].index : clause.length;
+        const piece = clause.slice(start, end);
+        const offset = act.index - start;
+        const step = parsePiece(piece, piece.toLowerCase(), { ...act, index: offset }, env, actor, structured);
+        actor = step.actor || actor;
+        steps.push(step);
+    });
+    return steps;
+}
+
+function parsePiece(piece, lc, act, env, prevActor, structured) {
+    const mentions = findCombatants(lc, env.matchers);
+    const llm = (id) => env.byId(id)?.controller === 'llm';
+    const before = mentions.filter(m => m.index < act.index && llm(m.id));
+    const actor = before.length ? before[before.length - 1].id : prevActor || null;
+    const a = env.byId(actor);
+    const others = mentions.filter(m => m.id !== actor && (!a || env.byId(m.id)?.side !== a.side));
+    let target = (others.find(m => m.index > act.index) || others[0])?.id || null;
+
+    let weapon = null;
+    const withM = /\bwith\s+(?:it'?s|its|his|her|their|a|an|the|my|our)?\s*([a-z][a-z' -]{0,28}?)(?=\s*(?:$|[,.;!)]|\s(?:and|then|at|to|toward|towards|against|on|before|after|while|→)\b|\s*(?:->|→)))/i.exec(piece);
+    if (withM) weapon = withM[1].trim();
+    if (!weapon && a) {
+        const w = a.weapons.find(w => w.name.toLowerCase().split(/[^a-z0-9]+/).some(t => t.length > 2 && new RegExp(`(?<![a-z])${rx(t)}`).test(lc)));
+        if (w) weapon = w.name;
+    }
+    const isAttack = env.effect(act.id) === 'attack';
+    if (!weapon && isAttack) {
+        const pm = /\b(?:it'?s|its|his|her|their)\s+([a-z][a-z-]{1,24})/i.exec(piece);
+        if (pm && !NOT_WEAPONS.has(pm[1].toLowerCase())) weapon = pm[1];
+    }
+    if (!weapon && isAttack && structured) {
+        const rest = cleanArg(stripMentions(afterWord(piece, act), env.matchers).replace(/->|→|=>/g, ' '))
+            .replace(/\b\d+\s*(yd|yds|yards?)\b/g, '').replace(/\b(toward|towards|against|at|in|melee)\b/g, '').trim();
+        if (rest && /^[a-z][a-z' -]*$/.test(rest)) weapon = rest;
+    }
+    // an ability meant for allies (heal, bless…) targets a combatant on the actor's own side
+    const ab = a && weapon ? findWeapon(a, weapon) : null;
+    if (ab?.ability && ['ally', 'self'].includes(aimOf(ab))) {
+        const mates = mentions.filter(m => m.id !== actor && env.byId(m.id)?.side === a.side);
+        target = aimOf(ab) === 'self' ? null : (mates.find(m => m.index > act.index) || mates[0])?.id || null;
+    }
+    const ym = /(\d+(?:\.\d+)?)\s*(?:yd|yds|yards?)\b/i.exec(piece);
+    return { actor, action: act.id, target, weapon, yards: ym ? Number(ym[1]) : null, raw: piece.trim() };
+}
+
+// ── reactions ──────────────────────────────────────────────────────────
+
+const DEF_WORD = /(?<![a-z])(block|parry|dodge|no defen[cs]e|none|nothing)(?![a-z])/;
+
+function reactionAction(cons, env) {
+    const lc = stripMentions(cons, env.matchers);
+    const dm = DEF_WORD.exec(lc);
+    const acts = findActions(lc, env.vocab);
+    if (dm && (!acts.length || dm.index <= acts[0].index)) {
+        return { action: /^(no|none|nothing)/.test(dm[1]) ? 'none' : dm[1], arg: cleanArg(lc.slice(dm.index + dm[0].length)) };
+    }
+    if (acts.length) return { action: acts[0].id, arg: cleanArg(afterWord(lc, acts[0])) };
+    if (/shield/.test(lc)) return { action: 'block', arg: 'shield' };
+    const word = cleanArg(lc).split(' ')[0] || '';
+    return { action: word.replace(/[^a-z_]/g, ''), arg: '' };
+}
+
+function findTrigger(lc) {
+    for (const t of TRIGGERS) {
+        for (const a of t.aliases) {
+            const m = new RegExp(`(?<![a-z])${rx(a)}`).exec(lc);
+            if (m) return { id: t.id, index: m.index };
+        }
+    }
+    return null;
+}
+
+function pickReactionActor(cond, cons, trig, env) {
+    const llm = (id) => env.byId(id)?.controller === 'llm';
+    const lcCond = cond.toLowerCase();
+    const ifAt = /(?<![a-z])(if|when|whenever|should)(?![a-z])/.exec(lcCond)?.index ?? trig.index;
+    const mC = findCombatants(lcCond, env.matchers);
+    const lead = mC.filter(m => m.index < ifAt && llm(m.id));
+    if (lead.length) return lead[lead.length - 1].id;
+    const inCons = findCombatants(cons.toLowerCase(), env.matchers).find(m => llm(m.id));
+    if (inCons) return inCons.id;
+    if (trig.id === 'if_ally_down') {
+        const ally = mC.find(m => llm(m.id))?.id;
+        const rest = env.llmSide.filter(c => c.id !== ally);
+        if (rest.length === 1) return rest[0].id;
+    }
+    return env.prefixActor || env.defaultActor;
+}
+
+function parseReaction(text, env) {
+    const line = text.replace(BULLET, '').trim();
+    if (!line) return null;
+    let cond, cons;
+    const arrow = /\s*(?:->|→|=>)\s*/.exec(line);
+    if (arrow) { cond = line.slice(0, arrow.index); cons = line.slice(arrow.index + arrow[0].length); }
+    else {
+        const m = /^(.*?(?<![a-z])(?:if|when|whenever|should)(?![a-z])[^,:]*?)\s*[,:]\s*(.+)$/i.exec(line)
+            || /^(.*?)\bthen\b\s*(.+)$/i.exec(line)
+            || /^([^:]+):\s*(.+)$/.exec(line);
+        if (!m) return null;
+        cond = m[1]; cons = m[2];
+    }
+    const lcCond = cond.toLowerCase();
+    const trig = findTrigger(lcCond);
+    if (!trig) return null;
+    const value = trig.id === 'if_hp_below' ? Number((/(\d+)/.exec(lcCond.slice(trig.index)) || [])[1]) : null;
+    const llm = (id) => env.byId(id)?.controller === 'llm';
+    const target = trig.id === 'if_ally_down' ? null : findCombatants(lcCond, env.matchers).find(m => !llm(m.id))?.id || null;
+    const actor = pickReactionActor(cond, cons, trig, env);
+    const { action, arg } = reactionAction(cons, env);
+    return { actor: actor || null, trigger: trig.id, value: Number.isFinite(value) ? value : null, action, arg, target, raw: line };
+}
+
+/** "{defend: shield, player-retreat: grapple}" */
+function parseBraces(line, env) {
+    const out = [];
+    const re = /\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(line))) {
+        const head = line.slice(0, m.index).toLowerCase();
+        const lead = findCombatants(head, env.matchers).filter(h => env.byId(h.id)?.controller === 'llm').pop();
+        const prefixActor = lead ? lead.id : null;
+        for (const pair of m[1].split(',')) {
+            const [k, v] = pair.split(/[:=]/).map(s => (s || '').trim());
+            if (!k || !v) continue;
+            const r = parseReaction(`if ${k.replace(/[-_]/g, ' ')} -> ${v}`, { ...env, prefixActor });
+            if (r) { r.raw = `${k}: ${v}`; out.push(r); }
+        }
+    }
+    return out;
+}
+
+// ── sections ───────────────────────────────────────────────────────────
+
+const HEADER = /^[\s#*_>-]*(narration|narrative|plan|reactions?)[\s*_]*(?::|$)[\s*_]*(.*)$/i;
+
+function splitSections(text) {
+    const sec = { narration: [], plan: [], reactions: [] };
+    let cur = 'narration', found = false;
+    for (const line of text.split('\n')) {
+        const m = HEADER.exec(line);
+        if (m) {
+            found = true;
+            const h = m[1].toLowerCase();
+            cur = h.startsWith('narr') ? 'narration' : h.startsWith('plan') ? 'plan' : 'reactions';
+            if (m[2].trim()) sec[cur].push(m[2]);
+        } else sec[cur].push(line);
+    }
+    return found ? { narration: sec.narration.join('\n').trim(), plan: sec.plan, reactions: sec.reactions } : null;
+}
+
+const EMPTY_LINE = /^\s*(?:[-*•]\s*)?(?:\(?none\)?|n\/a|nothing|-+)?\s*\.?\s*$/i;
+
+// ── entry point ────────────────────────────────────────────────────────
+
+export function parseReply(text, st) {
+    const raw = String(text || '').replace(/\r/g, '').trim();
+    const byIdFn = (id) => st.combatants.find(c => c.id === id);
+    const llmSide = st.combatants.filter(c => c.controller === 'llm' && c.status === 'ok');
+    const env = {
+        vocab: actionVocab(st.rules),
+        matchers: combatantMatchers(st),
+        byId: byIdFn,
+        llmSide,
+        defaultActor: llmSide.length === 1 ? llmSide[0].id : null,
+        prefixActor: null,
+        effect: (id) => (BUILTIN_ACTIONS[id]?.effect || (st.rules.actions || []).find(a => a.id === id)?.effect || null),
+    };
+    const out = { narration: '', steps: [], reactions: [], unparsed: [], raw, next: st.next };
+    const sec = splitSections(raw);
+    out.format = sec ? 'sections' : 'prose'; // debug: NARRATION/PLAN/REACTIONS headers found, or loose prose
+
+    const addReactionLine = (line, strict) => {
+        if (/\{[^}]*\}/.test(line)) { out.reactions.push(...parseBraces(line, env)); return; }
+        const r = parseReaction(line, env);
+        if (r) out.reactions.push(r);
+        else if (strict) out.unparsed.push(line.trim());
+    };
+
+    if (sec) {
+        out.narration = sec.narration;
+        for (const line of sec.plan) {
+            if (EMPTY_LINE.test(line)) continue;
+            let actor = null;
+            const before = out.steps.length;
+            for (const cl of clauses(line)) {
+                for (const s of parseStep(cl, env, actor, true)) { out.steps.push(s); actor = s.actor || actor; }
+            }
+            if (out.steps.length === before) out.unparsed.push(line.trim());
+        }
+        for (const line of sec.reactions) {
+            if (EMPTY_LINE.test(line)) continue;
+            addReactionLine(line, true);
+        }
+    } else {
+        out.narration = raw;
+        for (const s of sentences(raw)) {
+            if (/\{[^}]*\}/.test(s) || /^\W*(if|when|whenever|should)\b/i.test(s)) { addReactionLine(s, false); continue; }
+            let actor = null;
+            for (const cl of clauses(s)) {
+                for (const st2 of parseStep(cl, env, actor, false)) {
+                    if (!st2.actor) continue; // loose prose: only steps we can pin on a combatant
+                    out.steps.push(st2);
+                    actor = st2.actor;
+                }
+            }
+        }
+    }
+    out.steps.forEach((s, i) => { s.uid = `s${i + 1}`; s.off = false; });
+    out.reactions.forEach((r, i) => { r.uid = `r${i + 1}`; r.off = false; });
+    return out;
+}

@@ -1,0 +1,64 @@
+// Connects the Bestiary to NPC Book (needs NPC Book API 9+):
+//   - a Bestiary button in the NPC Book window header (modalButton);
+//   - the Bestiary as a template library (templateLibrary): NPC Book looks ids / names up here too, keeps ids unique
+//     across both, and stores NEW characters the LLM marks "enemy": true here instead of in the NPC Library;
+//   - an "Enemies" section and an enemy example in NPC Book's tracking prompt (transformInstructions, entryKeys):
+//     every new character must say "enemy": true or false; without it, a guess from race / role fills in.
+import { settings } from '../core/settings.js';
+import { bestiary, getCard, putCard } from './store.js';
+import { isEnemyEntry, addEnemyRules } from './claim.js';
+import { ctx } from '../core/context.js';
+import { openBestiary, refreshBestiary } from './modal.js';
+
+export const EXT_ID = 'gurps_combat_bestiary';
+const MIN_API = 9;
+
+const enabled = () => settings().bestiaryEnabled !== false;
+const guessing = () => settings().bestiaryGuess !== false;
+
+function register(api) {
+    if (!api?.registerExtension) return;
+    if (Number(api.apiVersion) < MIN_API) {
+        toastr.warning(`The Bestiary needs NPC Book API ${MIN_API} or newer (this NPC Book has ${api.apiVersion}). Update NPC Book.`, 'Combat Mode');
+        return;
+    }
+    api.registerExtension({
+        id: EXT_ID,
+        label: 'Bestiary',
+        entryKeys: ['enemy', 'is_enemy', 'hostile'],
+        // Scene bar (NPC Book API 10): Bestiary enemies on the right, after a divider; everyone else on the left.
+        sceneSide: (inst) => (inst?.enemy === true || inst?.kind === 'enemy' || getCard(inst?.instanceOf ?? inst?.id) ? 'enemy' : undefined),
+        modalButton: {
+            icon: 'fa-dragon',
+            title: 'Bestiary: enemies and monsters (Combat Mode)',
+            onClick: () => openBestiary(),
+        },
+        templateLibrary: {
+            label: 'Bestiary',
+            getAll: () => bestiary(),
+            claim: (entry) => enabled() && isEnemyEntry(entry, { guess: guessing() }),
+            add: (template, entry) => {
+                const card = { ...template, enemy: true };
+                delete card.folder;
+                putCard(card);
+                refreshBestiary();
+                return card;
+            },
+            open: (id) => { if (getCard(id)) openBestiary(id); },
+        },
+        // A section of its own (before NPC Book's example) plus an enemy in the example, not a line among the clothing rules.
+        transformInstructions: (text, { autoCreate } = {}) => (enabled() && autoCreate !== false ? addEnemyRules(text, ctx().name1) : undefined),
+    });
+}
+
+/** Register now if NPC Book is loaded, otherwise when it announces itself. */
+export function initBestiary() {
+    if (window.NPCBook?.registerExtension) register(window.NPCBook);
+    else document.addEventListener('npcbook:ready', (e) => register(e.detail || window.NPCBook), { once: true });
+}
+
+/** Re-apply after the setting changed (prompt and header button). */
+export function bestiarySettingChanged() {
+    window.NPCBook?.refreshPrompts?.();
+    window.NPCBook?.refreshModalButtons?.();
+}
