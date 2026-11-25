@@ -170,3 +170,71 @@ body.gc-combat-active #send_form { opacity: .35; pointer-events: none; }
 .gc-debug-odd td { color: var(--gc-orange); font-weight: 600; }
 .gc-ff-check .gc-row { display: flex; gap: 4px; align-items: center; }
 .gc-finale { display: flex; flex-direction: column; gap: 6px; }
+
+/* ── Phones only (PC and tablet layouts above are unchanged) ──────────────────────────────────────
+   One page that scrolls: no nested scroll boxes except a short transcript, header buttons always in reach,
+   full-width form controls and finger-sized buttons. */
+@media (max-width: 600px) {
+    #gc_overlay {
+        display: block; height: 100dvh; overflow-x: hidden; overflow-y: auto;
+        -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-x pan-y;
+    }
+    #gc_overlay input, #gc_overlay select, #gc_overlay textarea { font-size: 16px; } /* no zoom-in on focus */
+    .gc-shell { padding: 0 10px calc(24px + env(safe-area-inset-bottom, 0px)); gap: 8px; }
+    .gc-header {
+        position: sticky; top: 0; z-index: 2; gap: 6px; padding: 8px 0 6px;
+        background: var(--SmartThemeBlurTintColor, #15161a); border-bottom: 1px solid var(--gc-border);
+    }
+    .gc-header .gc-pill, .gc-badge { display: none; }
+    .gc-title { font-size: 1.05em; flex: 1 1 100%; order: -1; }
+    .gc-header .gc-grow { display: none; }
+    .gc-header .gc-btn { flex: 1 1 0; justify-content: center; }
+    .gc-stages { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; padding-bottom: 2px; }
+    .gc-main { flex-direction: column; flex-wrap: nowrap; gap: 10px; align-items: stretch; }
+    .gc-transcript { flex: none; width: 100%; max-height: 45dvh; overflow-y: auto; touch-action: pan-y; }
+    .gc-right { flex: none; width: 100%; gap: 10px; }
+    .gc-turn { max-height: none; overflow: visible; }
+    .gc-panel { padding: 10px; border-radius: 10px; }
+    .gc-roster { grid-template-columns: 1fr; gap: 8px; }
+    .gc-unit-fields input { width: 3.8em; }
+    .gc-form .gc-btn { justify-content: center; }
+    .gc-btn { min-height: 44px; }
+    .gc-btn-small, .gc-icon-btn { min-height: 36px; min-width: 36px; }
+    .gc-form { flex-direction: column; align-items: stretch; }
+    .gc-form label { width: 100%; }
+    .gc-form select, .gc-form input, .gc-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+    .gc-step-row select, .gc-step-row input { flex: 1 1 8em; min-width: 0; }
+    .gc-defs .gc-def { flex: 1 1 calc(50% - 8px); min-width: 0; }
+    .gc-row-end, .gc-next { justify-content: stretch; }
+    .gc-row-end .gc-btn, .gc-next .gc-btn { flex: 1 1 auto; justify-content: center; }
+    .gc-ff-mod { flex-wrap: wrap; }
+    /* fight setup and end dialogs (SillyTavern popups): full screen, the content scrolls, the buttons stay at the bottom */
+    dialog.gc-su-dialog {
+        width: 100vw !important; max-width: 100vw !important; min-width: 0 !important;
+        height: 100dvh !important; max-height: 100dvh !important; min-height: 0 !important;
+        margin: 0 !important; padding: 0 !important; border-radius: 0 !important; inset: 0 !important;
+        overflow: hidden !important;
+    }
+    dialog.gc-su-dialog .popup-body {
+        display: flex !important; flex-direction: column !important; height: 100% !important; max-height: 100% !important;
+        min-height: 0 !important; padding: 8px 10px 0 !important; box-sizing: border-box; overflow: hidden !important;
+    }
+    dialog.gc-su-dialog .popup-content {
+        flex: 1 1 auto !important; min-height: 0 !important; max-height: none !important; height: auto !important;
+        overflow-x: hidden !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain; touch-action: pan-y;
+    }
+    dialog.gc-su-dialog .popup-controls {
+        flex: none !important; padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+        border-top: 1px solid var(--SmartThemeBorderColor, #3a3e48); background: inherit;
+    }
+    dialog.gc-su-dialog .popup-controls .menu_button { flex: 1 1 0; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+    .gc-su h3 { margin: 0 0 4px; }
+    .gc-su-tools .menu_button { width: 100%; text-align: center; min-height: 40px; display: flex; align-items: center; justify-content: center; }
+    .gc-su-lane { min-height: 0; }
+    .gc-su-card input, .gc-su-card select, .gc-su textarea, .gc-su select { font-size: 16px; }
+    .gc-su-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .gc-su-seg button { min-height: 40px; }
+    .gc-su-card { cursor: default; }
+    .gc-end textarea { font-size: 16px; }
+}

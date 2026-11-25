@@ -123,6 +123,30 @@ const SIZE_WORDS = [
     ['small', /\b(rock|stone|pebble|brick|bottle|mug|cup|tankard|plate|jar|pot|shard|glass|knife|dagger|coin)\b/i],
 ];
 
+// ── what a character can even attempt ─────────────────────────────────
+
+/** Supernatural feats: only for a character with spells, psionics or powers on the sheet. */
+const SUPERNATURAL_RX = /\b(spells?|magic\w*|cast(?:s|ing)?|conjur\w*|summon\w*|teleport\w*|portal|black[- ]?hole|wormhole|telekine\w*|psychic\w*|psionic\w*|curses?|hex(?:es)?|enchant\w*|fireball|lightning bolt|stop(?:s|ping)? time|time stop|disintegrat\w*|resurrect\w*|wish(?:es)?|levitat\w*|mind control\w*|transform(?:s|ing)? into|shapeshift\w*|annihilat\w*|vaporiz\w*|obliterat\w*)\b/i;
+/** Things nobody picks up, swings or throws. */
+const IMMOVABLE_RX = /\b(mountain|hill|cliff|house|building|castle|tower|wall|fortress|ship|boat|wagon|cart|carriage|tree|statue|monolith|boulder|planet|moon|sun|star|island|city|bridge|horse)s?\b/i;
+
+/**
+ * Why the actor can't even attempt this, or '' if they can. The engine only rules out what it can tell from the
+ * sheet: supernatural feats without any spell or power on it, and objects nobody can lift. The LLM judge checks the rest.
+ */
+export function feasibility(a, text, object = '') {
+    if (!a) return '';
+    const t = `${text || ''} ${object || ''}`;
+    if (Array.isArray(a.powers) && !a.powers.length && SUPERNATURAL_RX.test(t)) {
+        return `${a.id} has no spells, psionics or powers on the sheet: "${SUPERNATURAL_RX.exec(t)[0]}" is impossible for them`;
+    }
+    // the object itself, or "throw / lift / grab … <thing>" in the words (not "slam him into the wall")
+    const said = new RegExp(`\\b(?:throw|throws|hurl|hurls|toss|tosses|fling|flings|lift|lifts|pick up|picks up|swing|swings|heave|heaves|grab|grabs|rip|rips|tear|tears)\\s+(?:up\\s+)?(?:a|an|the|that|this|some|my|his|her|its|their)?\\s*(?:\\w+\\s+){0,2}?${IMMOVABLE_RX.source.replace(/^\\b/, '')}`, 'i');
+    const big = IMMOVABLE_RX.exec(object || '') || said.exec(text || '');
+    if (big) return `nobody can lift or throw a ${big[big.length - 1].toLowerCase()}`;
+    return '';
+}
+
 /** An improvised weapon from the player's words. The engine sets damage and range from size and ST. */
 export function improvisedWeapon(a, text, { size, ranged, object, type } = {}) {
     const t = String(text || '');
@@ -246,6 +270,8 @@ export function proposeCheck(st, actorId, targetId, text, intent = guessIntent(t
     if (intent === 'improvised') return proposeCheck(st, actorId, targetId, text, 'other', m);
     const check = { text: String(text || '').trim(), intent, mode: m, actor: actorId, target: t?.id || null, roll: a ? pickRoll(st, a, intent) : null, mods: [], resist: null, effect: m === 'check' && x.mode !== 'check' ? 'none' : x.effect, auto: m === 'narrative', blocked: '', notes: [], caps: { ...packOf(st).caps } };
     if (!a) { check.blocked = 'No actor'; return check; }
+    const why = feasibility(a, check.text);
+    if (why) { check.blocked = `Impossible: ${why}`; check.impossible = true; return check; }
     if (m === 'narrative') { check.effect = 'none'; check.notes.push('No roll: it simply happens, and the LLM narrates it.'); return check; }
     if (x.effect !== 'none' && !t) { check.blocked = 'Pick a target'; return check; }
     if (t && x.melee && dist(a, t) > 1) check.blocked = `${t.id} is ${dist(a, t)} yd away: get within 1 yd first`;
@@ -271,6 +297,8 @@ function proposeAttack(st, a, t, text, intent, weaponOpts) {
     const weapon = a ? (weaponOpts ? buildImprovised(a, { ...weaponOpts, n: weaponOpts.n ?? weaponOpts.damage?.n, add: weaponOpts.add ?? weaponOpts.damage?.add }) : improvisedWeapon(a, text)) : null;
     const check = { text, intent: 'improvised', mode: 'attack', actor: a?.id || null, target: t?.id || null, roll: a ? pickRoll(st, a, intent, weapon) : null, mods: [], resist: null, effect: 'damage', auto: false, blocked: '', notes: [], weapon, caps: { ...packOf(st).caps } };
     if (!a) { check.blocked = 'No actor'; return check; }
+    const why = feasibility(a, text, weapon?.object);
+    if (why) { check.blocked = `Impossible: ${why}`; check.impossible = true; return check; }
     if (!t) { check.blocked = 'Pick a target'; return check; }
     if (t.status !== 'ok') check.blocked = `${t.id} is ${t.status}`;
     else if (t.side === a.side) check.notes.push(`${t.id} is on your side`);
@@ -296,6 +324,9 @@ export function checkTarget(check) {
 /** Add the LLM's judgement: its skill / resistance / intent picks, and one modifier clamped to the pack's judge cap. */
 export function applyJudgement(st, check, j) {
     const a = byId(st, check.actor);
+    if (j.possible === false) {
+        return { ...check, blocked: `Impossible: ${j.why || `${a?.id || 'the actor'} doesn't have what this takes`}`, impossible: true, mods: (check.mods || []).filter(m => !m.llm) };
+    }
     let next = check;
     const mode = MODES[j.mode] ? j.mode : null;
     const intent = INTENTS[j.intent] ? j.intent : check.intent;
@@ -392,10 +423,13 @@ export function judgePrompt(st, check) {
         'Judge one free-form action in a turn-based fight, using common-sense tabletop rulings. The engine rolls the dice; you only pick what is rolled and one situational modifier.',
         `[Scene] ${st.scene || st.title}`,
         `[Actor] ${a.id} (${a.name}) · HP ${a.hp}/${a.maxHp} · can roll: ${opts}`,
+        `[Actor's means] weapons: ${(a.weapons || []).filter(w => !w.ability).map(w => w.name).join(', ') || 'none'} · spells / powers: ${(a.powers || []).join(', ') || 'none'}${a.attrs?.lift !== undefined ? ` · can lift ${a.attrs.lift}` : ''}`,
         t ? `[Target] ${t.id} (${t.name}) · ${t.side === a.side ? 'same side' : 'opponent'} · ${t.status} · HP ${t.hp}/${t.maxHp} · ${dist(a, t)} yd away · ${tStats}` : '[Target] none',
         `[Action] ${check.text}`,
         `[The engine already counts] ${(check.mods || []).filter(m => !m.llm).map(m => `${m.value > 0 ? '+' : ''}${m.value} ${m.label}`).join('; ') || 'nothing'}`,
+        'First decide if the actor can even attempt this. They need the means: a spell, power, item or trait from their sheet, or what an ordinary person in this scene could do. Magic, summoning, powers or gear they don\'t have, objects far too heavy for them, or effects far beyond their means are IMPOSSIBLE: answer POSSIBLE: no, say why, and leave the other lines as none. An instant kill is never just a big attack.',
         `Reply with exactly these lines and nothing else:`,
+        'POSSIBLE: yes or no',
         'MODE: attack (hurting the target with an improvised weapon: thrown rock, swung chair… the target then defends as usual and takes damage), contest (the target resists: threats, grabs, shoves, tricks), check (one roll nobody resists: climbing, spotting, patching up) or narrative (no roll needed: trivial or pure flavour)',
         `INTENT: one of ${Object.keys(INTENTS).join(', ')}`,
         `ROLL: the skill or attribute ${a.id} rolls, from the "can roll" list (for an attack: a throwing / weapon skill, else ${a ? attrName(a, 'agility', pack) : 'agility'})`,
@@ -417,6 +451,7 @@ export function parseJudgement(text) {
     const obj = get('object');
     const thrown = word('thrown');
     return {
+        possible: word('possible') === undefined ? undefined : !/^(no|n|false|impossible)$/.test(word('possible')),
         mode: word('mode'), intent: word('intent'), skill: get('roll') || get('skill'), resist: get('resist'),
         object: obj && !/^none$/i.test(obj) ? obj.slice(0, 40) : undefined,
         thrown: thrown === undefined ? undefined : /^(yes|y|true|thrown)$/.test(thrown),

@@ -9,7 +9,7 @@ import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system } from '../engine/system.js';
 import { ctx } from '../core/context.js';
 
-/** Extensions → Combat Mode drawer. */
+/** Extensions → NPC Book - Combat Mode drawer. */
 export function mountSettingsPanel() {
     if (document.getElementById('gc_settings')) return;
     const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
@@ -18,7 +18,7 @@ export function mountSettingsPanel() {
     host.insertAdjacentHTML('beforeend', `
       <div id="gc_settings" class="inline-drawer">
         <div class="inline-drawer-toggle inline-drawer-header">
-          <b>Combat Mode</b>
+          <b><i class="fa-solid fa-users-viewfinder"></i> NPC Book - Combat Mode</b>
           <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">

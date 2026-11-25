@@ -141,3 +141,26 @@ test('"finish it off" on a downed foe kills it without a roll; a fighting foe ca
     assert.equal(narrativeAction(st, ck), true);
     assert.equal(byId(st, 'goblin#1').status, 'dead');
 });
+
+// ── what a character can even attempt
+import { feasibility as canTry, parseJudgement as readJudge, applyJudgement as judge } from '../src/engine/narrative.js';
+test('free-form: no supernatural feats without a spell or power on the sheet', () => {
+    const plain = { id: 'user', powers: [] }, mage = { id: 'mira', powers: ['Light-ray'] };
+    assert.match(canTry(plain, 'I make a black hole appear behind the goblin'), /no spells, psionics or powers/);
+    assert.equal(canTry(mage, 'I cast a spell at the goblin'), '');
+    assert.equal(canTry({ id: 'old' }, 'I cast a spell'), ''); // fights saved before: the LLM judge decides
+});
+test('free-form: nobody throws a mountain, but slamming into a wall is fine', () => {
+    const a = { id: 'user', powers: [] };
+    assert.match(canTry(a, 'I grab a mountain and throw it at him'), /mountain/);
+    assert.match(canTry(a, 'I hit it', 'boulder'), /boulder/);
+    assert.equal(canTry(a, 'I grab him and slam him into the wall'), '');
+    assert.equal(canTry(a, 'I throw a rock at it'), '');
+});
+test('free-form: the judge can rule an action impossible, and it is not rolled', () => {
+    const j = readJudge('POSSIBLE: no\nMODE: none\nWHY: User has no magic.');
+    assert.equal(j.possible, false);
+    const out = judge({ combatants: [] }, { actor: 'user', mods: [], notes: [] }, j);
+    assert.ok(out.impossible && /Impossible: User has no magic/.test(out.blocked));
+    assert.equal(readJudge('MODE: attack').possible, undefined);
+});

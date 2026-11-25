@@ -34,6 +34,8 @@ function freshUi() {
 }
 
 export const isOpen = () => !!root;
+/** Phone-width screen (the layout in style.css switches at the same width). */
+const isPhone = () => window.matchMedia?.('(max-width: 600px)').matches === true;
 
 export function openArena(state) {
     if (root) closeArena({ save: false });
@@ -48,6 +50,8 @@ export function openArena(state) {
     root.addEventListener('change', onChange);
     root.addEventListener('toggle', onToggle, true); // debug sections stay open across redraws
     document.addEventListener('gc-debug-changed', render); // Debug switched in settings while the screen is open
+    // Phones: touches inside the combat screen are its own (SillyTavern's swipe gestures must not stop the scrolling)
+    for (const ev of ['touchstart', 'touchmove', 'touchend']) root.addEventListener(ev, (e) => { if (isPhone()) e.stopPropagation(); }, { passive: true });
     document.body.appendChild(root);
     lockChat(true);
     persist();

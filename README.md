@@ -29,7 +29,7 @@ The fight is saved in the chat's metadata, so reloading or switching chats and c
 Enemies no longer become NPCs. Combat Mode keeps them in their own **Bestiary**, which works like NPC Book's NPC Library but only for enemies and monsters.
 
 - **Open it** with the <i>dragon</i> button in the NPC Book window header (next to Import / Export). Needs **NPC Book 2.1 (API 9)** or newer.
-- **The LLM decides.** While *Keep enemies in the Bestiary* is on (Extensions → Combat Mode), NPC Book's tracking prompt gets its own **Enemies** section and an enemy in its example: every new character must carry `"enemy": true` or `"enemy": false`. Enemies go into the Bestiary instead of the NPC Library.
+- **The LLM decides.** While *Keep enemies in the Bestiary* is on (Extensions → NPC Book - Combat Mode), NPC Book's tracking prompt gets its own **Enemies** section and an enemy in its example: every new character must carry `"enemy": true` or `"enemy": false`. Enemies go into the Bestiary instead of the NPC Library.
 - **Fallback.** If the LLM leaves `"enemy"` out, the new character's race / role / kind is checked (goblin, orc, undead, wolf, raider, bandit, attacker, cultist…). An explicit `"enemy": false` always wins. Turn the guess off in settings if it catches the wrong people. Anything that still lands in the wrong place can be moved with *From NPC Book* / *Move to NPC Book*.
 - **Same speaker blocks.** `<npc id="…">` works for enemies too. NPC Book looks the id up in both places, and ids are unique across the Bestiary and the NPC Library (a new goblin next to an existing `goblin` card becomes `goblin_2`).
 - **Scene bar** (NPC Book 2.2): friendly characters on the left, enemies on the right after a divider.
@@ -63,7 +63,7 @@ Bestiary enemies use the same NPC Book Character Sheet, so monsters get abilitie
 
 ## Game system (Roll Dice)
 
-Every roll goes through the chat's **game system pack**, which lives in Roll Dice (Extensions → Roll Dice → Game system, or Extensions → Combat Mode → Game system for this chat). A fight keeps the pack it started with.
+Every roll goes through the chat's **game system pack**, which lives in Roll Dice (Extensions → Roll Dice → Game system, or Extensions → NPC Book - Combat Mode → Game system for this chat). A fight keeps the pack it started with.
 
 | | Classic 3d6 | Generic d20 |
 |---|---|---|
@@ -80,7 +80,7 @@ A pack also names attributes by role (strength, agility, mind, health, will, per
 
 **Down and death** are not part of a game system: they are formulas in the Combat rules pack (`downAtHp`, `deathAtHp`).
 
-## Rules pack (Extensions → Combat Mode)
+## Rules pack (Extensions → NPC Book - Combat Mode)
 
 The extension ships **generic mechanics only**: turns, one-line range and movement, checks through the game system pack, damage, and HP. Book-specific data is for each user to fill in from their own copy:
 
@@ -125,7 +125,7 @@ On your turn, pick **✎ free-form** as the action and describe what you do: *"I
 
 Every number goes into the turn's results, so the LLM narrates what happened.
 
-## Debug (Extensions → Combat Mode → Debug)
+## Debug (Extensions → NPC Book - Combat Mode → Debug)
 
 Off by default. When on, the combat screen shows a **Debug · last LLM call** panel under the turn panel with:
 

@@ -19,6 +19,8 @@ export const SIDES = [
     { id: 'neutral', name: 'Bystanders', short: 'Bystander', sub: 'Present, not fighting' },
 ];
 const SHORT = Object.fromEntries(SIDES.map(s => [s.id, s.short]));
+/** Phones: no dragging cards between lanes (it fights the scrolling); the side buttons on each card do it. */
+const phone = () => window.matchMedia?.('(max-width: 600px)').matches === true;
 const DEFAULT_POS = { party: 0, ally: 2, enemy: 20, neutral: 10 };
 const REMEMBERED = 'you set this before';
 
@@ -82,7 +84,7 @@ function cardHtml(r, i) {
     ].filter(Boolean).join(' · ');
     const num = (k, label, attrs = '') => `<label>${label}<input class="text_pole" type="number" step="1" ${attrs} data-i="${i}" data-k="${k}" value="${esc(r[k])}"></label>`;
     return `
-      <div class="gc-su-card${r.include ? '' : ' gc-su-out'}" draggable="true" data-card="${i}">
+      <div class="gc-su-card${r.include ? '' : ' gc-su-out'}" draggable="${phone() ? 'false' : 'true'}" data-card="${i}">
         <div><b>${esc(r.ch.name)}${r.count > 1 ? ` ×${esc(r.count)}` : ''}</b><div class="gc-muted gc-small">${esc(kit)}</div></div>
         <div class="gc-su-seg" role="group" aria-label="Side for ${esc(r.ch.name)}">
           ${SIDES.map(s => `<button type="button" class="gc-su-${s.id}" data-side="${s.id}" data-i="${i}" aria-pressed="${r.side === s.id}">${s.short}</button>`).join('')}
@@ -139,7 +141,7 @@ export async function openSetup({ scene = '', include = null } = {}) {
         const stats = readStats(ch, rules);
         return {
             ch, sheet: readSheet(ch, rules, pack), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
-            include: g.side === 'party' || !!include?.(ch), count: 1, pos: DEFAULT_POS[g.side],
+            include: g.side === 'party' || g.side === 'enemy' || !!include?.(ch), count: 1, pos: DEFAULT_POS[g.side], // enemies in the scene fight unless you untick them
             hp: stats.hp, fp: stats.fp, move: stats.move, dr: stats.dr,
         };
     });
@@ -174,6 +176,9 @@ export async function openSetup({ scene = '', include = null } = {}) {
     const popup = new c.Popup(html, c.POPUP_TYPE.CONFIRM, '', { okButton: 'Start combat', cancelButton: 'Cancel', wide: true, large: true });
     const showing = popup.show();
     const dlg = popup.dlg;
+    // Phones: a full-screen dialog that scrolls (style.css), and SillyTavern's swipe gestures keep out of it
+    dlg.classList.add('gc-su-dialog');
+    for (const ev of ['touchstart', 'touchmove', 'touchend']) dlg.addEventListener(ev, (e) => { if (phone()) e.stopPropagation(); }, { passive: true });
     const lanes = dlg.querySelector('#gc_lanes');
     const showChecks = () => { dlg.querySelector('#gc_checks').innerHTML = checksHtml(model); };
     const render = () => { lanes.innerHTML = lanesHtml(model); showChecks(); };

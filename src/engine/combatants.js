@@ -160,7 +160,11 @@ export function readSheet(ch, rules, pack = null) {
         .filter(r => Number.isFinite(Number(r.target)))
         .map(r => ({ name: String(r.name), value: Number(r.target) }));
 
-    return { weapons, defenses, skills };
+    // spells, psionics, powers… the character has (attacks and utility ones): what free-form actions may draw on
+    const powers = [...new Set([...rollables, ...checks].filter(r => r?.ability || /abilit|spell|power|psion|magic/i.test(String(r?.group || '')))
+        .map(r => String(r.name)))];
+
+    return { weapons, defenses, skills, powers };
 }
 
 /**
