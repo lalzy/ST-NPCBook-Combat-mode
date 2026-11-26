@@ -5,6 +5,7 @@
  *   "If Bob attacks, block with the shield."   "goblin#1: {defend: shield, player-retreat: grapple}"
  * Nothing here checks the sheets; validate.js does that.
  */
+import { locationIn } from '../engine/locations.js';
 import { BUILTIN_ACTIONS, TRIGGERS } from '../core/constants.js';
 import { rx } from '../core/text.js';
 import { findWeapon } from '../engine/lookup.js';
@@ -154,7 +155,7 @@ function parsePiece(piece, lc, act, env, prevActor, structured) {
     }
     if (!weapon && isAttack && structured) {
         const rest = cleanArg(stripMentions(afterWord(piece, act), env.matchers).replace(/->|→|=>/g, ' '))
-            .replace(/\b\d+\s*(yd|yds|yards?)\b/g, '').replace(/\b(toward|towards|against|at|in|melee)\b/g, '').trim();
+            .replace(/\b\d+\s*(yd|yds|yards?)\b/g, '').replace(/\bpower\s*\d+\b/gi, '').replace(/\b(toward|towards|against|at|in|melee)\b/g, '').trim();
         if (rest && /^[a-z][a-z' -]*$/.test(rest)) weapon = rest;
     }
     // an ability meant for allies (heal, bless…) targets a combatant on the actor's own side
@@ -291,7 +292,7 @@ const EMPTY_LINE = /^\s*(?:[-*•]\s*)?(?:\(?none\)?|n\/a|nothing|-+)?\s*\.?\s*$
 export function parseReply(text, st) {
     const raw = String(text || '').replace(/\r/g, '').trim();
     const byIdFn = (id) => st.combatants.find(c => c.id === id);
-    const llmSide = st.combatants.filter(c => c.controller === 'llm' && c.status === 'ok');
+    const llmSide = st.combatants.filter(c => c.controller === 'llm' && c.status === 'ok' && (!Array.isArray(st.turnIds) || st.next !== 'enemy' || st.turnIds.includes(c.id)));
     const env = {
         vocab: actionVocab(st.rules),
         matchers: combatantMatchers(st),
@@ -343,6 +344,10 @@ export function parseReply(text, st) {
             }
         }
     }
+    // aimed blows: a hit location named in the step (only when the rules have hit locations)
+    for (const s of out.steps) { const loc = locationIn(st, s.raw); if (loc) s.location = loc; }
+    // extra energy for abilities that scale ("cast Fireball at orc power 3")
+    for (const s of out.steps) { const pm = /\bpower\s*:?\s*(\d+)/i.exec(s.raw || ''); if (pm) s.power = Number(pm[1]); }
     out.steps.forEach((s, i) => { s.uid = `s${i + 1}`; s.off = false; });
     out.reactions.forEach((r, i) => { r.uid = `r${i + 1}`; r.off = false; });
     return out;

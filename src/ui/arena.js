@@ -3,10 +3,11 @@
  * The main chat is locked while this is open; state is saved to the chat's metadata after every change.
  */
 import { MODULE } from '../core/constants.js';
-import { ctx } from '../core/context.js';
+import { ctx, chatMeta } from '../core/context.js';
 import { settings } from '../core/settings.js';
 import { snapshot, undo } from '../engine/state.js';
-import { playerAction, defend, runPlan, startPlayerTurn, endTurn, setReview, editCombatant, addManualCondition, removeManualCondition, finishOff } from '../engine/turns.js';
+import { playerAction, defend, runPlan, startPlayerTurn, endTurn, setReview, editCombatant, addManualCondition, removeManualCondition, finishOff, rerunTurn, replanTurn, skipTurns, setSituation } from '../engine/turns.js';
+import { activeSituations } from '../engine/abilityRules.js';
 import { validateReview } from '../engine/validate.js';
 import { parseReply } from '../llm/parse.js';
 import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePrompt, parseFinale } from '../llm/prompt.js';
@@ -22,12 +23,15 @@ import { headerView } from './views/header.js';
 import { transcriptView } from './views/transcript.js';
 import { rosterView } from './views/roster.js';
 import { turnPanelView } from './views/turnPanel.js';
+import { desktopView, wantsDesktop, arrangeReview, DESK_SCROLLERS } from './views/desktop.js';
 import { esc } from '../core/text.js';
 import { debugOn, newDebugEntry, connectionInfo, clearDebug, debugEntries, lastDebugEntry, entryText, rollLog, rollStats, clearRolls } from '../core/debug.js';
 
 let st = null;
 let root = null;
 let ui = freshUi();
+let desk = false;      // desktop design on screen (window wider than tall); otherwise the phone design
+let win = 'normal';    // desktop card: 'normal' | 'max' | 'min'
 
 function freshUi() {
     return { editTr: null, manual: false, error: '', form: {}, def: { mod: 0, retreat: false }, dbgOpen: {}, check: null, judging: false, judgeError: '' };
@@ -51,8 +55,10 @@ export function openArena(state) {
     root.addEventListener('toggle', onToggle, true); // debug sections stay open across redraws
     document.addEventListener('gc-debug-changed', render); // Debug switched in settings while the screen is open
     // Phones: touches inside the combat screen are its own (SillyTavern's swipe gestures must not stop the scrolling)
-    for (const ev of ['touchstart', 'touchmove', 'touchend']) root.addEventListener(ev, (e) => { if (isPhone()) e.stopPropagation(); }, { passive: true });
+    for (const ev of ['touchstart', 'touchmove', 'touchend']) root.addEventListener(ev, (e) => { if (isPhone() || desk) e.stopPropagation(); }, { passive: true });
     document.body.appendChild(root);
+    win = 'normal';
+    window.addEventListener('resize', onResize);
     lockChat(true);
     persist();
     render();
@@ -64,6 +70,7 @@ export function closeArena({ save = true } = {}) {
     if (save) persist();
     root?.remove();
     root = null;
+    window.removeEventListener('resize', onResize);
     st = null;
     lockChat(false);
 }
@@ -79,13 +86,34 @@ function lockChat(on) {
 function persist() {
     if (!st) return;
     const c = ctx();
-    if (!c.chatMetadata) return;
-    c.chatMetadata[MODULE] = st;
+    if (!chatMeta()) return;
+    chatMeta()[MODULE] = st;
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
+}
+
+/** Switch design when the window changes between wider-than-tall and taller-than-wide. */
+function onResize() {
+    if (root && st && wantsDesktop() !== desk) render();
+}
+
+/** Desktop design: a floating card (views/desktop.js). Each scroll box keeps its position. */
+function renderDesktop() {
+    const switched = !desk;
+    desk = true;
+    root.className = `gc-desk gc-win-${win}`;
+    const keep = switched ? [] : [...root.querySelectorAll(DESK_SCROLLERS)].map(el => el.scrollTop);
+    root.innerHTML = desktopView(st, ui, win);
+    if (st.phase === 'review' && !st.pending) arrangeReview(root);
+    [...root.querySelectorAll(DESK_SCROLLERS)].forEach((el, i) => { if (keep[i] !== undefined) el.scrollTop = keep[i]; });
+    if (switched) { const tr = root.querySelector('.gc-dk-main .gc-transcript'); if (tr) tr.scrollTop = tr.scrollHeight; }
+    if (st.phase === 'over' && !st.finale) queueMicrotask(runFinale);
 }
 
 function render() {
     if (!root || !st) return;
+    if (wantsDesktop()) return renderDesktop();
+    desk = false;
+    root.className = '';
     const scrollers = [...root.querySelectorAll('.gc-transcript, .gc-turn')].map(el => el.scrollTop);
     root.innerHTML = `
       <div class="gc-shell">
@@ -214,6 +242,9 @@ async function onClick(e) {
             return;
         }
         case 'end': return endCombat();
+        case 'win-min': case 'win-max': case 'win-normal': // desktop card: minimize / maximize / restore
+            win = d.act.slice(4);
+            return render();
         case 'finish': {
             const by = st.combatants.find(c => c.controller === 'user' && c.status === 'ok')?.id || null;
             change(s => { finishOff(s, d.id, by); if (s.finaleTurn) s.transcript.push({ who: 'engine', text: s.turnLog.at(-1) }); });
@@ -230,6 +261,29 @@ async function onClick(e) {
             change(s => endTurn(s));
             if (st.phase === 'thinking') ask();
             return;
+        case 'rerun': {
+            // the user's choice: the same enemy plan again with new rolls (Undo goes back to the first run)
+            snapshot(st);
+            const again = rerunTurn(st);
+            if (again !== st) { st = again; persist(); render(); }
+            return;
+        }
+        case 'replan': {
+            snapshot(st);
+            const again = replanTurn(st);
+            if (again !== st) { st = again; persist(); render(); ask(); }
+            return;
+        }
+        case 'skip': {
+            const n = Number(root.querySelector('[data-form="skip"]')?.value) || 1;
+            change(s => skipTurns(s, n));
+            return;
+        }
+        case 'situation': {
+            const on = !activeSituations(st).some(x => x.name === d.name);
+            change(s => setSituation(s, d.name, on));
+            return;
+        }
         case 'manual':
             setReview(st, emptyReview());
             ui.manual = true;
@@ -298,7 +352,7 @@ async function onClick(e) {
         }
         case 'do': {
             const f = normalizeForm(st, ui.form);
-            change(s => playerAction(s, { actor: f.actor, action: f.action, target: f.target || null, weapon: f.weapon || null, yards: Number(f.yards) || null, mod: Number(f.mod) || 0 }));
+            change(s => playerAction(s, { actor: f.actor, action: f.action, target: f.target || null, weapon: f.weapon || null, yards: Number(f.yards) || null, mod: Number(f.mod) || 0, location: f.location || null, ...(Number(f.power) > 0 ? { power: Number(f.power) } : {}) }));
             return;
         }
         case 'defend':
@@ -484,7 +538,7 @@ async function endCombat() {
     popup.dlg.querySelector('#gc_summary')?.addEventListener('input', () => { latest = text(); });
     const result = await showing;
     if (result !== c.POPUP_RESULT.AFFIRMATIVE && result !== 2) return;
-    delete c.chatMetadata[MODULE];
+    delete chatMeta()[MODULE];
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
     // the dead leave NPC Book's scene when this summary is sent (see deaths.js); without a summary nobody does
     if (result === c.POPUP_RESULT.AFFIRMATIVE) holdDeaths(st.combatants); else dropDeaths();

@@ -2,8 +2,11 @@ import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
 import { packOf } from '../engine/system.js';
 import { defenseNumber } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
-import { allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford } from '../engine/lookup.js';
+import { allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon } from '../engine/lookup.js';
 import { conditions, conditionText, aimOf, fxOf } from '../engine/effects.js';
+import { locationsOn, locationList } from '../engine/locations.js';
+import { macroSummary } from '../engine/homebrew.js';
+import { effectiveWeapon, activeSituations } from '../engine/abilityRules.js';
 
 export const DEFAULT_SYSTEM_PROMPT = `You control one side in a turn-based combat. A rules engine does every dice roll and calculation; you only decide what your combatants try to do, and you narrate.
 Reply in exactly this format and nothing else:
@@ -31,13 +34,16 @@ REACTIONS:
 Write every line exactly like this: no square brackets, always "->" between the trigger and what they do.
 You may play combatants on BOTH sides: enemies (marked YOURS) and allies of the player (marked YOURS · ALLY). Play each one in earnest for its own side: allies fight the enemy side with full effort, enemies fight the player's side. Never attack a combatant's own side. Bystanders are present but not fighting: never target them.
 Tactics: give every combatant you play its best useful action each turn. Prefer an attack or offensive ability listed under "can hit now"; casters cast their offensive spells from range instead of waiting. Move closer only when nothing is in reach; "hold" only when nothing useful is possible.
-Write PLAN steps only when your side acts next; they run in the order you list them. Always write REACTIONS: they decide how your combatants respond during the other side's next turn. Use only the ids, actions, weapons, abilities, defenses and triggers listed. Abilities (spells, psionics, powers…) do what their description says (damage, heal, buff, debuff, stun, disarm…); ones with an FP cost need the FP. Stunned combatants lose their action; a disarmed one can "ready" to pick its weapon up. When an ability has no automatic effect, the engine only reports whether it worked and you narrate the result.`;
+Write PLAN steps only when your side acts next; they run in the order you list them. Always write REACTIONS: they decide how your combatants respond during the other side's next turn. Use only the ids, actions, weapons, abilities, defenses and triggers listed. Abilities (spells, psionics, powers…) do what their description says (damage, heal, buff, debuff, stun, disarm…); ones with a cost (FP, mana, slots…) need it. A combatant gets one attack, ability or skill use a turn (more when it shows "N actions a turn"); moving is free. Stunned combatants lose their action; a disarmed one can "ready" to pick its weapon up. When an ability has no automatic effect, the engine only reports whether it worked and you narrate the result.`;
 
 /** The user-turn prompt: situation, last results, allowed vocabulary. */
 export function buildPrompt(st) {
     const L = [];
     L.push(`[Scene] ${st.scene || st.title}`);
-    L.push(`[Round ${st.round}] Acting next: ${st.next === 'enemy' ? 'YOUR side → write PLAN and REACTIONS' : 'the other side → write REACTIONS only (no PLAN)'}`);
+    const turn = Array.isArray(st.turnIds) ? st.turnIds : null; // turn order: only these act now
+    L.push(`[Round ${st.round}] Acting next: ${st.next === 'enemy'
+        ? (turn ? `YOUR combatants ${turn.join(', ')} (turn order: no others act now) → write PLAN for them only, and REACTIONS` : 'YOUR side → write PLAN and REACTIONS')
+        : `the other side${turn ? ` (${turn.join(', ')})` : ''} → write REACTIONS only (no PLAN)`}`);
     const story = st.transcript.filter(t => t.who === 'narrator').slice(-2).map(t => t.text);
     if (story.length) L.push(`[Story so far] ${story.join(' ')}`);
     L.push('[What just happened]');
@@ -55,13 +61,27 @@ export function buildPrompt(st) {
             ? (c.side === 'player' ? 'YOURS · ALLY of the player' : 'YOURS')
             : (c.side === 'player' ? (llmAllies ? 'the player acts' : 'opponent') : 'enemy side, played by the player');
         const far = opponents(st, c).map(o => `${o.id} ${dist(c, o)} yd`).join(', ');
-        L.push(`- ${c.id} (${c.name}) · ${mine} · ${c.status} · HP ${c.hp}/${c.maxHp}${c.maxFp > 0 ? ` · FP ${c.fp}/${c.maxFp}` : ''} · Move ${c.move} · ${armorText(st, c)}`);
+        const res = [c.maxFp > 0 ? `${c.fpName || 'FP'} ${c.fp}/${c.maxFp}` : '', ...(c.pools || []).filter(p => p.max > 0).map(p => `${p.name} ${p.cur}/${p.max}`)].filter(Boolean).join(' · ');
+        L.push(`- ${c.id} (${c.name}) · ${mine} · ${c.status} · HP ${c.hp}/${c.maxHp}${res ? ` · ${res}` : ''} · Move ${c.move} · ${armorText(st, c)}${actionsOf(c) > 1 ? ` · ${actionsOf(c)} actions a turn` : ''}`);
         const weapons = weaponsOnly(c);
         const abilities = abilitiesOnly(c);
         if (weapons.length) L.push(`  weapons: ${weapons.map(describeWeapon).join('; ')}`);
         if (abilities.length) L.push(`  abilities: ${abilities.map(describeWeapon).join('; ')}`);
         if (conditions(c).length) L.push(`  conditions: ${conditions(c).map(conditionText).join(', ')}`);
+        if (macroSummary(c)) L.push(`  home-brew: ${macroSummary(c)}`);
         if ((c.disarmed || []).length) L.push(`  dropped: ${c.disarmed.map(x => x.weapon.name).join(', ')}`);
+        if (heldOn(st.rules)) L.push(`  in hand: ${(c.held || []).join(', ') || 'nothing'} (other weapons need "ready" first, which takes the action)`);
+        const empty = weaponsOnly(c).filter(w => w.shots).map(w => `${w.name} ${Number(w.loaded) || 0}/${w.shots} loaded${!(Number(w.loaded) > 0) ? ` (ready to reload, ${w.reload} turn${w.reload === 1 ? '' : 's'})` : ''}`);
+        if (empty.length) L.push(`  ammo: ${empty.join('; ')}`);
+        if (c.charging) L.push(`  casting: ${c.charging.weapon} (${c.charging.done}/${(() => { const w = findWeapon(c, c.charging.weapon); return w ? effectiveWeapon(st, c, w, c.charging.power).castTime : '?'; })()} turns; "cast" again to go on, anything else gives it up)`);
+        if ((c.charges || []).length) L.push(`  held ready: ${c.charges.map(x => x.weapon).join(', ')} (use it again to deliver it)`);
+        const wounds = Object.entries(c.wounds || {}).filter(([, x]) => x.state).map(([k, x]) => `${k} ${x.state}`);
+        if (wounds.length) L.push(`  wounds: ${wounds.join(', ')}`);
+        if (c.homebrew?.phase) L.push(`  phase: ${c.homebrew.phase} (only things that reach this phase affect it${c.homebrew.affects?.length ? `; it affects ${c.homebrew.affects.join(', ')}` : ''})`);
+        if (c.fatigue?.bands?.length) L.push(`  fatigue: ${c.fatigue.bands.join(', ')}`);
+        if (c.homebrew?.body && locationsOn(st, c)) L.push(`  body: ${locationList(st, c).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}`);
+        const used = Object.entries(c.defUsed || {}).filter(([, n]) => n > 0).map(([k]) => k);
+        if (used.length && packOf(st).defense.perTurn && Object.keys(packOf(st).defense.perTurn).length) L.push(`  used this turn: ${used.join(', ')}`);
         if (c.defenses.length && !noDefenseRolls(st)) L.push(`  defenses: ${c.defenses.map(d => d.name).join(', ')}`);
         if (far && c.status === 'ok') L.push(`  distance: ${far}`);
         if (c.controller === 'llm' && c.status === 'ok') L.push(`  can hit now: ${canHitNow(st, c)}`);
@@ -69,10 +89,18 @@ export function buildPrompt(st) {
     }
     if (st.bystanders?.length) L.push(`[Bystanders, present but not fighting] ${st.bystanders.map(b => b.name).join(', ')}`);
     L.push(`[Actions] ${allActionIds(st.rules).join(', ')}`);
+    const modes = (st.rules.actions || []).filter(a => a.effect === 'maneuver').map(maneuverText);
+    if (modes.length) L.push(`[Action modes] ${modes.join('; ')}`);
+    const lim = packOf(st).defense.perTurn || {};
+    if (Object.keys(lim).length) L.push(`[Defense limits] each defense a turn: ${Object.entries(lim).map(([k, n]) => `${k} ${n}×`).join(', ')}${Number(st.rules.attacksPerWeapon) ? ` · each weapon attacks ${st.rules.attacksPerWeapon}× a turn` : ''}`);
     L.push(noDefenseRolls(st)
         ? `[Defenses] none: attacks are rolled against the target's ${packOf(st).defense.passiveName}, so reactions to being attacked can only be actions (e.g. attack back)`
         : `[Defenses] ${DEFENSES.join(', ')}`);
     L.push(`[Triggers] ${TRIGGER_IDS.map(t => (t === 'if_hp_below' ? 'if_hp_below <n>' : t)).join(', ')}`);
+    if (locationsOn(st)) { const list = locationList(st).length ? locationList(st) : Object.values(st.rules.bodies || {}).find(b => b.list?.length)?.list || []; L.push(`[Hit locations] aim an attack with "at <location>" (e.g. "goblin attack bob at ${list[0]?.name || 'torso'} with Axe"); unaimed hits land at random.${locationList(st).length ? ` ${locationList(st).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}` : ''} Combatants with their own body list it.`); }
+    const sit = activeSituations(st);
+    if (sit.length) L.push(`[Situation] ${sit.map(x => `${x.name}${x.text ? `: ${x.text}` : ''}`).join('; ')}`);
+    if (st.combatants.some(c => c.weapons.some(w => w.hb?.scale))) L.push('[Power] abilities that list "power 0-N" can spend more for more effect: add "power <n>" to the step, e.g. "mage cast Fireball at orc power 2"');
     return L.join('\n');
 }
 
@@ -90,8 +118,8 @@ function canHitNow(st, c) {
     const foes = opponents(st, c);
     const out = [];
     for (const w of c.weapons) {
-        if (w.ability && (['ally', 'self'].includes(aimOf(w)) || ['heal', 'fp', 'buff'].includes(fxOf(w)))) continue;
-        if (!canAfford(c, w)) continue;
+        if (w.ability && (['ally', 'self'].includes(aimOf(w)) || ['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)))) continue;
+        if (!canAfford(c, w, st)) continue;
         const hit = foes.filter(f => inReach(c, w, f));
         if (hit.length) out.push(`${w.ability ? `cast ${w.name}` : w.name} → ${hit.map(f => `${f.id} (${dist(c, f)} yd)`).join(', ')}`);
     }
@@ -134,4 +162,10 @@ export function parseFinale(text) {
         else sec[cur].push(line);
     }
     return { narration: sec.narration.join('\n').trim(), recap: sec.recap.join('\n').trim() };
+}
+
+/** An action mode in a few words: "feint: contest weapon vs defense; target defense -{MARGIN}". */
+function maneuverText(a) {
+    const mods = (m) => Object.entries(m || {}).filter(([k]) => !['uses'].includes(k)).map(([k, v]) => (k === 'noDefense' ? 'no defense' : `${k} ${/^[-+]/.test(String(v)) ? v : `+${v}`}`)).join(', ');
+    return [a.id, a.contest ? `contest ${a.contest.stat} vs ${a.contest.vs}` : '', a.self ? `self ${mods(a.self)}` : '', a.target ? `target ${mods(a.target)}` : '', a.then === 'attack' ? 'then attacks' : ''].filter(Boolean).join(' · ');
 }

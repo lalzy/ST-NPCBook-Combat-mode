@@ -18,6 +18,11 @@ import { checkOver, attack, runQueue } from './resolve.js';
 
 /** Attribute roles (each sheet names them its own way: ST / Str, DX / Dex…). */
 export const ATTRS = ['strength', 'agility', 'mind', 'health', 'will', 'perception'];
+/** The attribute roles a fight's pack names (its own list, custom ones included); the common six without one. */
+export const attrRoles = (pack) => {
+    const own = pack?.stats && typeof pack.stats === 'object' ? Object.keys(pack.stats).filter(r => (pack.stats[r] || []).length) : [];
+    return own.length ? own : ATTRS;
+};
 // Defaults; the fight's game system pack sets its own (pack.caps)
 export const LLM_MOD_LIMIT = 4;    // the most an LLM judgement may add or take away
 export const SITUATION_LIMIT = 6;  // the most the situation modifiers may add up to, either way
@@ -185,8 +190,9 @@ const out = (c) => c && ['down', 'dead', 'fled', 'surrendered', 'bound'].include
  */
 export function rollOptions(c, st = null) {
     const pack = st ? packOf(st) : null;
-    const list = ATTRS.map(r => ({ name: attrName(c, r, pack), value: st ? attrRoll(st, c, r) : attrValue(c, r), kind: 'attribute', role: r }));
-    const seen = new Set(list.map(x => x.name.toLowerCase()));
+    const seen = new Set();
+    const list = attrRoles(pack).map(r => ({ name: attrName(c, r, pack), value: st ? attrRoll(st, c, r) : attrValue(c, r), kind: 'attribute', role: r }))
+        .filter(x => !seen.has(x.name.toLowerCase()) && seen.add(x.name.toLowerCase())); // one stat may fill two roles
     for (const s of c.skills || []) {
         if (seen.has(s.name.toLowerCase())) continue;
         seen.add(s.name.toLowerCase());
@@ -417,7 +423,7 @@ export function judgePrompt(st, check) {
     const pack = packOf(st);
     const sv = (v) => (pack.test === 'over' ? `${v >= 0 ? '+' : ''}${v}` : `${v}`);
     const opts = rollOptions(a, st).map(o => `${o.name} ${sv(o.value)}`).join(', ');
-    const tStats = t ? ATTRS.slice(0, 5).map(r => `${attrName(t, r, pack)} ${attrValue(t, r)}`).join(' ') : '';
+    const tStats = t ? [...new Set(attrRoles(pack).map(r => `${attrName(t, r, pack)} ${attrValue(t, r)}`))].join(' ') : '';
     const lim = capsOf(check).judge;
     return [
         'Judge one free-form action in a turn-based fight, using common-sense tabletop rulings. The engine rolls the dice; you only pick what is rolled and one situational modifier.',
@@ -433,7 +439,7 @@ export function judgePrompt(st, check) {
         'MODE: attack (hurting the target with an improvised weapon: thrown rock, swung chair… the target then defends as usual and takes damage), contest (the target resists: threats, grabs, shoves, tricks), check (one roll nobody resists: climbing, spotting, patching up) or narrative (no roll needed: trivial or pure flavour)',
         `INTENT: one of ${Object.keys(INTENTS).join(', ')}`,
         `ROLL: the skill or attribute ${a.id} rolls, from the "can roll" list (for an attack: a throwing / weapon skill, else ${a ? attrName(a, 'agility', pack) : 'agility'})`,
-        `RESIST: for a contest, the attribute ${t ? t.id : 'the target'} resists with (${ATTRS.map(r => attrName(t || a, r, pack)).join(', ')}); otherwise none`,
+        `RESIST: for a contest, the attribute ${t ? t.id : 'the target'} resists with (${[...new Set(attrRoles(pack).map(r => attrName(t || a, r, pack)))].join(', ')}); otherwise none`,
         'OBJECT: for an attack, the object used (e.g. rock); otherwise none',
         'THROWN: for an attack, yes if thrown, no if swung',
         `SIZE: for an attack, one of ${Object.keys(SIZES).join(', ')}`,

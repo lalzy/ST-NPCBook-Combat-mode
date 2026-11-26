@@ -39,6 +39,8 @@ Enemies no longer become NPCs. Combat Mode keeps them in their own **Bestiary**,
 
 ## Abilities (spells, psionics, powers…)
 
+Besides damage, heal, restore, buff, debuff, stun and disarm, an ability can do **haste** (extra actions a turn), **poison** or **bleed** (its dice as damage at the end of each of the target's turns, for its turns). One with **Resisted by** and a **DC** is a save: the user doesn't roll, the target rolls that stat against the DC (in roll-under systems the DC is a modifier to that roll), and a made save stops it or, with *On save: half damage*, halves the damage. Abilities pay their **cost** from the resource they name (FP, mana, spell slots…, from the sheet's rules); the roster shows each one. A damage of a plain number (`5 fire`) is flat damage, with no dice.
+
 NPC Book Character Sheet (1.2 and later) sheets have an **Abilities** section. Each ability says what it does, and the engine applies it:
 
 | Does | In combat |
@@ -76,11 +78,39 @@ Every roll goes through the chat's **game system pack**, which lives in Roll Dic
 | Free-form caps | situation ±6, LLM ±4 | situation ±5, LLM ±4 |
 | Check difficulty | easy +3, hard −3 | DC 10 easy, 15 normal, 20 hard |
 
-A pack also names attributes by role (strength, agility, mind, health, will, perception) and lists the sheet names for each (Strength/Str, Agility/Agi/Dexterity/Dex, Mind/Intellect/Int, Health/Body/Constitution/Con, Will/Resolve, Perception/Awareness). Sheets that use other names: add them to `stats` in a custom pack. Custom packs are JSON in Roll Dice's settings.
+A pack also says what each attribute is for, under `stats`: a role name and the sheet names that fill it. A custom pack's `stats` is the whole list: its own role names, as many as it wants (`"presence": ["Cha"]`), one stat may fill two roles, and nothing else is added. The engine uses six of them when they're there: strength (lifting, shoving, melee damage), agility (dodging, ranged damage), mind, health, will and perception. Free-form checks and resistance rolls can use every role the pack names. A pack without `stats` gets the built-in names. Custom packs are JSON in Roll Dice's settings.
 
-**Down and death** are not part of a game system: they are formulas in the Combat rules pack (`downAtHp`, `deathAtHp`).
+**Damage stat per weapon.** `damage.bonus.melee` / `ranged` name the stat whose modifier adds to damage. `damage.bonus.weapons` adds rules for some weapons: a weapon whose name or stat text has the word `match` adds the best modifier of `stats` instead.
+```json
+"damage": { "bonus": { "melee": "strength", "ranged": "agility", "weapons": [ { "match": "finesse", "stats": ["strength", "agility"] } ] } }
+```
+→ A scimitar with stat `1d6 slashing finesse` adds Str or Dex, whichever is better.
+
+**Which defenses work.** `defense.against` lists the defenses allowed per kind of attack. A ranged attack is a ranged weapon or a ranged ability (Delivery: ranged). An ability's own *Defended by* field overrides the list for that ability. Without `against`, every defense works.
+```json
+"defense": { "against": { "melee": ["dodge", "parry", "block"], "ranged": ["dodge", "block"] } }
+```
+**Defenses a turn.** `defense.perTurn` says how often each defense can be used between the defender's turns; `defense.again` lets a defense be used past its limit at a modifier per extra use (left out: not allowed).
+```json
+"defense": { "perTurn": { "parry": 1, "block": 1, "dodge": 1 } }
+```
+→ Two goblins attack: you can block one and parry the other, never block both. Once all are used, further attacks get no defense.
+
+→ Fireball can be dodged or blocked, not parried. The defend panel only shows the allowed defenses, and an LLM that plans a parry is turned down ("can't parry Fireball").
+
+**Down, death, low-HP rolls, turn order and hit locations** are not part of a game system: they are in the Combat rules pack (`downAtHp`, `deathAtHp`, `hpRolls`, `initiative`, `hitLocations`).
 
 ## Rules pack (Extensions → NPC Book - Combat Mode)
+
+**Rules templates** keep several rules packs under names of your own ("Fantasy World", "Sci-fi"…). The built-in **Generic (no book data)** is the defaults; duplicate it to make your own.
+
+The **Rules templates** block works the same in Roll Dice, NPC Book - Character Sheet and NPC Book - Combat Mode:
+
+- **Dropdown**: your templates and the built-in ones. Picking one puts it in use at once.
+- **New** / **Duplicate** / **Rename** / **Delete** (the icons next to it): New and Duplicate ask for a name and make the new template the one in use. The name is never read from the JSON. Built-in templates can't be renamed, deleted or edited: use **Duplicate to edit**.
+- **The box**: the rules of the picked template. Problems are listed under it.
+- **Save** (bottom right) writes the box back into the picked template and puts it in use. **Revert** throws your changes away. Switching to another template with unsaved changes asks first.
+- **Import** makes a new template from a `.json` file (named after the file). **Export** downloads the box as `.json`.
 
 The extension ships **generic mechanics only**: turns, one-line range and movement, checks through the game system pack, damage, and HP. Book-specific data is for each user to fill in from their own copy:
 
@@ -95,6 +125,8 @@ The extension ships **generic mechanics only**: turns, one-line range and moveme
   "critSuccessMax": null, "critFailureMin": null,   // optional: replace the game system's critical totals
   "minDamage": 0, "escapeDistance": 50,
   "downAtHp": "0", "deathAtHp": "",
+  "hpRolls": [],
+  "initiative": { "mode": "side", "stat": "" },
   "defaultRangedRange": 100, "defaultMove": 5, "defaultHp": 10
 }
 ```
@@ -102,6 +134,109 @@ The extension ships **generic mechanics only**: turns, one-line range and moveme
 `downAtHp` and `deathAtHp` are formulas: a combatant at or below the result is down / dead. They can use `{HPMAX}`, `{HP}`, `{FPMAX}`, `{FP}`, numbers, `+ - * /`, brackets and `floor ceil round abs min max`. Examples: `"-{HPMAX}"` (12 HP dies at -12), `"-{HPMAX} * 2"`, `"-2"`, `"floor(-{HPMAX} / 2)"`. An empty `deathAtHp` (`""`) means no death by HP. Your saved rules are never rewritten: only missing keys get a default. Older values (`deathHpMultiple`, or a number) are still read.
 
 Effects: `attack`, `skill`, `move_toward`, `move_away`, `aim`, `flee`, `surrender`, `none`. Reaction triggers are fixed: `if_attacked`, `if_retreats`, `if_approached`, `if_ally_down`, `if_hp_below <n>`.
+
+### Low-HP rolls (`hpRolls`)
+
+Rolls tied to low HP: death saves, staying conscious, waking up, surviving a bad wound. Each entry is one roll; the list ships empty.
+
+| Key | What it does |
+|---|---|
+| `name` | Shown in the log. |
+| `applies` | `down`: only while down · `up`: only while still fighting · `any`: both. |
+| `below` | Formula: only at or below this HP (`""` = any HP). |
+| `when` | `turn`: on the character's turn (not the turn it went down) · `act`: before it does anything; doing nothing (`hold`) needs no roll · `hit`: each time it is hurt. |
+| `every` | For `hit`: roll once per step of this many HP below `below` (`""` = every hit). |
+| `stat` | What is rolled with: an attribute name or role (`""` = only the dice and `mod`). |
+| `mod`, `dc` | Formulas: added to the roll / the number to reach in roll-over systems (`""` = the system's normal number). |
+| `successes`, `failures` | How many it takes (1 = at once). |
+| `onSuccess` | `none`, `wake` (back in the fight) or `stable` (no more rolls until hurt again). |
+| `onFailure` | `none`, `down` or `dead`. |
+| `critSuccess` | What a critical success does at once (`""` = it counts as one success). `critFailure`: failures a critical failure counts as. |
+| `hitFailures` | Failures added each time the character is hurt while the roll applies. |
+| `wakeHp` | Formula: HP on waking (`""` = keeps its HP). |
+
+Three successes against three failures, roll-over:
+```json
+"downAtHp": "0", "deathAtHp": "-{HPMAX}",
+"hpRolls": [ { "name": "Death save", "applies": "down", "below": "0", "when": "turn", "dc": "10",
+  "successes": 3, "failures": 3, "onSuccess": "stable", "onFailure": "dead",
+  "critSuccess": "wake", "critFailure": 2, "hitFailures": 1, "wakeHp": "1" } ]
+```
+Get up and fight, or lie down and wait, roll-under (only `deathAtHp` downs nobody: going down is the roll):
+```json
+"downAtHp": "-{HPMAX} * 10", "deathAtHp": "-{HPMAX} * 5",
+"hpRolls": [
+  { "name": "Stay conscious", "applies": "up", "below": "0", "when": "act", "stat": "health", "mod": "", "onFailure": "down" },
+  { "name": "Survive", "applies": "any", "below": "-{HPMAX}", "when": "hit", "every": "{HPMAX}", "stat": "health", "onFailure": "dead" },
+  { "name": "Wake up", "applies": "down", "when": "turn", "stat": "health", "onSuccess": "wake" }
+]
+```
+The roster shows progress (`Death save 1✓ 2✗`). A fight still ends when a whole side is out.
+
+### Turn order (`initiative`)
+
+| `mode` | Turns go… |
+|---|---|
+| `side` | your side, then the other. The fight setup picks who starts. |
+| `stat` | highest `stat` first: an attribute (sheet name or role), or `speed` / `move`. |
+| `roll` | by the game system's dice + `stat` (its modifier in roll-over systems), rolled once when the fight starts. |
+
+With `stat` or `roll`, each turn is the next run of combatants with the same controller (you, or the LLM), so a fight can go *you → goblin → your ally → goblin*. Only those combatants act and get PLAN steps. The fight setup then has an **Ambush** choice: the ambushing side gets one free turn before the order starts. Examples: `{ "mode": "stat", "stat": "speed" }`, `{ "mode": "roll", "stat": "Dex" }`.
+
+### Hit locations (`hitLocations`)
+
+Off unless the list has entries. Every location is rule data:
+```json
+"hitLocations": {
+  "random": "3d6", "default": "torso",
+  "list": [
+    { "name": "torso", "roll": "9-10" },
+    { "name": "vitals", "mod": -3, "mult": { "imp": 3, "pi": 3 } },
+    { "name": "skull", "roll": "3-4", "mod": -7, "dr": 2, "multOther": 4, "mult": { "tox": 1 } },
+    { "name": "arm", "roll": "8, 12", "mod": -2, "cap": "floor({HPMAX} / 2) + 1" }
+  ]
+}
+```
+- `random`: the dice for an unaimed hit; `roll` is the totals that land there (`"9-10"`, `"8, 12"`). A location without `roll` can only be aimed at. A roll that matches nothing lands on `default`.
+- `mod`: the attack modifier when aimed. `dr`: extra armor there.
+- `mult`: the wound multiplier per damage type there; `multOther`: for the types it doesn't list. Neither set: the normal multiplier.
+- `cap`: the most injury one hit can do there, a formula over the target's sheet.
+
+The user picks a spot under *Aim at* (empty is random); the LLM writes "attack X at the skull". Unaimed hits roll on the table. The log shows "to the arm (rolled 8)".
+
+### Action economy
+
+All off unless the rules turn them on:
+
+- **`held`**: `{ "weapons": 2, "free": ["kick", "bite"] }`. How many weapons can be in hand at once. Each combatant starts with its best ones; using another one first readies it, which takes the action (and puts away the oldest). A parry needs its weapon in hand. Attacks whose name has a `free` word are always ready.
+- **`attacksPerWeapon`**: `1` means each weapon (each hand) attacks at most once a turn. With an extra attack you strike with the right hand and the left, never one hand twice.
+- **Reloading**: a ranged weapon whose sheet text says `shots 1(2)` (or `shots 1 reload 2`) is empty after its shots; then each attack with it goes to reloading for the given number of turns.
+- **Cast time**: an ability with *Cast time* 2 or more is started with "cast", continued with "cast" (or "concentrate") on each of the next turns, once a turn, and goes off on the last one. Its cost is paid then. Any other action gives it up. **`castBreak`** `{ "stat": "will", "mod": "-3" }`: hurt while casting, roll that or lose it (`{INJURY}` is the hit).
+- **`shock`**: `{ "per": "1", "max": 4, "applies": ["attack", "defense", "skill"] }`. Injury gives a penalty of injury ÷ per, at most `max`, to those rolls until the end of the victim's next turn. Hits add up to `max`.
+- **Always hits**: an ability with *Hits: always* skips the attack roll, the defense and the resistance.
+- **Mixed dice**: damage like `1d8+2d6+3` rolls both sizes (doubled or maxed together on a critical).
+
+**Action modes** are rule actions with `"effect": "maneuver"`:
+```json
+{ "id": "feint", "effect": "maneuver", "aliases": ["feint"], "contest": { "stat": "weapon", "vs": "weapon" }, "target": { "defense": "-{MARGIN}", "uses": 1 }, "turns": 1 },
+{ "id": "all_out_attack", "effect": "maneuver", "self": { "attack": 4, "uses": 1, "noDefense": true }, "then": "attack" },
+{ "id": "all_out_defense", "effect": "maneuver", "self": { "defense": 2 } },
+{ "id": "evaluate", "effect": "maneuver", "self": { "attack": 1, "uses": 1 }, "turns": 1 }
+```
+- `self` / `target`: modifiers to `attack`, `defense`, `damage`, `skill`, `resist`, `move`, `dr` (numbers or formulas), `noDefense`, and `uses` (gone after that many rolls).
+- `contest`: a quick contest first, `weapon` (best weapon in hand), `defense` (best usable defense) or a stat / skill name. It must win; `{MARGIN}` is by how much.
+- `then: "attack"`: it attacks as part of the same action.
+- `turns`: 0 (default) lasts until the doer's next turn starts; n lasts through n of its turns (effects on the target count the doer's turns, so a feint carries over to your next attack).
+
+The LLM is told what is in hand, ammo, a spell being cast, the action modes and the defense limits.
+
+### Actions a turn
+
+Each combatant gets one attack, ability or skill use a turn; moving is free. The LLM's plan is held to it (extra steps are skipped, and the review flags them); for your own characters it's your call. More actions come from **`{{extra-turn}}`** (or `{{extra-turn:2}}`) written in a trait or item on the sheet, from abilities that do **haste** (extra actions for some turns), and from your own home-brew macros (below).
+
+### Home-brew macros
+
+Write a keyword in double braces into a trait or item on the sheet, for example `Quick {{haste}}` or `Snow-born {{immunity cold}}`, and say what it does in the rules pack's `macros` list (or in the character sheet rules' `macros`). Nothing about them is built in except `{{extra-turn}}`. A macro can add or multiply actions a turn, make a combatant immune to attacks with a keyword, change the injury from attacks with a keyword (resistance or weakness), and give always-on modifiers. The LLM sees each combatant's macros, and the log says when one applies. See RULES.md → `macros`.
 
 ## Reply length
 

@@ -6,7 +6,7 @@
 // Needs Roll Dice v3+ (for sheet sources such as NPC Book). Entry point only; see src/.
 
 import { MODULE } from './src/core/constants.js';
-import { ctx } from './src/core/context.js';
+import { ctx, chatMeta } from './src/core/context.js';
 import { settings } from './src/core/settings.js';
 import { waitForRollDice } from './src/bridge/rolldice.js';
 import { mountSettingsPanel } from './src/ui/settingsPanel.js';
@@ -33,7 +33,7 @@ import { watchDeaths } from './src/ui/deaths.js';
     const c = ctx();
     c.eventSource.on(c.event_types.CHAT_CHANGED, () => {
         if (isOpen()) closeArena({ save: false }); // the fight stays saved in the chat it belongs to
-        const saved = ctx().chatMetadata?.[MODULE];
+        const saved = chatMeta()?.[MODULE];
         if (saved?.combatants) {
             toastr.info('This chat has a fight in progress. Click to resume.', 'Combat Mode', { timeOut: 8000, onclick: startOrResume });
         }

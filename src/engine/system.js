@@ -24,21 +24,22 @@ export const CLASSIC_ID = 'classic-3d6';
 
 /**
  * The pack for a new fight: the chat's pack from Roll Dice, with Combat's own overrides
- * (critSuccessMax / critFailureMin from the Combat rules, when set, replace the pack's critical totals).
+ * (critSuccessMax / critFailureMin from the Combat rules, when set, replace the pack's critical totals:
+ * a number is a fixed bound, a formula on {SKILL} moves with the value rolled).
  */
 export function packFor(rules, id = null) {
     const s = needSystem();
     const p = id ? s.get(id) : s.active();
     const lo = p.dice.count;
     const hi = p.dice.count * p.dice.die;
-    if (rules?.critSuccessMax !== null && rules?.critSuccessMax !== undefined) {
-        p.crit.mode = 'total';
-        p.crit.success = `${lo}-${rules.critSuccessMax}`;
-    }
-    if (rules?.critFailureMin !== null && rules?.critFailureMin !== undefined) {
-        p.crit.mode = 'total';
-        p.crit.failure = `${rules.critFailureMin}-${hi}`;
-    }
+    // a number replaces the pack's list; a formula on {SKILL} becomes the pack's skill-based bound (Roll Dice crit.successMax / failureMin)
+    const set = (v, list, bound, range) => {
+        if (v === null || v === undefined || v === '') return;
+        if (typeof v === 'number' || p.crit.mode === 'none') p.crit.mode = 'total';
+        if (typeof v === 'number') { p.crit[list] = range(v); p.crit[bound] = ''; } else { p.crit[list] = ''; p.crit[bound] = v; }
+    };
+    set(rules?.critSuccessMax, 'success', 'successMax', (n) => `${lo}-${n}`);
+    set(rules?.critFailureMin, 'failure', 'failureMin', (n) => `${n}-${hi}`);
     return p;
 }
 
@@ -99,17 +100,26 @@ const ROLE_FALLBACK = {
     health: ['Health', 'Body', 'Constitution', 'Con'], will: ['Will', 'Resolve'], perception: ['Perception', 'Awareness'],
 };
 
-/** Names a sheet may use for each role: the pack's, plus the common ones. */
+/**
+ * Names a sheet may use for each role. The pack defines its roles (any names, any number of them); a role the
+ * pack leaves out falls back to common names only when the pack has no stats at all (older fights, tests).
+ */
 export function statNames(pack) {
+    const own = pack?.stats && typeof pack.stats === 'object' ? pack.stats : null;
     const out = {};
-    for (const r of ROLES) out[r] = [...new Set([...(pack?.stats?.[r] || []), ...ROLE_FALLBACK[r]])];
+    if (own) {
+        for (const [r, names] of Object.entries(own)) out[r] = [...new Set((names || []).map(String))];
+        for (const r of ROLES) if (!out[r]) out[r] = [];
+        return out;
+    }
+    for (const r of ROLES) out[r] = [...ROLE_FALLBACK[r]];
     return out;
 }
 
 /** The role an attribute name stands for ('' if none). */
 export function roleOf(name, pack) {
     const n = String(name || '').toLowerCase().trim();
-    if (ROLES.includes(n)) return n;
+    if (ROLES.includes(n) || (pack?.stats && n in pack.stats)) return n;
     for (const [role, names] of Object.entries(statNames(pack))) if (names.some(x => x.toLowerCase() === n)) return role;
     return '';
 }

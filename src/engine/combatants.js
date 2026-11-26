@@ -1,5 +1,8 @@
 import { norm, firstNumber } from '../core/text.js';
 import { ROLES, statNames } from './system.js';
+import { startHeld, weaponKey } from './lookup.js';
+import { combatantMacros, attackFieldsFor } from './homebrew.js';
+import { formulaVars } from '../core/formula.js';
 
 const RANGED_RX = /\b(bows?|crossbows?|slings?|guns?|pistols?|rifles?|muskets?|blasters?|thrown|throwing|javelins?|darts?|ranged|spit)\b/i;
 const DEFAULT_DEFENSES = ['dodge', 'parry', 'block'];
@@ -29,6 +32,14 @@ export function parseRange(text) {
     return m ? Number(m[2] || m[1]) : null;
 }
 
+/** "Shots 1(2)", "shots 1 reload 2" → { shots: 1, reload: 2 } (turns to reload, at least 1); null without shots. */
+export function parseShots(text) {
+    const m = /\bshots?\s*:?\s*(\d+)\s*(?:\(\s*(\d+)\s*\))?/i.exec(text || '');
+    if (!m || !(Number(m[1]) > 0)) return null;
+    const r = /\breload\s*:?\s*(\d+)/i.exec(text || '');
+    return { shots: Number(m[1]), reload: Math.max(1, Number(m[2] || r?.[1] || 1)) };
+}
+
 /** Best damage entry for an attack, by name overlap. */
 export function linkDamage(attack, damages) {
     const a = norm(attack.name);
@@ -51,8 +62,8 @@ export function readStats(ch, rules) {
     const a = ch.attributes || ch.stats || {};
     return {
         hp: firstNumber(ch.hp, ch.HP, ch.maxHp, a.hp, a.HP) ?? rules.defaultHp,
-        move: firstNumber(ch.move, ch.Move, ch.basicMove, a.move, a.Move, a['Basic Move']) ?? rules.defaultMove,
-        speed: firstNumber(ch.speed, ch.basicSpeed, a.speed, a['Basic Speed']) ?? 0,
+        move: firstNumber(ch.move, ch.Move, a.move, a.Move) ?? rules.defaultMove,
+        speed: firstNumber(ch.speed, ch.Speed, a.speed, a.Speed) ?? 0,
         dr: Math.max(0, Math.trunc(firstNumber(ch.dr, ch.DR, a.dr, a.DR) ?? 0)),
         fp: firstNumber(ch.fp, ch.FP, ch.maxFp, a.fp, a.FP) ?? 0,
         ac: firstNumber(ch.ac, ch.AC, ch.armorClass, a.ac, a.AC) ?? null,
@@ -84,7 +95,7 @@ export function readAttrs(ch) {
 export function readRoles(attrs, pack) {
     const names = statNames(pack);
     const stats = {}, labels = {};
-    for (const role of ROLES) {
+    for (const role of Object.keys(names)) {
         const key = names[role].map(n => Object.keys(attrs).find(k => k.toLowerCase() === n.toLowerCase())).find(Boolean);
         if (key !== undefined) { stats[role] = attrs[key]; labels[role] = key; }
     }
@@ -100,26 +111,50 @@ const num = (v) => (v === null || v === undefined || v === '' ? null : (Number.i
  */
 function attackOption(r, dmg, rules) {
     const text = `${r.name} ${r.group || ''} ${r.note || ''} ${dmg?.name || ''}`;
-    const ranged = typeof r.ranged === 'boolean' ? r.ranged : RANGED_RX.test(text);
+    const ranged = typeof r.ranged === 'boolean' ? r.ranged : r.ability && ['ranged', 'melee'].includes(r.use) ? r.use === 'ranged' : RANGED_RX.test(text);
     const w = {
         name: String(r.name),
         skill: Number(r.target),
         ranged,
         reach: ranged ? null : (num(r.reach) ?? parseReach(text) ?? 1),
         range: ranged ? (num(r.range) ?? parseRange(text) ?? rules.defaultRangedRange) : null,
-        damage: dmg ? { n: Number(dmg.n) || 1, sides: Number(dmg.sides) || 6, add: Number(dmg.add) || 0, type: String(dmg.type || ''), mult: Number(dmg.mult) || 1 } : null,
+        // n 0 = flat damage (no dice)
+        damage: dmg ? { n: Number.isFinite(Number(dmg.n)) && dmg.n !== null && dmg.n !== '' ? Math.max(0, Number(dmg.n)) : 1, sides: Number(dmg.sides) || 6, add: Number(dmg.add) || 0, type: String(dmg.type || ''), mult: Number(dmg.mult) || 1,
+            // dice of other sizes added to the roll (1d8 + 2d6)
+            ...(Array.isArray(dmg.more) && dmg.more.some(m => Number(m.n) > 0) ? { more: dmg.more.filter(m => Number(m.n) > 0).map(m => ({ n: Math.floor(Number(m.n)), sides: Number(m.sides) || 6 })) } : {}) } : null,
+        tags: `${r.note || ''} ${dmg?.note || ''}`.trim(), // the sheet's words for it (stat text: "finesse", "light"…), read by pack damage rules
+        // the defenses that work against it (an ability's own list; [] = the pack decides)
+        defendWith: (Array.isArray(r.defendWith) ? r.defendWith : String(r.defendWith || '').split(/[,;/]+/)).map(x => String(x).trim().toLowerCase()).filter(Boolean),
     };
+    // rate of fire, recoil, accuracy and armor divisor from the sheet's text ("RoF 3", "RoF 3x9", "Rcl 2", "Acc 2", "2d cut (2)")
+    const wtext = `${r.note || ''} ${dmg?.note || ''} ${r.name}`;
+    const rof = /\brof\s*:?\s*(\d+)(?:\s*[x×]\s*(\d+))?/i.exec(wtext);
+    if (rof) { w.rof = Math.max(1, Number(rof[1])); if (rof[2]) w.pellets = Math.max(1, Number(rof[2])); }
+    const rcl = /\brcl\s*:?\s*(\d+)/i.exec(wtext); if (rcl) w.recoil = Math.max(1, Number(rcl[1]));
+    const acc = /\bacc\s*:?\s*(\d+)/i.exec(wtext); if (acc) w.acc = Number(acc[1]);
+    const div = Number(dmg?.div) > 0 ? Number(dmg.div) : (() => { const m = /\(\s*(\d+(?:\.\d+)?)\s*\)/.exec(`${dmg?.note || ''}`); return m ? Number(m[1]) : null; })();
+    if (div && w.damage) w.damage.div = div;
+    // shots before reloading (the sheet's text: "shots 1(2)")
+    const sh = !r.ability && ranged ? parseShots(`${r.note || ''} ${dmg?.note || ''} ${r.name}`) : null;
+    if (sh) { w.shots = sh.shots; w.reload = sh.reload; w.loaded = sh.shots; }
     if (r.ability) {
         w.ability = String(r.ability);
+        // turns to cast (2+: concentrate, it goes off on the last) · hits 'auto': no roll, no defense, no resistance
+        w.castTime = Math.max(0, Math.floor(Number(r.castTime) || 0));
+        w.hits = r.hits === 'auto' ? 'auto' : 'roll';
         w.cost = Math.max(0, Number(r.cost) || 0);
         // what it does (NPC Book Character Sheet 1.2+); older sheets: ranged/melee damage
         w.use = ['ranged', 'melee', 'utility'].includes(r.use) ? r.use : (ranged ? 'ranged' : 'melee');
-        w.fx = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'none'].includes(r.fx) ? r.fx : 'damage';
-        w.aim = ['enemy', 'ally', 'self', 'any'].includes(r.aim) ? r.aim : (['heal', 'fp', 'buff'].includes(w.fx) ? 'ally' : 'enemy');
+        w.fx = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'haste', 'poison', 'bleed', 'none'].includes(r.fx) ? r.fx : 'damage';
+        w.aim = ['enemy', 'ally', 'self', 'any'].includes(r.aim) ? r.aim : (['heal', 'fp', 'buff', 'haste'].includes(w.fx) ? 'ally' : 'enemy');
         w.resist = String(r.resist || '');
-        if (['buff', 'debuff'].includes(w.fx)) { w.stat = String(r.stat || 'all'); w.mod = Number(r.mod) || 0; }
-        if (['buff', 'debuff', 'stun'].includes(w.fx)) w.duration = Math.max(1, Number(r.duration) || (w.fx === 'stun' ? 1 : 3));
+        if (['buff', 'debuff', 'haste'].includes(w.fx)) { w.stat = String(r.stat || 'all'); w.mod = Number(r.mod) || 0; }
+        if (['buff', 'debuff', 'stun', 'haste', 'poison', 'bleed'].includes(w.fx)) w.duration = Math.max(1, Number(r.duration) || (w.fx === 'stun' ? 1 : 3));
         if (r.amount && Number.isFinite(Number(r.amount.n))) w.amount = { n: Number(r.amount.n), sides: Number(r.amount.sides) || 6, add: Number(r.amount.add) || 0 };
+        w.resource = String(r.resource || '');
+        // a DC: the target saves with `resist` against it, and the user of the ability doesn't roll
+        w.dc = r.dc === null || r.dc === undefined || r.dc === '' || !Number.isFinite(Number(r.dc)) ? null : Number(r.dc);
+        w.save = r.save === 'half' ? 'half' : 'none';
         if (r.effect) w.effect = String(r.effect);
     }
     return w;
@@ -191,7 +226,15 @@ export function buildCombatant(ch, opts, rules, pack = null) {
     const sheet = readSheet(ch, rules, pack);
     const attrs = readAttrs(ch);
     const hp = firstNumber(opts.hp) ?? stats.hp;
-    return {
+    // resources abilities spend: the first is fp / maxFp, the others are pools
+    const res = Array.isArray(ch.resources) ? ch.resources.filter(x => x && String(x.name || '').trim()) : [];
+    const fpOpt = firstNumber(opts.fp);
+    const first = res[0] ? { name: String(res[0].name), max: fpOpt ?? (Number(res[0].max) || 0) } : null;
+    const macros = Array.isArray(ch.macros) ? ch.macros : [];
+    // home-brew macros ({{haste}}, {{immunity cold}}…): what they do comes from the rules' macro definitions
+    const homebrew = combatantMacros(ch, rules, formulaVars({ hp, maxHp: hp, fp: first ? first.max : fpOpt ?? stats.fp, maxFp: first ? first.max : fpOpt ?? stats.fp }));
+    const extraTurns = homebrew.actions;
+    const c = {
         id: opts.id,
         key: ch.key || '',
         npcId: npcId(ch),
@@ -204,18 +247,44 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         move: firstNumber(opts.move) ?? stats.move,
         speed: stats.speed,
         dr: firstNumber(opts.dr) ?? stats.dr,
-        fp: firstNumber(opts.fp) ?? stats.fp,
-        maxFp: firstNumber(opts.fp) ?? stats.fp,
+        fp: first ? first.max : fpOpt ?? stats.fp,
+        maxFp: first ? first.max : fpOpt ?? stats.fp,
+        fpName: first ? first.name : 'FP',
+        pools: res.slice(1).map(x => ({ name: String(x.name), cur: Number(x.max) || 0, max: Number(x.max) || 0 })),
+        extraTurns,
+        actionsTimes: homebrew.actionsTimes,
+        macros,
+        homebrew,
         ac: firstNumber(opts.ac) ?? stats.ac,
         attrs,
         ...readRoles(attrs, pack),
         conditions: [],
         disarmed: [],
+        defUsed: {},        // defenses used since its turn started, by kind
+        attacksBy: {},      // attacks made this turn, by weapon
+        charging: null,     // an ability being cast over several turns: { weapon, target, location, done, turn }
         pos: Number(opts.pos) || 0,
         status: 'ok',
         aimed: false,
         ...sheet,
     };
+    // attack fields of home-brew macros (area, push, scale…) on the attacks they are written on
+    const same = (from, name) => { const a = weaponKey(from), b = weaponKey(name); return !!a && !!b && (a === b || b.startsWith(a) || a.startsWith(b)); };
+    for (const w of c.weapons) { const hb = attackFieldsFor(homebrew, w, same); if (Object.keys(hb).length) w.hb = hb; }
+    // abilities usable as a defense (macro asDefense: a blocking spell…)
+    for (const w of c.weapons.filter(x => x.ability && x.hb?.asDefense)) c.defenses.push({ name: w.name, value: w.skill, ability: w.name, against: w.hb.asDefense.against, perTurn: w.hb.asDefense.perTurn });
+    // worn armor with what it covers (NPC Book Character Sheet: [{ name, dr, covers: [] }]), for armor by location
+    c.armor = (Array.isArray(ch.armor) ? ch.armor : []).filter(x => x && Number.isFinite(Number(x.dr))).map(x => ({ name: String(x.name || ''), dr: Number(x.dr), covers: (Array.isArray(x.covers) ? x.covers : []).map(y => String(y).toLowerCase().trim()).filter(Boolean) }));
+    // temporary resource boosts from macros (blessings and rituals done before the fight)
+    for (const [name, add] of Object.entries(homebrew.pools || {})) {
+        if (!add) continue;
+        const n = name.toLowerCase();
+        const other = c.pools.find(p => p.name.toLowerCase() === n);
+        if (other) { other.cur += add; other.max += add; } else if (n === String(c.fpName).toLowerCase() || n === 'fp') { c.fp += add; c.maxFp += add; }
+    }
+    c.wounds = {};       // hit location → { injury, state: 'crippled' | 'severed' }
+    c.held = startHeld(rules, c);
+    return c;
 }
 
 /** Give each entry an id; repeats of a name get #1, #2… */

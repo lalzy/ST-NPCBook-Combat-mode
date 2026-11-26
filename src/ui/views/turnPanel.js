@@ -1,6 +1,6 @@
 import { esc } from '../../core/text.js';
 import { button, icon } from '../html.js';
-import { playerView } from './player.js';
+import { playerView, situationsBox } from './player.js';
 import { reviewView } from './review.js';
 import { defendView } from './defend.js';
 import { debugView } from './debug.js';
@@ -77,6 +77,8 @@ export function turnPanelView(st, ui) {
             break;
         case 'enemyDone':
             body = '<h3>Enemy turn done</h3>' + resultsBlock(st)
+                + (st.rerun ? `<div class="gc-row-end gc-rerun"><span class="gc-grow gc-muted gc-small">Not what you wanted? Run the same plan again with new rolls, or have the LLM plan the turn again.</span>${button('rerun', `${icon('rotate-right')} Run the turn again`, { cls: 'gc-btn-small' })}${button('replan', `${icon('comments')} Plan it again`, { cls: 'gc-btn-small' })}</div>` : '')
+                + situationsBox(st)
                 + nextBar('Next turn: the LLM narrates this and pre-plans reactions for your turn.');
             break;
         case 'over':

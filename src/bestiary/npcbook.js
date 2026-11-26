@@ -11,7 +11,7 @@ import { ctx } from '../core/context.js';
 import { openBestiary, refreshBestiary } from './modal.js';
 import { chatId, watchPrune } from './prune.js';
 
-export const EXT_ID = 'gurps_combat_bestiary';
+export const EXT_ID = 'NPC_Book_Combat_bestiary';
 const MIN_API = 9;
 
 const enabled = () => settings().bestiaryEnabled !== false;

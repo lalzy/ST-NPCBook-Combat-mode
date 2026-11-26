@@ -1,5 +1,5 @@
 import { MODULE } from '../core/constants.js';
-import { ctx } from '../core/context.js';
+import { ctx, chatMeta } from '../core/context.js';
 import { openSetup } from './setup.js';
 import { openArena, isOpen } from './arena.js';
 
@@ -8,7 +8,7 @@ const ID = 'combat_mode_wand';
 /** Resume the chat's saved fight, or set up a new one. */
 export function startOrResume() {
     if (isOpen()) return;
-    const saved = ctx().chatMetadata?.[MODULE];
+    const saved = chatMeta()?.[MODULE];
     if (saved && saved.combatants) return openArena(saved);
     openSetup().catch(e => console.error('[Combat Mode]', e));
 }

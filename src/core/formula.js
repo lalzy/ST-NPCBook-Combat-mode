@@ -1,15 +1,41 @@
 // Rule formulas such as "-{HPMAX}", "-{HPMAX} * 2", "floor({HPMAX} / 2)" or a plain "-2".
-// Safe arithmetic only: numbers, {VARIABLES}, + - * /, brackets, floor ceil round abs min max. No eval.
+// Safe arithmetic only: numbers, {VARIABLES}, + - * /, comparisons (< <= > >= == != give 1 or 0), brackets,
+// floor ceil round abs min max sqrt pow log10 and if(test, then, else). No eval.
 
-const FN = { floor: Math.floor, ceil: Math.ceil, round: Math.round, abs: Math.abs, min: Math.min, max: Math.max };
+const FN = {
+    floor: Math.floor, ceil: Math.ceil, round: Math.round, abs: Math.abs, min: Math.min, max: Math.max,
+    sqrt: (x) => Math.sqrt(Math.max(0, x)), pow: (a, b) => Math.pow(a, b), log10: (x) => (x > 0 ? Math.log10(x) : 0),
+    if: (c, a, b = 0) => (c ? a : b),
+};
 
-/** Variables a rule formula can use for a combatant. */
-export const formulaVars = (c) => ({ HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0 });
+/** Attribute keys as formula variables: "ST" → "ST", "Will" → "WILL" (letters, digits and _ only). */
+const varKey = (k) => String(k).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+
+/**
+ * Variables a rule formula can use for a combatant: {HPMAX} {HP} {FPMAX} {FP} {MOVE} {DR}, and each sheet
+ * attribute as {A_<key>} ({A_ST}, {A_HT}…). Formulas about two combatants also get the other one's under T_
+ * ({T_HP}, {T_ST}…) from pairVars.
+ */
+export const formulaVars = (c) => {
+    const v = { HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0, MOVE: Number(c?.move) || 0, DR: Number(c?.dr) || 0 };
+    for (const [k, n] of Object.entries(c?.attrs || {})) if (Number.isFinite(Number(n))) v[`A_${varKey(k)}`] = Number(n);
+    return v;
+};
+
+/** Variables of `a` with those of `t` added as T_… ({T_HP}, {T_ST} for the attribute ST). */
+export function pairVars(a, t, extra = {}) {
+    const out = { ...formulaVars(a) };
+    if (t) for (const [k, n] of Object.entries(formulaVars(t))) out[`T_${k.replace(/^A_/, '')}`] = n;
+    return { ...out, ...extra };
+}
+
+/** Attribute variables ({A_x}, {T_x}) depend on the sheet: accepted when a formula is checked. */
+const lenient = (vars) => new Proxy(vars, { has: (o, k) => k in o || /^(A|T)_/.test(String(k)), get: (o, k) => (k in o ? o[k] : 1) });
 
 /** Problem with a formula ('' when it is fine). An empty formula is fine (it means "off"). */
-export function formulaError(src) {
+export function formulaError(src, extra = []) {
     if (String(src ?? '').trim() === '') return '';
-    try { run(src, { HPMAX: 10, HP: 10, FPMAX: 10, FP: 10 }); return ''; } catch (e) { return e.message; }
+    try { run(src, lenient({ HPMAX: 10, HP: 10, FPMAX: 10, FP: 10, MOVE: 5, DR: 1, ...Object.fromEntries(extra.map(k => [String(k).toUpperCase(), 1])) })); return ''; } catch (e) { return e.message; }
 }
 
 /** Value of a formula, or null when it is empty or broken. */
@@ -24,7 +50,7 @@ export function evalFormula(src, vars = {}) {
 function run(src, vars) {
     const text = String(src);
     const toks = [];
-    const rx = /\s*(?:(\d+(?:\.\d+)?)|\{\s*([A-Za-z_]+)\s*\}|([A-Za-z_]+)|([-+*/(),]))/y;
+    const rx = /\s*(?:(\d+(?:\.\d+)?)|\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}|([A-Za-z_][A-Za-z0-9_]*)|(<=|>=|==|!=|[<>]|[-+*/(),]))/y;
     let pos = 0;
     while (pos < text.length) {
         if (/^\s*$/.test(text.slice(pos))) break;
@@ -65,9 +91,15 @@ function run(src, vars) {
         while (peek() === '*' || peek() === '/') { const op = toks[i++].op; const r = atom(); v = op === '*' ? v * r : v / r; }
         return v;
     };
-    const expr = () => {
+    const sumx = () => {
         let v = term();
         while (peek() === '+' || peek() === '-') { const op = toks[i++].op; const r = term(); v = op === '+' ? v + r : v - r; }
+        return v;
+    };
+    const CMP = { '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b, '==': (a, b) => a === b, '!=': (a, b) => a !== b };
+    const expr = () => {
+        let v = sumx();
+        while (CMP[peek()]) { const op = toks[i++].op; const r = sumx(); v = CMP[op](v, r) ? 1 : 0; }
         return v;
     };
     const v = expr();

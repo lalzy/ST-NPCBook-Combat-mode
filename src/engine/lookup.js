@@ -1,14 +1,16 @@
 import { BUILTIN_ACTIONS, DEFENSES } from '../core/constants.js';
 import { norm } from '../core/text.js';
 import { inReach, dist, nearestOpponent } from './geometry.js';
-import { fxOf, aimOf } from './effects.js';
+import { fxOf, aimOf, canDefend } from './effects.js';
+import { packOf } from './system.js';
 import { signed } from '../core/text.js';
+import { evalFormula, formulaVars } from '../core/formula.js';
 
 /** Effect for an action id: built-in first, then the rules pack. */
 export function effectOf(rules, id) {
     if (BUILTIN_ACTIONS[id]) return { effect: BUILTIN_ACTIONS[id].effect, skill: '' };
     const a = (rules.actions || []).find(x => x.id === id);
-    return a ? { effect: a.effect, skill: a.skill } : null;
+    return a ? { ...a, effect: a.effect, skill: a.skill } : null;
 }
 
 export function allActionIds(rules) {
@@ -31,11 +33,113 @@ function fuzzy(list, name, key = 'name') {
 export const findWeapon = (c, name) => fuzzy(c.weapons, name);
 export const findSkill = (c, name) => fuzzy(c.skills, name);
 
-/** FP an attack option costs (abilities only). */
+/** What an attack option costs (abilities only), in its resource (see pool). */
 export const fpCost = (w) => Math.max(0, Number(w?.cost) || 0);
 
-/** Whether `c` has the FP for `w`. Combatants without FP tracking (maxFp 0) can always pay. */
-export const canAfford = (c, w) => !fpCost(w) || !(Number(c.maxFp) > 0) || (Number(c.fp) || 0) >= fpCost(w);
+/**
+ * One of a combatant's resources (FP, mana, spell slots… from the sheet's rules): { name, cur, max, set(v) }.
+ * The first resource is c.fp / c.maxFp; others live in c.pools. No name, or one it doesn't have: the first.
+ */
+export function pool(c, name) {
+    const n = String(name || '').trim().toLowerCase();
+    const other = n && Array.isArray(c?.pools) ? c.pools.find(p => p.name.toLowerCase() === n) : null;
+    if (other) return { name: other.name, cur: Number(other.cur) || 0, max: Number(other.max) || 0, set: (v) => { other.cur = v; } };
+    return { name: c?.fpName || 'FP', cur: Number(c?.fp) || 0, max: Number(c?.maxFp) || 0, set: (v) => { c.fp = v; } };
+}
+
+/** Whether `c` can pay for `w`. Resources that aren't tracked (max 0) can always pay. */
+export const canAfford = (c, w, st = null) => {
+    const p = pool(c, w?.resource);
+    if (!fpCost(w) || !(p.max > 0)) return true;
+    return p.cur - fpCost(w) >= (p.name === (c?.fpName || 'FP') ? fpFloor(st, c) : 0);
+};
+
+/** The lowest the first resource (FP) can be spent down to: the rules' fatigue.min ('' = 0). */
+export function fpFloor(st, c) {
+    const f = st?.rules?.fatigue?.min;
+    if (!f) return 0;
+    const v = evalFormula(f, formulaVars(c));
+    return v === null ? 0 : Math.min(0, Math.floor(v));
+}
+
+/** Action kinds that use up one of a combatant's actions for the turn (moving doesn't). */
+export const COUNTED = ['attack', 'ability', 'skill', 'maneuver'];
+
+// ── weapons in hand, defenses a turn ───────────────────────────────────
+
+/** A weapon's own name, without "attack", "swing"… and brackets: "Broadsword Swing" → "broadsword". */
+export const weaponKey = (name) => norm(String(name || '').replace(/\b(attack|damage|swing|thrust|parry|block)\b/gi, ' ').replace(/[()]/g, ' '));
+const sameWeapon = (a, b) => { const x = weaponKey(a), y = weaponKey(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+
+/** Weapons in hand are tracked (the rules' held.weapons > 0). */
+export const heldOn = (rules) => Number(rules?.held?.weapons) > 0;
+
+/** Is weapon `w` ready to use? Abilities, attacks named in held.free (punch, kick…) and held weapons are. */
+export function isReady(rules, c, w) {
+    if (!w || w.ability) return true;
+    const n = norm(w.name);
+    const free = (rules.held?.free || []).some(f => n.split(' ').includes(norm(f)) || n.startsWith(norm(f)));
+    // every hand crippled or gone (hit locations that hold things): only attacks named in held.free still work
+    if (c?.handsGone && !free) return false;
+    if (!heldOn(rules)) return true;
+    if (free) return true;
+    return (c.held || []).some(h => sameWeapon(h, w.name));
+}
+
+/** The weapons a combatant starts with in hand: its best `held.weapons` inventory weapons. */
+export function startHeld(rules, c) {
+    if (!heldOn(rules)) return [];
+    const inv = c.weapons.filter(w => !w.ability && !isReadyFree(rules, w)).sort((a, b) => b.skill - a.skill);
+    const out = [];
+    for (const w of inv) if (out.length < rules.held.weapons && !out.some(h => sameWeapon(h, w.name))) out.push(w.name);
+    return out;
+}
+const isReadyFree = (rules, w) => (rules.held.free || []).some(f => norm(w.name).split(' ').includes(norm(f)));
+
+/** The weapon a defense entry uses ("Parry (Axe)" → the Axe), when that is one of `c`'s weapons. */
+export function defenseWeapon(c, d) {
+    const m = /\(([^)]+)\)/.exec(d?.name || '');
+    if (!m) return null;
+    return c.weapons.find(w => !w.ability && sameWeapon(w.name, m[1])) || null;
+}
+
+/** Which of the pack's defense names a defense entry is ("Parry (Axe)" → "parry"). */
+export function defenseKind(pack, d) {
+    const n = norm(d?.name || '');
+    return (pack?.defense?.names || DEFENSES).find(k => n.split(' ').includes(norm(k)) || n.startsWith(norm(k))) || n;
+}
+
+/** Modifier for using a defense again past its limit this turn (pack defense.again), 0 within it; null = not allowed. */
+export function againMod(pack, c, d) {
+    const kind = defenseKind(pack, d);
+    if (d?.ability) return d.perTurn && (Number(c.defUsed?.[kind]) || 0) >= d.perTurn ? null : 0;
+    const limit = pack?.defense?.perTurn?.[kind];
+    if (limit === undefined) return 0;
+    const used = Number(c.defUsed?.[kind]) || 0;
+    if (used < limit) return 0;
+    const step = pack.defense.again?.[kind];
+    return step === undefined ? null : step * (used - limit + 1);
+}
+
+/**
+ * The defenses `c` can use right now against attack `w`: the ones that work against it (allowedDefenses),
+ * that it can still use this turn (pack defense.perTurn) and whose weapon is in hand; none when it can't defend.
+ */
+export function usableDefenses(st, c, w) {
+    if (!canDefend(c)) return [];
+    const pack = packOf(st);
+    return allowedDefenses(c, w, pack).filter(d => againMod(pack, c, d) !== null && (() => { const dw = defenseWeapon(c, d); return !dw || isReady(st.rules, c, dw); })());
+}
+
+/**
+ * Actions a turn: 1, plus extra actions from home-brew macros on the sheet ({{extra-turn}}…), plus haste effects,
+ * all multiplied by the macros' actionsTimes ({{haste}} defined as actionsTimes "2" doubles them).
+ */
+export function actionsOf(c) {
+    const haste = (Array.isArray(c?.conditions) ? c.conditions : []).filter(x => x.kind === 'haste').reduce((s, x) => s + (Number(x.mod) || 0), 0);
+    const times = Number.isFinite(Number(c?.actionsTimes)) && c?.actionsTimes !== null && c?.actionsTimes !== undefined ? Number(c.actionsTimes) : 1;
+    return Math.max(1, Math.floor((1 + (Number(c?.extraTurns) || 0) + haste) * times));
+}
 
 /**
  * Weapon to use when none was named: one that reaches the target, preferring the best skill.
@@ -57,8 +161,8 @@ export function pickAbility(st, c, t) {
     const abil = c.weapons.filter(w => w.ability && canAfford(c, w));
     const best = (list) => list.reduce((b, w) => (!b || w.skill > b.skill ? w : b), null);
     const opp = t && t.side !== c.side ? t : nearestOpponent(st, c);
-    const harmful = abil.filter(w => !['ally', 'self'].includes(aimOf(w)) && !['heal', 'fp', 'buff'].includes(fxOf(w)) && (!opp || inReach(c, w, opp)));
-    return best(harmful) || best(abil.filter(w => ['heal', 'fp', 'buff'].includes(fxOf(w)))) || best(abil) || pickWeapon(c, t);
+    const harmful = abil.filter(w => !['ally', 'self'].includes(aimOf(w)) && !['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)) && (!opp || inReach(c, w, opp)));
+    return best(harmful) || best(abil.filter(w => ['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)))) || best(abil) || pickWeapon(c, t);
 }
 
 /** "block", "block shield", "parry broadsword" → the defender's matching defense entry. */
@@ -73,8 +177,23 @@ export function findDefense(c, action, arg) {
     return kind ? pool.reduce((b, d) => (!b || d.value > b.value ? d : b), null) : null;
 }
 
-export function bestDefense(c) {
-    return c.defenses.reduce((b, d) => (!b || d.value > b.value ? d : b), null);
+/**
+ * The defenses `c` may use against attack `w`: the ability's own "defended by" list, else the pack's list for
+ * melee / ranged attacks (defense.against), else all of them. Names match by word ("parry" → "Parry (Axe)").
+ */
+export function allowedDefenses(c, w, pack = null) {
+    const own = Array.isArray(w?.defendWith) && w.defendWith.length ? w.defendWith : null;
+    const list = own || pack?.defense?.against?.[w?.ranged ? 'ranged' : 'melee'] || null;
+    // abilities used as a defense: by their own against list (melee / ranged; [] = both)
+    const abil = c.defenses.filter(d => d.ability && (!d.against?.length || d.against.includes(w?.ranged ? 'ranged' : 'melee')));
+    const plain = c.defenses.filter(d => !d.ability);
+    if (!list) return [...plain, ...abil];
+    return [...plain.filter(d => list.some(n => norm(d.name).split(' ').includes(norm(n)) || norm(d.name).startsWith(norm(n)))), ...abil];
+}
+
+/** The best defense, of all (or of `list`). */
+export function bestDefense(c, list = null) {
+    return (list || c.defenses).reduce((b, d) => (!b || d.value > b.value ? d : b), null);
 }
 
 export function describeWeapon(w) {
@@ -83,17 +202,34 @@ export function describeWeapon(w) {
         w.ability ? fxDesc(w) : '',
         w.ability && aimOf(w) !== 'enemy' ? `on ${aimOf(w)}` : '',
         w.ability && w.use === 'utility' ? 'no defense' : '',
-        w.resist ? `resisted by ${w.resist}` : '',
+        w.resist ? (w.dc !== null && w.dc !== undefined && w.dc !== '' ? `${w.resist} save DC ${w.dc}${w.save === 'half' ? ' (half damage on a save)' : ''}` : `resisted by ${w.resist}`) : '',
         w.ranged ? (w.range >= 1000 ? 'any range' : `range ${w.range}`) : `reach ${w.reach}`,
-        fpCost(w) ? `${fpCost(w)} FP` : '',
+        fpCost(w) ? `${fpCost(w)} ${w.resource || 'FP'}` : '',
         fxOf(w) === 'damage' && !w.damage ? 'no damage linked' : '',
+        ...hbText(w),
     ].filter(Boolean);
     return `${w.name} (${bits.join(', ')})`;
 }
 
+/** What a weapon's macro attack fields add, in a few words (area, fragments, pushes, energy, two-step…). */
+function hbText(w) {
+    const H = w.hb || {};
+    const n = (f) => { const v = evalFormula(f, { N: 0, LEVEL: Number(w.skill) || 0 }); return v === null ? '?' : Math.round(v * 10) / 10; };
+    return [
+        H.area ? `area ${n(H.area.radius)} yd${H.area.center === 'self' ? ' around the user' : ''}` : '',
+        H.frag ? `fragments ${n(H.frag.radius)} yd` : '',
+        ...(H.push || []).map(p => `${p.dir === 'toward' ? 'pulls' : p.dir === 'teleport' ? 'teleports' : 'pushes'} ${p.who === 'self' ? 'the user' : 'the target'}`),
+        H.scale ? `power 0-${n(H.scale.max)} ("power N" spends more for more effect)` : '',
+        H.deliver ? `two steps: cast to charge it, then use it again to ${H.deliver.use === 'melee' ? 'touch' : 'throw'} it with ${H.deliver.skill}` : '',
+        H.asDefense ? 'can be used as a defense' : '',
+        w.rof > 1 ? `RoF ${w.rof}${w.pellets ? `×${w.pellets}` : ''}` : '',
+        H.reaches?.length ? `reaches ${H.reaches.join(', ')}` : '',
+    ];
+}
+
 /** What an ability does, in a few words. */
 export function fxDesc(w) {
-    const dice = (d) => (d ? `${d.n}d${d.sides || 6}${signed(d.add)}` : '?');
+    const dice = (d) => (d ? (Number(d.n) > 0 ? `${d.n}d${d.sides || 6}${signed(d.add)}` : `${Number(d.add) || 0}`) : '?');
     const turns = (n) => `${n} turn${n === 1 ? '' : 's'}`;
     switch (fxOf(w)) {
         case 'damage': return w.damage ? `${dice(w.damage)} ${w.damage.type}`.trim() : 'damage';
@@ -102,6 +238,8 @@ export function fxDesc(w) {
         case 'buff': case 'debuff': return `${w.fx} ${signed(w.mod) || '±0'} ${w.stat}, ${turns(w.duration)}`;
         case 'stun': return `stuns ${turns(w.duration)}`;
         case 'disarm': return 'disarms';
+        case 'haste': return `${Number(w.mod) || 1} extra action${(Number(w.mod) || 1) === 1 ? '' : 's'} a turn, ${turns(w.duration)}`;
+        case 'poison': case 'bleed': return `${w.fx === 'poison' ? 'poisons' : 'causes bleeding'}: ${dice(w.amount)} a turn, ${turns(w.duration)}`;
         default: return w.effect ? `effect: ${w.effect}` : 'effect up to the narration';
     }
 }

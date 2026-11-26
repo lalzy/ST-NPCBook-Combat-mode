@@ -1,0 +1,103 @@
+/**
+ * Hit locations, only when the Combat rules turn them on (rules.hitLocations with a list). Everything comes
+ * from the rules: the names, the penalty to aim at each, the random-location roll, extra armor, damage
+ * multipliers and caps. Nothing here names a body part.
+ *
+ * rules.hitLocations = {
+ *   random: '3d6',         dice rolled for where an unaimed hit lands ('' = always `default`)
+ *   default: 'torso',      where an unaimed hit lands when nothing is rolled (or no roll matches)
+ *   list: [{ name, roll: '9-10' (totals of `random` that land here; '' = only when aimed),
+ *            mod: -3 (to the attack when aimed), dr: 0 (extra armor), mult: { imp: 3 } (damage type → multiplier,
+ *            replacing the usual one), multOther: null (multiplier for the other types; null = the usual one),
+ *            cap: '' (formula: most injury one hit there can do, e.g. '{HPMAX} / 2') }]
+ * }
+ */
+import { evalFormula, formulaVars } from '../core/formula.js';
+import { rollDice, sum } from './dice.js';
+
+/** "3-4, 9-10, 17" → Set {3, 4, 9, 10, 17}. */
+export function parseTotals(text) {
+    const out = new Set();
+    for (const part of String(text || '').split(/[,;\s]+/).filter(Boolean)) {
+        const m = /^(-?\d+)(?:-(-?\d+))?$/.exec(part);
+        if (!m) continue;
+        const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
+        for (let x = Math.min(a, b); x <= Math.max(a, b) && out.size < 1000; x++) out.add(x);
+    }
+    return out;
+}
+
+/**
+ * The hit-location table of combatant `t`: the rules' body its macros name (rules.bodies[name]), else rules.hitLocations.
+ * Without `t`: rules.hitLocations.
+ */
+export function bodyOf(st, t = null) {
+    const name = t?.homebrew?.body;
+    return (name && st.rules?.bodies?.[name]) || st.rules?.hitLocations || { list: [] };
+}
+/** Are hit locations on (for `t`, or at all when `t` is left out: the main table or any body)? */
+export const locationsOn = (st, t = null) => {
+    const b = bodyOf(st, t);
+    if (Array.isArray(b?.list) && b.list.length) return true;
+    return !t && Object.values(st.rules?.bodies || {}).some(x => x.list?.length);
+};
+export const locationList = (st, t = null) => { const b = bodyOf(st, t); return Array.isArray(b?.list) ? b.list : []; };
+
+/** The location with this name on `t` ('' / unknown = null). Group names ("arms") find the first location in the group. */
+export function findLocation(st, name, t = null) {
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return null;
+    const list = locationList(st, t);
+    return list.find(l => l.name.toLowerCase() === n) || list.find(l => (l.groups || []).includes(n)) || null;
+}
+
+/** Where an unaimed hit on `t` lands: the random roll (when its table has one), else the default location. */
+export function randomLocation(st, t = null) {
+    const H = bodyOf(st, t);
+    const m = /^(\d+)d(\d+)$/i.exec(String(H.random || '').replace(/\s+/g, ''));
+    if (m) {
+        const dice = rollDice(Number(m[1]), Number(m[2]));
+        const total = sum(dice);
+        const hit = locationList(st, t).find(l => l.roll && parseTotals(l.roll).has(total));
+        if (hit) return { loc: hit, roll: total };
+    }
+    return { loc: findLocation(st, H.default, t), roll: null };
+}
+
+/** Does armor item `a` cover location `loc`? (its covers list names the location or one of its groups) */
+const covers = (a, loc) => a.covers.includes(loc.name.toLowerCase()) || (loc.groups || []).some(g => a.covers.includes(g));
+
+/**
+ * Armor of `t` at a location. Tables with armor 'total' (default): the combatant's one DR. With armor 'location': the DR of
+ * the worn items that cover it (items with no covers list count everywhere unless uncovered is 'none'), plus DR from
+ * macros and conditions. The location's own dr is added by the caller.
+ */
+export function locationArmor(st, t, loc, totalDr, extraDr) {
+    const H = bodyOf(st, t);
+    if (!loc || H.armor !== 'location' || !Array.isArray(t.armor) || !t.armor.length) return totalDr;
+    const worn = t.armor.filter(a => (a.covers.length ? covers(a, loc) : H.uncovered !== 'none')).reduce((n, a) => n + a.dr, 0);
+    return Math.max(0, worn + extraDr);
+}
+
+/** The damage multiplier at a location for a damage type (null = the usual one). */
+export function locationMult(loc, type) {
+    if (!loc) return null;
+    const t = String(type || '').toLowerCase();
+    if (loc.mult && Object.prototype.hasOwnProperty.call(loc.mult, t)) return Number(loc.mult[t]);
+    return loc.multOther === null || loc.multOther === undefined ? null : Number(loc.multOther);
+}
+
+/** The most injury one hit at this location can do to `t` (null = no cap). */
+export function locationCap(loc, t) {
+    if (!loc?.cap) return null;
+    const v = evalFormula(loc.cap, formulaVars(t));
+    return v === null ? null : Math.max(0, Math.floor(v));
+}
+
+/** Location names written in a piece of text ("attack bob at the skull" → skull), longest names first. */
+export function locationIn(st, text, t = null) {
+    const lc = String(text || '').toLowerCase();
+    const all = t ? locationList(st, t) : [...locationList(st), ...Object.values(st.rules?.bodies || {}).flatMap(b => b.list || [])];
+    const list = [...all].sort((a, b) => b.name.length - a.name.length);
+    return list.find(l => new RegExp(`(?<![a-z])${l.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`).test(lc))?.name || null;
+}

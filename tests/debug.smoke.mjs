@@ -56,7 +56,7 @@ ok(/No message generated/.test($('.gc-turn').textContent), 'error shown as befor
 // Switch Debug on from the settings checkbox: panel appears at once
 const cb = $('#gc_debug'); cb.checked = true; cb.dispatchEvent(new window.Event('change'));
 await tick();
-ok(context.extensionSettings.gurps_combat.debug === true, 'setting saved');
+ok(context.extensionSettings.NPC_Book_Combat.debug === true, 'setting saved');
 ok($('.gc-debug'), 'debug panel appears while open');
 
 // Ask again with Debug on

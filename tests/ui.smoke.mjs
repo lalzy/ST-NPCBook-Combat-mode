@@ -48,67 +48,67 @@ const pos = dlg.querySelector('[data-i="2"][data-k="pos"]'); pos.value = '30'; p
 await setupP; await tick();
 ok($('#gc_overlay'), 'combat overlay open');
 ok(document.body.classList.contains('gc-combat-active') && $('#send_textarea').disabled, 'main chat locked');
-ok(meta.gurps_combat?.combatants.map(c => c.id).join() === 'bob,goblin#1,goblin#2', 'state saved to chat metadata with ids');
+ok(meta.NPC_Book_Combat?.combatants.map(c => c.id).join() === 'bob,goblin#1,goblin#2', 'state saved to chat metadata with ids');
 ok(/Acting next: the other side/.test(prompts[0]), 'opening prompt asks for reactions only');
 ok($('[data-act="apply"]').textContent.includes('Start your turn'), 'review shows Start your turn');
 ok($('#gc_overlay').textContent.includes('goblin#1 if attacked'.replace(' if ', ' ')) || $$len('.gc-step') >= 2, 'reactions listed');
 function $$len(s) { return document.querySelectorAll(s).length; }
 click('[data-act="apply"]'); await tick();
-ok(meta.gurps_combat.phase === 'player', 'player phase');
+ok(meta.NPC_Book_Combat.phase === 'player', 'player phase');
 ok($('.gc-reactions')?.textContent.includes('goblin#1: when attacked, blocks with shield.'), 'pre-planned reactions shown as sentences');
 
 // ── Bob attacks goblin#1 (adjacent? no: goblin#1 starts at 20 yd) → move first
 const action = $('[data-form="action"]'); action.value = 'move'; action.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
 const yd = $('[data-form="yards"]'); yd.value = '5'; yd.dispatchEvent(new window.Event('change', { bubbles: true }));
 click('[data-act="do"]'); await tick();
-ok(meta.gurps_combat.turnLog.some(l => /bob moves 5 yd toward goblin#1 · 20 → 15/.test(l)), 'move resolved: ' + meta.gurps_combat.turnLog.at(-1));
+ok(meta.NPC_Book_Combat.turnLog.some(l => /bob moves 5 yd toward goblin#1 · 20 → 15/.test(l)), 'move resolved: ' + meta.NPC_Book_Combat.turnLog.at(-1));
 
 // undo it, then hand-edit goblin#1 position to 1 and attack
 click('[data-act="undo"]'); await tick();
-ok(meta.gurps_combat.turnLog.length === 0 || !meta.gurps_combat.turnLog.some(l => /moves 5/.test(l)), 'undo removed the move');
+ok(meta.NPC_Book_Combat.turnLog.length === 0 || !meta.NPC_Book_Combat.turnLog.some(l => /moves 5/.test(l)), 'undo removed the move');
 const gpos = $('[data-roster="goblin#1"][data-f="pos"]'); gpos.value = '1'; gpos.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
 const a2 = $('[data-form="action"]'); a2.value = 'attack'; a2.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
 forceDice(3, 4, 2, 4, 5, 3, 4, 1);
 click('[data-act="do"]'); await tick();
-const g1 = () => meta.gurps_combat.combatants.find(c => c.id === 'goblin#1');
+const g1 = () => meta.NPC_Book_Combat.combatants.find(c => c.id === 'goblin#1');
 ok(g1().hp === 5, 'attack + pre-planned block failed + damage: goblin#1 HP ' + g1().hp);
 
 // ── Next turn → LLM loose reply → review with flagged axe
 click('[data-act="next"]'); await tick(40);
-const st = meta.gurps_combat;
+const st = meta.NPC_Book_Combat;
 ok(st.phase === 'review' && st.review.next === 'enemy', 'review of enemy plan');
 ok(st.review.steps.map(s => `${s.actor}:${s.action}`).join() === 'goblin#2:attack,goblin#2:move,goblin#1:attack', 'plan steps parsed: ' + st.review.steps.map(s => `${s.actor}:${s.action}`).join());
 ok($('[data-act="apply"]').disabled, 'Run plan blocked by the axe');
 click('[data-act="fix"]'); await tick();
 ok(!$('[data-act="apply"]').disabled, 'fix applied, Run plan enabled');
-ok(meta.gurps_combat.review.reactions.some(r => r.trigger === 'if_retreats' && r.action === 'attack'), 'loose reaction parsed');
+ok(meta.NPC_Book_Combat.review.reactions.some(r => r.trigger === 'if_retreats' && r.action === 'attack'), 'loose reaction parsed');
 
 // Run: bow 9 hits → Bob defends
 forceDice(3, 3, 3);
 click('[data-act="apply"]'); await tick();
-ok(meta.gurps_combat.pending?.target === 'bob' && $('[data-act="defend"]'), 'paused for Bob\'s defense');
+ok(meta.NPC_Book_Combat.pending?.target === 'bob' && $('[data-act="defend"]'), 'paused for Bob\'s defense');
 forceDice(2, 5, 3, /*spear*/ 3, 3, 3, /*dodge fails*/ 6, 6, 6, /*dmg*/ 4);
 click(document.querySelector('[data-act="defend"][data-name="Block (Shield)"]')); await tick();
-ok(meta.gurps_combat.pending?.attacker === 'goblin#1', 'goblin#2 moved after the shot; now spear attack pauses');
+ok(meta.NPC_Book_Combat.pending?.attacker === 'goblin#1', 'goblin#2 moved after the shot; now spear attack pauses');
 click(document.querySelector('[data-act="defend"][data-name="Dodge"]')); await tick();
-const bob = meta.gurps_combat.combatants.find(c => c.id === 'bob');
-ok(meta.gurps_combat.phase === 'enemyDone' && bob.hp === 6, `enemy turn done, Bob HP ${bob.hp}`);
+const bob = meta.NPC_Book_Combat.combatants.find(c => c.id === 'bob');
+ok(meta.NPC_Book_Combat.phase === 'enemyDone' && bob.hp === 6, `enemy turn done, Bob HP ${bob.hp}`);
 ok($('#gc_overlay').textContent.includes('Enemy turn done'), 'enemy done view');
 
 // Next → reactions → player
 click('[data-act="next"]'); await tick(40);
-ok(meta.gurps_combat.round === 2 && meta.gurps_combat.phase === 'review', 'round 2 review');
+ok(meta.NPC_Book_Combat.round === 2 && meta.NPC_Book_Combat.phase === 'review', 'round 2 review');
 click('[data-act="apply"]'); await tick();
 
 // transcript edit
 click('[data-act="tr-edit"]'); await tick();
 const ta = $('[data-tr="0"]'); ta.value = 'Edited narration'; click('[data-act="tr-save"]'); await tick();
-ok(meta.gurps_combat.transcript[0].text === 'Edited narration', 'transcript edited');
+ok(meta.NPC_Book_Combat.transcript[0].text === 'Edited narration', 'transcript edited');
 
 // CHAT_CHANGED closes without losing state
 handlers.cc.forEach(f => f()); await tick();
 ok(!$('#gc_overlay') && !$('#send_textarea').disabled, 'chat change closes overlay and unlocks');
-ok(meta.gurps_combat?.phase === 'player', 'fight still saved');
+ok(meta.NPC_Book_Combat?.phase === 'player', 'fight still saved');
 const { startOrResume } = await import(`${G}/src/ui/wandButton.js`);
 startOrResume(); await tick();
 ok($('#gc_overlay'), 'resumed from metadata');
@@ -116,18 +116,18 @@ ok($('#gc_overlay'), 'resumed from metadata');
 // End with summary
 popupAnswer = 1;
 click('[data-act="end"]'); await tick(30);
-ok(!$('#gc_overlay') && !meta.gurps_combat, 'combat ended and cleared');
+ok(!$('#gc_overlay') && !meta.NPC_Book_Combat, 'combat ended and cleared');
 ok(/\[Combat result/.test($('#send_textarea').value), 'summary inserted into input');
 ok(toasts.filter(t => t[0] === 'err').length === 0, 'no error toasts');
 
 // start-tag detection
-context.extensionSettings.gurps_combat.autoStartCombat = false;
+context.extensionSettings.NPC_Book_Combat.autoStartCombat = false;
 context.chat = [{ is_user: false, mes: 'Goblins burst out! [COMBAT START]' }];
 handlers.mr.forEach(f => f(0));
 ok(toasts.some(t => t[0] === 'info' && /calls for combat/.test(t[1])), 'start tag offers combat (auto-start off)');
 
 // auto-start: the tag (any case) opens the setup at once
-context.extensionSettings.gurps_combat.autoStartCombat = true;
+context.extensionSettings.NPC_Book_Combat.autoStartCombat = true;
 const before = popups.length;
 context.chat = [{ is_user: false, mes: 'Goblins burst out! [combat  start]' }];
 handlers.mr.forEach(f => f(0));

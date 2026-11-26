@@ -1,5 +1,5 @@
 import { MODULE } from '../core/constants.js';
-import { ctx } from '../core/context.js';
+import { ctx, chatMeta } from '../core/context.js';
 import { settings } from '../core/settings.js';
 import { openSetup } from './setup.js';
 import { isOpen, openArena } from './arena.js';
@@ -75,7 +75,7 @@ let pending = false;
 /** Start combat for a story message: resume a saved fight, or open the setup with the scene's enemies ticked. */
 export async function startFromStory(scene = '') {
     if (isOpen()) return;
-    const saved = ctx().chatMetadata?.[MODULE];
+    const saved = chatMeta()?.[MODULE];
     if (saved?.combatants) { openArena(saved); return; }
     await openSetup({ scene, include: isEnemyCharacter });
 }

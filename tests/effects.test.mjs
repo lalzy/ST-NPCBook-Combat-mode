@@ -18,11 +18,11 @@ const ab = (name, extra) => ({ group: 'Abilities', kind: 'roll', name, target: 1
 /** A healer on the player side, shaped like NPC Book Character Sheet 1.2 output. */
 const CLERIC = {
     key: 'npcbook:cleric', name: 'Ansel', hp: 10, fp: 12, move: 5, dr: 0,
-    attrs: { ST: 10, DX: 10, IQ: 13, HT: 11, Will: 13, Per: 13 },
+    attrs: { Str: 10, Dex: 10, Int: 13, Con: 11, Will: 13, Per: 13 },
     combat: [
         ab('Minor Healing', { fx: 'heal', aim: 'ally', amount: { n: 1, add: 1 }, cost: 2 }),
         ab('Bless', { fx: 'buff', aim: 'ally', stat: 'all', mod: 2, duration: 2 }),
-        ab('Daze', { fx: 'stun', aim: 'enemy', resist: 'HT', duration: 1, use: 'ranged', range: 20 }),
+        ab('Daze', { fx: 'stun', aim: 'enemy', resist: 'Con', duration: 1, use: 'ranged', range: 20 }),
         ab('Curse', { fx: 'debuff', aim: 'enemy', stat: 'defense', mod: -3, duration: 2, resist: 'Will' }),
         ab('Snatch', { fx: 'disarm', aim: 'enemy' }),
         ab('Iron Skin', { fx: 'buff', aim: 'self', stat: 'dr', mod: 3, duration: 3 }),
@@ -30,7 +30,7 @@ const CLERIC = {
         { group: 'Defense', kind: 'roll', name: 'Dodge', target: 8 },
     ],
 };
-const GOBLIN = { ...SPEARMAN, attrs: { HT: 10, Will: 9 } };
+const GOBLIN = { ...SPEARMAN, attrs: { Con: 10, Will: 9 } };
 
 function makeCombat() {
     const rules = normalizeRules({});
@@ -52,7 +52,7 @@ test('effect abilities are read from the sheet', () => {
     const heal = ansel.weapons.find(w => w.name === 'Minor Healing');
     assert.deepEqual([heal.fx, heal.aim, heal.use, heal.amount], ['heal', 'ally', 'utility', { n: 1, sides: 6, add: 1 }]);
     assert.equal(heal.damage, null);
-    assert.equal(byId(st, 'goblin').attrs.HT, 10);
+    assert.equal(byId(st, 'goblin').attrs.Con, 10);
 });
 
 test('heal: no defense, picks the hurt ally, capped at max HP, revives the downed', () => {
@@ -76,9 +76,9 @@ test('heal cannot be thrown at an enemy', () => {
     assert.ok(st.turnLog.some(l => /no valid target \(goblin\)/.test(l)));
 });
 
-test('stun: resisted by HT in a opposed roll, stunned loses its action, wears off after its own turn', () => {
+test('stun: resisted by Con in a opposed roll, stunned loses its action, wears off after its own turn', () => {
     const st = makeCombat();
-    // Daze is ranged: 9 vs 14 hits (margin 5); goblin dodge 18 fails; HT 10 resist 6 = success by 4 < 5 → stunned
+    // Daze is ranged: 9 vs 14 hits (margin 5); goblin dodge 18 fails; Con 10 resist 6 = success by 4 < 5 → stunned
     forceDice(3, 3, 3, 6, 6, 6, 2, 2, 2);
     act(st, { actor: 'ansel', action: 'cast', target: 'goblin', weapon: 'Daze' });
     const gob = byId(st, 'goblin');

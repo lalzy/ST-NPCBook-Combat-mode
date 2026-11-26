@@ -1,0 +1,190 @@
+/**
+ * What a hit does beyond lost HP, all from the Combat rules (nothing here names a game):
+ *   - wounds at hit locations: crippling and severing (hitLocations.list[].cripple / sever / onCripple / onSever),
+ *   - rolls when one hit does a lot of injury (rules.injuryRolls: major wounds…),
+ *   - bleeding (rules.bleeding),
+ *   - pushes: knockback, pulls, teleports (rules.knockback and macros' push).
+ */
+import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
+import { check, describeRoll, packOf } from './system.js';
+import { log, active } from './state.js';
+import { addCondition, attrRoll, attrName, stunTarget, disarm, conditions } from './effects.js';
+import { moveAway, moveToward, dist } from './geometry.js';
+import { attackKeywords } from './homebrew.js';
+import { locationList } from './locations.js';
+import { signed } from '../core/text.js';
+import { fireAllyDown } from './resolve.js';
+
+const num = (f, vars, d = 0) => { const v = evalFormula(f, vars); return v === null ? d : v; };
+const inLoc = (loc, names) => !names.length || (!!loc && (names.includes(loc.name.toLowerCase()) || (loc.groups || []).some(g => names.includes(g))));
+const typeOk = (w, types) => !types.length || types.includes(String(w?.damage?.type || '').toLowerCase()) || types.some(k => attackKeywords(w).includes(` ${k} `));
+
+/** An outcome of a wound roll or wound effect: stun, knockdown, down or dead. */
+export function woundOutcome(st, t, what, why, turns = 1) {
+    switch (what) {
+        case 'stun': stunTarget(st, t, turns, why); return;
+        case 'knockdown': stunTarget(st, t, turns, why, 'knocked down'); return;
+        case 'down':
+            if (t.status !== 'ok') return;
+            t.status = 'down';
+            t.downTurn = Number(st.turnNo) || 0;
+            log(st, `${t.id} is down (${why})`);
+            fireAllyDown(st, t);
+            return;
+        case 'dead':
+            if (['dead', 'fled'].includes(t.status)) return;
+            { const was = t.status;
+              t.status = 'dead';
+              log(st, `${t.id} is dead (${why})`);
+              if (was === 'ok') fireAllyDown(st, t); }
+            return;
+        default:
+    }
+}
+
+/** One roll that may lead to an outcome: { stat, mod (formula), onFailure, worse: [{ by, then }] }. */
+function woundRoll(st, t, r, vars, why, turns) {
+    const mod = Math.round(num(r.mod, vars, 0));
+    const res = check(st, attrRoll(st, t, r.stat) + mod);
+    let then = res.success ? (r.onSuccess || 'none') : r.onFailure;
+    if (!res.success) for (const w of r.worse || []) if (-res.margin >= w.by) { then = w.then; break; }
+    log(st, `${t.id} ${why}: ${attrName(t, r.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(res)}${then !== 'none' ? ` → ${then}` : ''}`);
+    if (then !== 'none') woundOutcome(st, t, then, why, turns);
+}
+
+/** Hands (locations that hold things) of `t` that still work, out of all of them. */
+export function handsOf(st, t) {
+    const list = locationList(st, t);
+    const total = list.reduce((n, l) => n + (l.holds || 0), 0);
+    const lost = list.filter(l => t.wounds?.[l.name]?.state).reduce((n, l) => n + (l.holds || 0), 0);
+    return { total, lost, free: Math.max(0, total - lost) };
+}
+
+/** A crippled / severed location's effect (onCripple / onSever). */
+function woundEffect(st, t, loc, e, what, injury) {
+    if (!e) return;
+    const why = `${loc.name} ${what}`;
+    if (e.text) log(st, `${t.id}: ${e.text}`);
+    if (e.drop) {
+        // what that hand held is dropped
+        if (Array.isArray(t.held) && t.held.length) {
+            const name = t.held.pop();
+            const w = t.weapons.find(x => x.name === name);
+            if (w) { t.weapons = t.weapons.filter(x => x !== w); t.disarmed = [...(t.disarmed || []), { weapon: w, defenses: [] }]; }
+            log(st, `${t.id} drops ${name}`);
+        } else {
+            const lost = disarm(t);
+            if (lost) log(st, `${t.id} drops ${lost.name}`);
+        }
+    }
+    const mods = {};
+    for (const [k, f] of Object.entries(e.mods || {})) { const v = Math.round(num(f, { ...formulaVars(t), INJURY: injury }, 0)); if (v) mods[k] = v; }
+    if (Object.keys(mods).length) {
+        addCondition(st, t, { name: why, kind: 'state', stat: '', mod: 0, mods, permanent: true, source: 'wound', turns: 1 });
+        log(st, `${t.id} ${why}: ${Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`).join(', ')} for the rest of the fight`);
+    }
+    if (e.stun) stunTarget(st, t, e.stun, why);
+    if (e.roll) woundRoll(st, t, e.roll, { ...formulaVars(t), INJURY: injury }, why, 1);
+    if (e.dead) woundOutcome(st, t, 'dead', why);
+    else if (e.down) woundOutcome(st, t, 'down', why);
+}
+
+/**
+ * Injury landed at a location: crippling / severing as the location's rules say. `raw` is the injury before the
+ * location's cap (a hit that would do more than the cap still counts in full toward crippling).
+ */
+export function locationWound(st, t, loc, injury, w, raw = injury) {
+    if (!loc || !(loc.cripple || loc.sever) || t.homebrew?.noWounds || !(injury > 0)) return;
+    t.wounds ||= {};
+    const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
+    s.injury += raw;
+    if (s.state === 'severed') return;
+    const amount = loc.track === 'total' ? s.injury : raw;
+    const vars = { ...formulaVars(t), INJURY: injury };
+    const at = (f) => (f ? num(f, vars, Infinity) : Infinity);
+    if (loc.sever && typeOk(w, loc.severTypes) && amount >= at(loc.sever)) {
+        const was = s.state;
+        s.state = 'severed';
+        log(st, `${t.id}'s ${loc.name} is severed`);
+        if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
+        woundEffect(st, t, loc, loc.onSever, 'severed', injury);
+        trimHeld(st, t);
+        return;
+    }
+    if (!s.state && loc.cripple && amount >= at(loc.cripple)) {
+        s.state = 'crippled';
+        log(st, `${t.id}'s ${loc.name} is crippled`);
+        woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
+        trimHeld(st, t);
+    }
+}
+
+/** Fewer working hands: weapons in hand beyond what is left are dropped. */
+function trimHeld(st, t) {
+    const h = handsOf(st, t);
+    if (h.total && !h.free) t.handsGone = true;
+    if (!h.total || !Array.isArray(t.held)) return;
+    const cap = Math.min(Number(st.rules.held?.weapons) || 0, h.free);
+    while (st.rules.held?.weapons > 0 && t.held.length > cap) {
+        const name = t.held.pop();
+        const w = t.weapons.find(x => x.name === name);
+        if (w) { t.weapons = t.weapons.filter(x => x !== w); t.disarmed = [...(t.disarmed || []), { weapon: w, defenses: [] }]; }
+        log(st, `${t.id} can't hold ${name} any more and drops it`);
+    }
+}
+
+/** Rolls for big single hits (rules.injuryRolls). */
+export function injuryRolls(st, t, injury, loc, w) {
+    for (const r of st.rules.injuryRolls || []) {
+        if (!['ok', 'down'].includes(t.status)) return;
+        const vars = { ...formulaVars(t), INJURY: injury };
+        if (r.minInjury && injury < num(r.minInjury, vars, Infinity)) continue;
+        if (!inLoc(loc, r.locations) || !typeOk(w, r.types)) continue;
+        if (!r.stat) { if (r.onFailure !== 'none') woundOutcome(st, t, r.onFailure, r.name, r.turns); continue; }
+        woundRoll(st, t, r, vars, r.name, r.turns);
+    }
+}
+
+/** A wound big enough starts bleeding (rules.bleeding): a roll every few turns, HP lost on a failure. */
+export function startBleeding(st, t, injury, w) {
+    const B = st.rules.bleeding;
+    if (!B || !B.minInjury) return;
+    const vars = { ...formulaVars(t), INJURY: injury };
+    if (injury < num(B.minInjury, vars, Infinity) || !typeOk(w, B.types)) return;
+    const old = conditions(t).find(x => x.kind === 'bleedroll');
+    const mod = Math.round(num(B.mod, { ...vars, INJURY: (old?.injury || 0) + injury }, 0));
+    addCondition(st, t, { name: 'bleeding', kind: 'bleedroll', stat: '', mod: 0, turns: 1, every: B.every, source: 'wound',
+        bleed: { stat: B.stat, mod, damage: B.damage, critDamage: B.critDamage, stopMargin: B.stopMargin } });
+    const x = conditions(t).find(y => y.kind === 'bleedroll');
+    if (x) x.injury = (old?.injury || 0) + injury;
+    if (!old) log(st, `${t.id} is bleeding (a ${B.stat || 'roll'}${mod ? ` ${signed(mod)}` : ''} every ${B.every === 1 ? 'turn' : `${B.every} turns`})`);
+}
+
+/**
+ * Pushes from a hit: the rules' knockback entries that match the attack, then the attack's own (macro push).
+ * `from` is where the push comes from (the attacker, or an explosion's center).
+ */
+export function pushes(st, a, t, w, { damage = 0, injury = 0, margin = 0, from = null } = {}) {
+    const list = [...(st.rules.knockback || []).filter(p => !p.match.length || p.match.some(k => attackKeywords(w).includes(` ${k} `) || String(w?.damage?.type || '').toLowerCase() === k)), ...(w?.hb?.push || [])];
+    for (const p of list) {
+        if (p.when === 'injury' && !(injury > 0)) continue;
+        if (!active(t) && t.status !== 'down') return;
+        const vars = pairVars(a, t, { DAMAGE: damage, INJURY: injury, MARGIN: margin, YARDS: a ? dist(a, t) : 0 });
+        const yards = Math.floor(num(p.yards, vars, 0));
+        if (!(yards >= 1)) continue;
+        const who = p.who === 'self' ? a : t;
+        const other = p.who === 'self' ? t : (from || a);
+        if (!who || !other) continue;
+        const before = other.pos !== undefined && who.pos !== undefined ? Math.abs(who.pos - other.pos) : null;
+        if (p.dir === 'toward') moveToward(who, other, yards);
+        else moveAway(who, other, yards);
+        const word = p.dir === 'teleport' ? 'is teleported' : p.dir === 'toward' ? 'is pulled' : 'is knocked back';
+        log(st, `${who.id} ${word} ${yards} yd${before !== null ? ` · ${before} → ${Math.abs(who.pos - other.pos)} yd` : ''}`);
+        if (p.roll && p.dir !== 'teleport') {
+            const mod = Math.round(num(p.roll.mod, { ...vars, YARDS: yards }, 0));
+            const r = check(st, attrRoll(st, who, p.roll.stat) + mod);
+            log(st, `${who.id} keeps its feet? ${attrName(who, p.roll.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
+            if (!r.success && p.onFailure !== 'none') woundOutcome(st, who, p.onFailure, p.onFailure === 'knockdown' ? 'knocked down' : 'stunned');
+        }
+    }
+}

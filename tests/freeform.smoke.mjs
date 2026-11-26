@@ -13,7 +13,7 @@ class Popup { constructor(html) { this.dlg = document.createElement('dialog'); t
 const meta = {};
 const prompts = [];
 const context = {
-  chatMetadata: meta, extensionSettings: { gurps_combat: { debug: true } }, name1: 'Bob', chat: [],
+  chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { debug: true } }, name1: 'Bob', chat: [],
   saveSettingsDebounced() {}, saveMetadata() {}, setExtensionPrompt() {},
   eventSource: { on() {} }, event_types: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' },
   Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 },
@@ -42,7 +42,7 @@ const dlg = popups.at(-1).dlg;
 for (const i of [1, 2]) { const cb = dlg.querySelector(`[data-i="${i}"][data-k="include"]`); cb.checked = true; cb.dispatchEvent(new window.Event('change')); }
 popups.at(-1).close(); await p; await tick(40);
 click('[data-act="apply"]'); await tick();
-const st = () => meta.gurps_combat;
+const st = () => meta.NPC_Book_Combat;
 ok(st().phase === 'player', 'player turn');
 
 // an ordinary attack, so the roll log has an attack and a defense
@@ -121,7 +121,7 @@ popups.at(-1).close(); await tick(20);
 ok(sent.length === 1 && /\[Combat result/.test(sent[0]) && generated === 1, 'summary sent as the user message and the reply asked for');
 ok(document.getElementById('send_textarea').value === 'my own draft', 'what was typed in the message box is kept');
 ok(markedDead.join() === 'gob_bow', 'dead goblin taken out of the NPC Book scene when the summary is sent: ' + markedDead.join());
-ok(context.chat.at(-1).extra?.gurps_combat?.dead?.join() === 'gob_bow', 'the death is stored on the summary message');
+ok(context.chat.at(-1).extra?.NPC_Book_Combat?.dead?.join() === 'gob_bow', 'the death is stored on the summary message');
 onMessageSent(context.chat.length - 1);
 ok(markedDead.length === 1, 'sending again changes nothing');
 context.chat.push({ is_user: false, mes: 'The goblin lies still.' });

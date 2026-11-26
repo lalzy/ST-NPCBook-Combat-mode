@@ -6,14 +6,17 @@
 import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
 import { packOf } from './system.js';
 import { dist, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, fpCost } from './lookup.js';
+import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, fpCost, pool, actionsOf, COUNTED } from './lookup.js';
 import { isStunned, effMove } from './effects.js';
 import { abilityTarget } from './resolve.js';
 
 export function validateReview(st, review) {
-    const sim = st.combatants.map(c => ({ ...c }));
+    const sim = st.combatants.map(c => ({ ...c, pools: (c.pools || []).map(p => ({ ...p })) }));
     const get = (id) => sim.find(c => c.id === id);
     const isLlm = (c) => c && c.controller === 'llm';
+    const used = {};
+    const spend = (a, w) => { const p = pool(a, w.resource); if (fpCost(w) && p.max > 0) p.set(p.cur - fpCost(w)); };
+    const short = (a, w) => { const p = pool(a, w.resource); return `${a.id} has ${p.cur} ${p.name}, ${w.name} needs ${fpCost(w)}, so it will be skipped`; };
 
     for (const s of review.steps) {
         s.flags = [];
@@ -23,8 +26,13 @@ export function validateReview(st, review) {
         if (!a) { s.flags.push({ level: 'error', msg: s.actor ? `No combatant "${s.actor}"` : 'Which combatant?' }); continue; }
         if (!isLlm(a)) { s.flags.push({ level: 'error', msg: `${a.id} isn't controlled by the LLM` }); continue; }
         if (a.status !== 'ok') { s.flags.push({ level: 'error', msg: `${a.id} is ${a.status}` }); continue; }
+        if (Array.isArray(st.turnIds) && !st.turnIds.includes(a.id)) { s.flags.push({ level: 'error', msg: `It isn't ${a.id}'s turn (acting now: ${st.turnIds.join(', ') || 'nobody'})` }); continue; }
         const eff = effectOf(st.rules, s.action);
         if (!eff) { s.flags.push({ level: 'error', msg: `Unknown action "${s.action}"` }); continue; }
+        if (COUNTED.includes(eff.effect)) {
+            used[a.id] = (used[a.id] || 0) + 1;
+            if (used[a.id] > actionsOf(a)) s.flags.push({ level: 'warn', msg: `${a.id} has ${actionsOf(a)} action${actionsOf(a) === 1 ? '' : 's'} a turn, so this step will be skipped` });
+        }
 
         if (isStunned(a)) s.flags.push({ level: 'warn', msg: `${a.id} is stunned, so this step will be skipped` });
         let t = s.target ? get(s.target) : null;
@@ -40,8 +48,8 @@ export function validateReview(st, review) {
             if (!s.weapon) { s.weapon = ab.name; s.flags.push({ level: 'warn', msg: `Ability assumed: ${ab.name}` }); }
             if (!s.target && tt !== a) { s.target = tt.id; s.flags.push({ level: 'warn', msg: `Target assumed: ${tt.id}` }); }
             if (tt !== a && !inReach(a, ab, tt)) s.flags.push({ level: 'warn', msg: `Out of reach when this runs (${dist(a, tt)} yd), so it will be skipped` });
-            if (!canAfford(a, ab)) s.flags.push({ level: 'warn', msg: `${a.id} has ${a.fp} FP, ${ab.name} needs ${fpCost(ab)}, so it will be skipped` });
-            else if (fpCost(ab) && Number(a.maxFp) > 0) a.fp -= fpCost(ab);
+            if (!canAfford(a, ab)) s.flags.push({ level: 'warn', msg: short(a, ab) });
+            else spend(a, ab);
             continue;
         }
 
@@ -66,8 +74,8 @@ export function validateReview(st, review) {
             if (!w) { s.flags.push({ level: 'error', msg: `${a.id} has no weapons on its sheet` }); continue; }
             if (!s.weapon) { s.weapon = w.name; s.flags.push({ level: 'warn', msg: `Weapon assumed: ${w.name}` }); }
             if (!inReach(a, w, t)) s.flags.push({ level: 'warn', msg: `Out of reach when this runs (${dist(a, t)} yd), so it will be skipped` });
-            if (!canAfford(a, w)) s.flags.push({ level: 'warn', msg: `${a.id} has ${a.fp} FP, ${w.name} needs ${fpCost(w)}, so it will be skipped` });
-            else if (fpCost(w) && Number(a.maxFp) > 0) a.fp -= fpCost(w);
+            if (!canAfford(a, w)) s.flags.push({ level: 'warn', msg: short(a, w) });
+            else spend(a, w);
         }
         if (eff.effect === 'move_toward' && t) moveToward(a, t, clampYards(s.yards, effMove(a)));
         if (eff.effect === 'move_away' || eff.effect === 'flee') moveAway(a, t || nearestOpponent({ combatants: sim }, a), eff.effect === 'flee' ? effMove(a) : clampYards(s.yards, effMove(a)));

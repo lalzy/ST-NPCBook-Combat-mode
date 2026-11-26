@@ -1,14 +1,25 @@
 /** Combat state: plain JSON so it can live in chat metadata and be snapshotted for undo. */
 import { evalFormula, formulaVars } from '../core/formula.js';
+import { setupInitiative } from './initiative.js';
+import { applySituations } from './abilityRules.js';
+import { fatigueCheck } from './resolve.js';
 
-export function createCombat({ title, scene, combatants, rules, first, bystanders = [], pack = null }) {
-    return {
+/**
+ * A new fight. first: who starts when turns go by side. ambush: 'player' | 'enemy' | '' — with a turn order
+ * (rules.initiative), the ambushing side gets one turn before the order starts; by side, it simply goes first.
+ */
+export function createCombat({ title, scene, combatants, rules, first, ambush = '', bystanders = [], pack = null, situations = null }) {
+    const amb = ambush === 'player' || ambush === 'enemy' ? ambush : '';
+    const st = {
         v: 1,
         title: title || 'Combat',
         scene: scene || '',
         round: 1,
         phase: 'thinking',          // thinking | review | player | running | enemyDone | over
-        next: first === 'enemy' ? 'enemy' : 'player',
+        next: (amb || first) === 'enemy' ? 'enemy' : 'player',
+        turnNo: 0,                  // counts turns (low-HP rolls made when acting: once a turn)
+        turnIds: null,              // with a turn order: who acts this turn (null = everyone on the acting side)
+        init: null,                 // with a turn order: { order, script, pos, ambush }
         combatants,
         bystanders,                 // [{ name }] present in the scene, not fighting (told to the LLM)
         transcript: [],             // [{ who: 'narrator'|'engine'|'plan'|'note', text }]
@@ -21,7 +32,13 @@ export function createCombat({ title, scene, combatants, rules, first, bystander
         rules,
         pack,                       // the game system pack this fight plays by (Roll Dice); null = Classic 3d6
         history: [],
+        // fight-wide situations that are on (rules.situations names); null = the rules' own "on" flags
+        situations: Array.isArray(situations) ? situations : (rules?.situations || []).filter(x => x.on).map(x => x.name),
     };
+    setupInitiative(st, amb);
+    applySituations(st);
+    for (const c of combatants) fatigueCheck(st, c);
+    return st;
 }
 
 export const byId = (st, id) => st.combatants.find(c => c.id === id);

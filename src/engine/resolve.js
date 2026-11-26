@@ -4,13 +4,34 @@
  * user's defense choice (st.pending) and resume afterwards.
  */
 import { DEFENSES } from '../core/constants.js';
-import { signed } from '../core/text.js';
+import { signed, norm } from '../core/text.js';
 import { rollDice, sum } from './dice.js';
 import { check, describeRoll, packOf, statMod } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
 import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, reachText, fpCost, canAfford } from './lookup.js';
-import { fxOf, aimOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue } from './effects.js';
+import { effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, heldOn, weaponKey, reachText, fpCost, canAfford, pool, actionsOf, COUNTED } from './lookup.js';
+import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
+import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
+import { effectiveWeapon, blockedBy, resistCapOf, maintainOf } from './abilityRules.js';
+import { locationWound, injuryRolls, startBleeding, pushes, handsOf } from './wounds.js';
+import { areaAttack, hasArea } from './area.js';
+import { fxOf, aimOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, stunTarget } from './effects.js';
+import { actHpRolls, hitHpRolls, healedHpRolls, downedHpRolls } from './dying.js';
+import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords } from './homebrew.js';
+
+/**
+ * A home-brew immunity ({{immunity cold}}…) stops a hit from the other side, and combatants in different phases
+ * (insubstantial…) can't touch each other at all: logged, true when it did.
+ */
+export function immune(st, a, t, w) {
+    const ph = phaseBlock(a, t, w);
+    if (ph) { log(st, `${ph}: ${w.name} has no effect on ${t.id}`); return true; }
+    if (!a || !t || a.side === t.side) return false;
+    const k = immunityTo(t, w);
+    if (!k) return false;
+    log(st, `${t.id} is immune to ${k === '*' ? 'it' : k}: ${w.name} has no effect`);
+    return true;
+}
 
 // ── queue ──────────────────────────────────────────────────────────────
 
@@ -51,6 +72,19 @@ export function execStep(st, step, source) {
     if (isStunned(actor)) { log(st, `${actor.id} is stunned and loses this action · step skipped`); return; }
     const eff = effectOf(st.rules, step.action);
     if (!eff) { log(st, `${actor.id}: unknown action "${step.action}" · step skipped`); return; }
+    // actions a turn: 1, plus extra ones from {{extra-turn}} traits / items and haste effects (moves don't count)
+    const counts = COUNTED.includes(eff.effect) || (eff.effect === 'ready' && heldOn(st.rules)); // readying takes an action when weapons in hand are tracked
+    if (counts && source !== 'reaction' && source !== 'chain') {
+        actor.used = Number(actor.used) || 0;
+        // the LLM's plan is held to it; you decide for your own characters
+        if (source === 'plan' && actor.used >= actionsOf(actor)) { log(st, `${actor.id} has no actions left this turn (${actionsOf(actor)} a turn) · step skipped`); return; }
+        actor.used += 1;
+    }
+    // low-HP rolls made when acting (doing nothing needs none)
+    if (eff.effect !== 'none' && source !== 'chain' && !actHpRolls(st, actor)) { checkOver(st); return; }
+    // casting over several turns: "cast" with nothing named goes on with it; any other action gives it up
+    if (actor.charging && eff.effect === 'ability' && !step.weapon) step = { ...step, weapon: actor.charging.weapon, target: step.target || actor.charging.target, location: step.location || actor.charging.location };
+    if (actor.charging && counts && eff.effect !== 'ability') { log(st, `${actor.id} stops casting ${actor.charging.weapon}`); actor.charging = null; }
     const target = step.target ? byId(st, step.target) : nearestOpponent(st, actor);
 
     switch (eff.effect) {
@@ -66,22 +100,87 @@ export function execStep(st, step, source) {
                 w = eff.effect === 'ability' ? pickAbility(st, actor, target) : pickWeapon(actor, target);
             }
             if (!w) { log(st, `${actor.id}: no ${eff.effect === 'ability' ? 'ability' : 'weapon'} "${step.weapon || '?'}" on sheet · step skipped`); return; }
+            // a weapon not in hand: this action readies it instead
+            if (!isReady(st.rules, actor, w)) {
+                if (!canHoldMore(st, actor)) { log(st, `${actor.id} ${w.name}: no working hand to use it with · step skipped`); return; }
+                readyWeapon(st, actor, w, ' instead of attacking'); return;
+            }
+            const blocked = blockedBy(st, w);
+            if (blocked) { log(st, `${actor.id} ${w.name}: can't be used (${blocked}) · step skipped`); return; }
+            const perWeapon = Number(st.rules.attacksPerWeapon) || 0;
+            if (!w.ability && perWeapon && (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) >= perWeapon) {
+                log(st, `${actor.id} ${w.name}: already used ${perWeapon === 1 ? 'once' : `${perWeapon} times`} this turn (each weapon ${perWeapon === 1 ? 'once' : `${perWeapon} times`} a turn) · step skipped`);
+                return;
+            }
+            // out of shots: this action goes to reloading
+            if (w.shots && !(Number(w.loaded) > 0)) { reloadStep(st, actor, w); return; }
+            if (actor.charging && actor.charging.weapon !== w.name) { log(st, `${actor.id} stops casting ${actor.charging.weapon}`); actor.charging = null; }
+            // the weapon itself keeps its shots; the ability as used now gets the rules' cost / cast-time and extra energy
+            const raw = w;
+            const held = actor.charges?.find(x => x.weapon === raw.name);
+            w = effectiveWeapon(st, actor, raw, step.power ?? (actor.charging?.weapon === raw.name ? actor.charging.power : held?.power) ?? 0);
             const t = w.ability ? abilityTarget(st, actor, w, step.target) : target;
             const finishing = source === 'player' && t && !w.ability && helpless(t); // a blow on a helpless foe: no roll, no defense
             if (!t || (!w.ability && !active(t) && !finishing)) { log(st, `${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''} · step skipped`); return; }
             if (t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name}: out of reach (${reachText(actor, w, t)}) · step skipped`); return; }
-            if (!canAfford(actor, w)) { log(st, `${actor.id} ${w.name}: not enough FP (needs ${fpCost(w)}, has ${actor.fp}) · step skipped`); return; }
+            // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
+            if (held && w.hb?.deliver) { deliverCharge(st, actor, t, w, held, step); return; }
+            if (!canAfford(actor, w, st)) { const pl = pool(actor, w.resource); log(st, `${actor.id} ${w.name}: not enough ${pl.name} (needs ${fpCost(w)}, has ${pl.cur}) · step skipped`); actor.charging = null; return; }
+            // a cast time of 2+ turns: concentrate, and it goes off on the last one (paid then)
+            if (w.ability && Number(w.castTime) > 1) {
+                const ch = actor.charging;
+                if (!ch) {
+                    actor.charging = { weapon: w.name, target: t.id, location: step.location || null, done: 1, turn: Number(st.turnNo) || 0, power: w.power || 0 };
+                    log(st, `${actor.id} begins casting ${w.name}${t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
+                    return;
+                }
+                if (ch.turn === (Number(st.turnNo) || 0)) { log(st, `${actor.id} is already concentrating on ${w.name} this turn · step skipped`); return; }
+                ch.done += 1; ch.turn = Number(st.turnNo) || 0;
+                if (ch.done < w.castTime) { log(st, `${actor.id} concentrates on ${w.name} (${ch.done}/${w.castTime} turns)`); return; }
+                actor.charging = null;
+                log(st, `${actor.id} finishes casting ${w.name}`);
+            }
+            // two-step abilities: this roll charges it, the next action delivers it
+            if (w.ability && w.hb?.deliver) { chargeAbility(st, actor, w, step.mod); return; }
             spendFp(st, actor, w);
+            if (!w.ability) {
+                actor.attacksBy = { ...(actor.attacksBy || {}), [weaponKey(w.name)]: (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) + 1 };
+                if (raw.shots) {
+                    // a rapid-fire weapon spends its rate of fire (what is left in it, at most)
+                    const used = Math.max(1, Math.min(Number(raw.loaded) || 1, Number(raw.rof) || 1));
+                    raw.loaded = Number(raw.loaded) - used;
+                    w = { ...w, rof: used };
+                    if (!(raw.loaded > 0)) log(st, `${actor.id}'s ${raw.name} is empty (reload: ${raw.reload} turn${raw.reload === 1 ? '' : 's'})`);
+                }
+            }
+            // area attacks (macro area / frag): everyone near the spot it lands on
+            if (hasArea(w)) { areaAttack(st, actor, t, w, step); return; }
+            // always hits: no roll, no defense, no resistance
+            if (w.ability && w.hits === 'auto') {
+                log(st, `${actor.id} ${w.name} → ${t.id === actor.id ? 'self' : t.id}: hits automatically`);
+                if (immune(st, actor, t, w)) return;
+                if (fxOf(w) === 'damage') applyDamage(st, actor, t, w);
+                else applyEffect(st, actor, t, w, { revive: (c) => revive(st, c) });
+                return;
+            }
             if (finishing) {
                 log(st, `${actor.id} ${w.name} → ${t.id} (${t.status}, helpless): no roll, no defense`);
                 applyDamage(st, actor, t, w);
                 return;
             }
-            if (w.ability && (!defendable(w) || t.side === actor.side)) directAbility(st, actor, t, w, step.mod);
-            else attack(st, actor, t, w, step.mod);
+            if (w.ability && hasDc(w) && t.side !== actor.side) saveAbility(st, actor, t, w);
+            else if (w.ability && (!defendable(w) || t.side === actor.side)) directAbility(st, actor, t, w, step.mod);
+            else attack(st, actor, t, w, step.mod, step.location);
+            return;
+        }
+        case 'maneuver': {
+            maneuver(st, actor, target, eff, step);
             return;
         }
         case 'ready': {
+            const own = step.weapon ? findWeapon(actor, step.weapon) : null;
+            if (own && own.shots && !(Number(own.loaded) > 0)) { reloadStep(st, actor, own); return; }
+            if (own && !isReady(st.rules, actor, own)) { readyWeapon(st, actor, own); return; }
             const got = rearm(actor, step.weapon);
             log(st, got ? `${actor.id} picks up ${got}` : `${actor.id} readies${step.weapon ? ` ${step.weapon}` : ''}`);
             return;
@@ -105,16 +204,24 @@ export function execStep(st, step, source) {
             const from = target || nearestOpponent(st, actor);
             const threatened = threats(st, actor);
             const before = from ? dist(actor, from) : null;
+            if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't move away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')}) · step skipped`); return; }
             const moved = moveAway(actor, from, clampYards(step.yards, effMove(actor)));
+            if (moved > 0) releaseHolds(st, actor);
             log(st, `${actor.id} moves ${moved} yd away${from ? ` from ${from.id} · ${before} → ${dist(actor, from)} yd` : ''}`);
             if (source === 'player') fireRetreat(st, actor, threatened);
             return;
         }
-        case 'aim':
+        case 'aim': {
             actor.aimed = true;
-            log(st, `${actor.id} aims${aimBonus(st) ? ` (+${aimBonus(st)} on next attack)` : ''}`);
+            actor.aimTurns = Math.min(Math.max(1, Number(st.rules.aiming?.maxTurns) || 1), (Number(actor.aimTurns) || 0) + 1);
+            const w = step.weapon ? findWeapon(actor, step.weapon) : pickWeapon(actor, target);
+            const b = aimBonusFor(st, actor, w);
+            log(st, `${actor.id} aims${w && st.rules.aiming?.bonus ? ` ${w.name}` : ''}${b ? ` (${signed(b)} on next attack${actor.aimTurns > 1 ? `, ${actor.aimTurns} turns` : ''})` : ''}`);
             return;
+        }
         case 'flee': {
+            if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't get away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')}) · step skipped`); return; }
+            releaseHolds(st, actor);
             const from = nearestOpponent(st, actor);
             moveAway(actor, from, effMove(actor));
             const near = nearestOpponent(st, actor);
@@ -137,6 +244,139 @@ export function execStep(st, step, source) {
     }
 }
 
+/** Take weapon `w` in hand (putting away the oldest when the hands are full). */
+/** Can `c` take another weapon in hand? (not when every hand that holds things is crippled or gone) */
+function canHoldMore(st, c) {
+    const h = handsOf(st, c);
+    return !h.total || h.free > 0;
+}
+
+function readyWeapon(st, c, w, why = '') {
+    const h = handsOf(st, c);
+    const max = Math.max(1, Math.min(Number(st.rules.held?.weapons) || 1, h.total ? h.free : Infinity));
+    c.held = Array.isArray(c.held) ? c.held : [];
+    const away = [];
+    while (c.held.length >= max) away.push(c.held.shift());
+    c.held.push(w.name);
+    log(st, `${c.id} readies ${w.name}${away.length ? ` (puts away ${away.join(', ')})` : ''}${why}`);
+}
+
+/** One action of reloading an empty weapon; loaded once its reload turns are done. */
+function reloadStep(st, c, w) {
+    w.reloading = (Number(w.reloading) || 0) + 1;
+    if (w.reloading >= (Number(w.reload) || 1)) {
+        w.loaded = w.shots; w.reloading = 0;
+        log(st, `${c.id} reloads ${w.name} (${w.shots} shot${w.shots === 1 ? '' : 's'})`);
+    } else log(st, `${c.id} reloads ${w.name} (${w.reloading}/${w.reload} turns)`);
+}
+
+/** The value a maneuver's contest rolls: 'weapon' = best inventory weapon (or the named one), 'defense' = best defense it can use, else a stat or skill. */
+function contestValue(st, c, key, weaponName = null) {
+    if (key === 'weapon') {
+        const w = (weaponName && findWeapon(c, weaponName)) || c.weapons.filter(x => !x.ability && isReady(st.rules, c, x)).reduce((b, x) => (!b || x.skill > b.skill ? x : b), null);
+        return { value: w ? w.skill : attrRoll(st, c, 'agility'), label: w ? w.name : 'unarmed' };
+    }
+    if (key === 'defense') {
+        const d = bestDefense(c, usableDefenses(st, c, null));
+        return { value: d ? d.value : 0, label: d ? d.name : 'no defense' };
+    }
+    const sk = findSkill(c, key);
+    return sk && norm(sk.name) === norm(key) ? { value: sk.value, label: sk.name } : { value: attrRoll(st, c, key), label: attrName(c, key, packOf(st)) };
+}
+
+/**
+ * An action mode from the rules (effect 'maneuver'): an optional quick contest, then modifiers on the one doing it
+ * and / or its target, then optionally an attack as part of it.
+ */
+function maneuver(st, a, t, m, step) {
+    let margin = 0;
+    const stateOn = (c, name, holder = null) => conditions(c).find(x => x.kind === 'state' && x.state === name && (!holder || x.holder === holder));
+    if (m.requires && (!t || !stateOn(t, m.requires))) { log(st, `${a.id} ${m.id}: ${t ? `${t.id} isn't ${m.requires}` : 'no target'} · step skipped`); return; }
+    if (m.contest) {
+        // breaking free is a contest against whoever holds you
+        const holderId = m.ends ? stateOn(a, m.ends)?.holder : null;
+        const opp = holderId ? byId(st, holderId) : t;
+        if (!opp || opp.side === a.side || !active(opp)) { log(st, `${a.id} ${m.id}: no opponent to use it on · step skipped`); return; }
+        t = opp;
+        const mine = contestValue(st, a, m.contest.stat, step.weapon);
+        const theirs = contestValue(st, t, m.contest.vs);
+        const r1 = check(st, mine.value + condMod(a, 'skill'));
+        const r2 = check(st, theirs.value);
+        const won = r1.success && (!r2.success || r1.margin > r2.margin);
+        margin = won ? (r2.success ? r1.margin - r2.margin : r1.margin) : 0;
+        log(st, `${a.id} ${m.id} → ${t.id}: ${mine.label} ${describeRoll(r1)} vs ${t.id} ${theirs.label} ${describeRoll(r2)} → ${won ? `wins by ${margin}` : 'fails'}`);
+        if (!won) return;
+    } else log(st, `${a.id} ${m.id}${t && (m.target || m.state) ? ` → ${t.id}` : ''}`);
+    if (m.ends) {
+        // break free: the state on the doer ends; else let go of a state it holds on the target
+        const own = conditions(a).filter(x => x.kind === 'state' && x.state === m.ends);
+        if (own.length) { a.conditions = conditions(a).filter(x => !own.includes(x)); log(st, `${a.id} is no longer ${m.ends}`); }
+        else if (t) { const held = conditions(t).filter(x => x.kind === 'state' && x.state === m.ends && x.holder === a.id); if (held.length) { t.conditions = conditions(t).filter(x => !held.includes(x)); log(st, `${a.id} lets go: ${t.id} is no longer ${m.ends}`); } }
+    }
+    const put = (who, mods, clock) => {
+        if (!who || !mods) return;
+        const vars = { ...formulaVars(who), MARGIN: margin };
+        const bits = [];
+        for (const [stat, f] of Object.entries(mods)) {
+            if (['noDefense', 'uses', 'defenses', 'actions'].includes(stat)) continue;
+            const v = Math.round(evalFormula(f, vars) ?? 0);
+            if (!v) continue;
+            addCondition(st, who, { name: `${m.id} (${stat})`, kind: v > 0 ? 'buff' : 'debuff', stat, mod: v, turns: m.turns || 1, untilStart: !m.turns && !clock, clock, uses: mods.uses, source: a.id });
+            bits.push(`${signed(v)} ${stat}`);
+        }
+        if (mods.noDefense) { addCondition(st, who, { name: m.id, kind: 'nodefense', stat: 'defense', mod: 0, turns: m.turns || 1, untilStart: !m.turns && !clock, clock, source: a.id }); bits.push('no defense'); }
+        if (mods.defenses) { addCondition(st, who, { name: `${m.id} (defenses)`, kind: 'buff', stat: 'none', mod: 0, defenses: mods.defenses, turns: m.turns || 1, untilStart: !m.turns && !clock, clock, source: a.id }); bits.push(`${mods.defenses === 1 ? 'a second defense' : `${mods.defenses} more defenses`} against an attack`); }
+        if (mods.actions && who === a) { a.used = (Number(a.used) || 0) - mods.actions; bits.push(`+${mods.actions} action${mods.actions === 1 ? '' : 's'} this turn`); }
+        if (bits.length) log(st, `${who.id}: ${bits.join(', ')} (${mods.uses ? `next ${mods.uses === 1 ? 'roll' : `${mods.uses} rolls`}, ` : ''}${clock ? `through ${a.id}'s ${m.turns > 1 ? `next ${m.turns} turns` : 'next turn'}` : m.turns ? `${m.turns} turn${m.turns === 1 ? '' : 's'}` : 'until its next turn'})`);
+    };
+    put(a, m.self, null);
+    if (t && t.side !== a.side) put(t, m.target, a.id);
+    // a held state on the target (grappled, pinned…): it lasts while the doer keeps hold
+    if (m.state && t && t.side !== a.side) {
+        const S = m.state;
+        const mods = {};
+        for (const [k, f] of Object.entries(S.mods || {})) { const v = Math.round(evalFormula(f, { ...formulaVars(t), MARGIN: margin }) ?? 0); if (v) mods[k] = v; }
+        addCondition(st, t, { name: S.name, kind: 'state', state: S.name, stat: '', mod: 0, mods, stuck: S.stuck, noActions: S.noActions, noDefense: S.noDefense, holder: a.id, turns: 1, source: a.id });
+        const bits = [...Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`), S.stuck && "can't move away", S.noActions && "can't act", S.noDefense && "can't defend"].filter(Boolean);
+        log(st, `${t.id} is ${S.name} by ${a.id}${bits.length ? ` (${bits.join(', ')})` : ''}`);
+    }
+    if (m.damage && t && t.side !== a.side) {
+        const w = m.damage === 'weapon' ? contestWeapon(st, a, step.weapon) : { name: m.id, skill: 0, damage: { ...m.damage, mult: woundMultOf(st, a, m.damage.type) }, tags: m.id };
+        if (w?.damage) applyDamage(st, a, t, w);
+    }
+    if (m.then === 'attack') {
+        // several attacks (rapid strike…), each with another ready weapon when `each` is weapon (dual weapons)
+        const count = Math.max(1, Math.floor(evalFormula(m.count, { ...formulaVars(a), MARGIN: margin }) ?? 1));
+        const ready = a.weapons.filter(x => !x.ability && isReady(st.rules, a, x));
+        for (let i = 0; i < count; i++) {
+            if (!active(a) || st.pending) { if (st.pending) for (let j = i; j < count; j++) enqueueNow(st, [{ t: 'step', step: { ...step, action: 'attack', weapon: m.each === 'weapon' ? ready[j]?.name || step.weapon : step.weapon }, source: 'chain' }]); break; }
+            const weapon = m.each === 'weapon' ? (ready[i]?.name || null) : step.weapon;
+            if (m.each === 'weapon' && !ready[i]) break;
+            execStep(st, { ...step, action: 'attack', weapon }, 'chain');
+        }
+    }
+}
+
+/** The weapon a maneuver's damage uses ('weapon'): the named one, else the best ready one. */
+function contestWeapon(st, c, name) {
+    return (name && findWeapon(c, name)) || c.weapons.filter(x => !x.ability && x.damage && isReady(st.rules, c, x)).reduce((b, x) => (!b || x.skill > b.skill ? x : b), null);
+}
+/** A damage type's usual multiplier, from the combatant's weapons of that type (1 when none). */
+function woundMultOf(st, c, type) {
+    const w = c.weapons.find(x => x.damage && String(x.damage.type).toLowerCase() === String(type || '').toLowerCase());
+    return w ? Number(w.damage.mult) || 1 : 1;
+}
+
+/** `c` lets go (moved off, went down…): states it held others in end. */
+export function releaseHolds(st, c) {
+    for (const o of st.combatants) {
+        const held = conditions(o).filter(x => x.kind === 'state' && x.holder === c.id);
+        if (!held.length) continue;
+        o.conditions = conditions(o).filter(x => !held.includes(x));
+        log(st, `${o.id} is no longer ${held.map(x => x.state || x.name).join(', ')} (${c.id} let go)`);
+    }
+}
+
 /**
  * Who an ability lands on. enemy: the named opponent, else the nearest. self: the user.
  * ally: the named ally (a downed one only for healing), else the most hurt ally for heal / fp, else the user.
@@ -145,7 +385,7 @@ export function execStep(st, step, source) {
 export function abilityTarget(st, actor, w, targetId) {
     const aim = aimOf(w);
     const fx = fxOf(w);
-    const helpful = ['heal', 'fp', 'buff'].includes(fx);
+    const helpful = ['heal', 'fp', 'buff', 'haste'].includes(fx);
     const named = targetId ? byId(st, targetId) : null;
     const usable = (c) => c && (active(c) || (fx === 'heal' && c.status === 'down'));
     if (aim === 'self') return actor;
@@ -167,10 +407,27 @@ export function abilityTarget(st, actor, w, targetId) {
     return nearestOpponent(st, actor);
 }
 
+const hasDc = (w) => w.dc !== null && w.dc !== undefined && w.dc !== '' && Number.isFinite(Number(w.dc)) && !!w.resist;
+
+/**
+ * An ability with a DC: the caster doesn't roll; the target rolls its resist stat against the DC
+ * (in roll-under systems the DC is a modifier to that roll). A made save stops it, or halves damage (save: half).
+ */
+function saveAbility(st, a, t, w) {
+    const over = packOf(st).test === 'over';
+    const value = attrRoll(st, t, w.resist) + condMod(t, 'resist', w) + (over ? 0 : Number(w.dc) || 0);
+    const r = check(st, value, over ? { dc: Number(w.dc), vs: 'DC' } : {});
+    log(st, `${a.id} ${w.name} → ${t.id}: ${t.id} saves with ${attrName(t, w.resist, packOf(st))}: ${describeRoll(r)} → ${r.success ? 'saved' : 'fails'}`);
+    if (r.success && !(w.save === 'half' && fxOf(w) === 'damage')) return;
+    if (immune(st, a, t, w)) return;
+    if (fxOf(w) === 'damage') { applyDamage(st, a, t, w, { half: r.success }); return; }
+    applyEffect(st, a, t, w, { revive: (c) => revive(st, c) });
+}
+
 /** An ability the target can't defend against (or used on an ally): skill roll, then resistance, then the effect. */
 function directAbility(st, a, t, w, mod) {
-    const bonus = condMod(a, t.side === a.side ? 'skill' : 'attack') + (Number(mod) || 0);
-    const r = check(st, w.skill + bonus);
+    const bonus = condMod(a, t.side === a.side ? 'skill' : 'attack', w) + (Number(mod) || 0) + (t !== a ? rangeMod(st, w, dist(a, t)) : 0);
+    const r = check(st, cappedSkill(st, a, t, w, w.skill + bonus));
     log(st, `${a.id} ${w.name} → ${t.id === a.id ? 'self' : t.id}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
     if (!r.success) return;
     applyHit(st, a, t, w, r.margin, r.crit);
@@ -178,6 +435,7 @@ function directAbility(st, a, t, w, mod) {
 
 /** A hit landed (no defense or failed defense): resistance, then damage or the ability's effect. */
 function applyHit(st, a, t, w, margin = 0, crit = null) {
+    if (immune(st, a, t, w)) return;
     if (w.ability && resists(st, a, t, w, margin)) return;
     if (fxOf(w) === 'damage') { applyDamage(st, a, t, w, { crit }); return; }
     applyEffect(st, a, t, w, { revive: (c) => revive(st, c) });
@@ -185,18 +443,97 @@ function applyHit(st, a, t, w, margin = 0, crit = null) {
 
 /** Healed above the "down" threshold → back in the fight. */
 function revive(st, c) {
+    healedHpRolls(st, c);
     if (c.status === 'down' && c.hp > downThreshold(st.rules, c)) {
         c.status = 'ok';
         log(st, `${c.id} is back on their feet`);
     }
 }
 
-/** Pay an ability's FP cost (only for combatants whose FP is tracked). */
+/** Pay an ability's cost from the resource it names (FP, mana, slots…; only resources that are tracked). */
 function spendFp(st, actor, w) {
     const cost = fpCost(w);
-    if (!cost || !(Number(actor.maxFp) > 0)) return;
-    actor.fp = (Number(actor.fp) || 0) - cost;
-    log(st, `${actor.id} spends ${cost} FP on ${w.name} · FP ${actor.fp}/${actor.maxFp}`);
+    const pl = pool(actor, w.resource);
+    if (!cost || !(pl.max > 0)) return;
+    spendFrom(st, actor, pl, cost, w.name);
+}
+
+/** Take `cost` from resource `pl` of `c`; for the first resource (FP) the rules' fatigue applies (HP below 0, low-FP effects). */
+export function spendFrom(st, c, pl, cost, what) {
+    const before = pl.cur;
+    pl.set(pl.cur - cost);
+    log(st, `${c.id} spends ${cost} ${pl.name} on ${what} · ${pl.name} ${before - cost}/${pl.max}`);
+    if (pl.name !== (c.fpName || 'FP')) return;
+    const F = st.rules.fatigue || {};
+    // spent below 0: HP too
+    const below = Math.max(0, -Math.min(0, before - cost) - Math.max(0, -before));
+    if (below > 0 && F.hpPerFp > 0) {
+        const hp = Math.ceil(below * F.hpPerFp);
+        const was = c.hp;
+        c.hp -= hp;
+        log(st, `${c.id} pushes past exhaustion: ${hp} HP · HP ${c.hp}/${c.maxHp}`);
+        afterHpChange(st, c, was);
+    }
+    fatigueCheck(st, c, true);
+}
+
+/**
+ * Low-FP effects (rules.fatigue.effects): the modifiers of every band `c` is in (read by condMod as c.fatigue),
+ * going down when a band says so, and a band's roll when FP was just spent while in it.
+ */
+export function fatigueCheck(st, c, spent = false) {
+    const list = st.rules.fatigue?.effects || [];
+    if (!list.length || !(c.maxFp > 0)) return;
+    const vars = formulaVars(c);
+    const mods = {};
+    const now = [];
+    for (const e of list) {
+        const at = evalFormula(e.below, vars);
+        if (at === null || c.fp > at) continue;
+        now.push(e);
+        for (const [k, f] of Object.entries(e.mods || {})) mods[k] = (mods[k] || 0) + Math.round(evalFormula(f, vars) ?? 0);
+    }
+    const was = (c.fatigue?.bands || []);
+    c.fatigue = { mods, bands: now.map(e => e.text || e.below) };
+    for (const e of now) if (e.text && !was.includes(e.text)) log(st, `${c.id}: ${e.text}`);
+    for (const e of now) {
+        if (c.status !== 'ok') break;
+        if (e.status === 'down') { releaseHolds(st, c); c.status = 'down'; c.downTurn = Number(st.turnNo) || 0; log(st, `${c.id} collapses from exhaustion (${c.fpName || 'FP'} ${c.fp})`); fireAllyDown(st, c); break; }
+        if (spent && e.roll) {
+            const mod = Math.round(evalFormula(e.roll.mod, vars) ?? 0);
+            const r = check(st, attrRoll(st, c, e.roll.stat) + mod);
+            log(st, `${c.id} stays conscious? ${attrName(c, e.roll.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
+            if (!r.success) { releaseHolds(st, c); c.status = 'down'; c.downTurn = Number(st.turnNo) || 0; log(st, `${c.id} passes out from exhaustion`); fireAllyDown(st, c); break; }
+        }
+    }
+}
+
+/**
+ * A two-step ability (macro deliver: a missile or a touch): the cast roll charges it, paid now; the next use delivers it
+ * with the deliver skill as an attack the target can defend against.
+ */
+function chargeAbility(st, a, w, mod) {
+    const bonus = condMod(a, 'skill', w) + (Number(mod) || 0);
+    const r = check(st, w.skill + bonus);
+    log(st, `${a.id} casts ${w.name}${w.power ? ` (power ${w.power})` : ''}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+    if (!r.success) return;
+    spendFp(st, a, w);
+    const D = w.hb.deliver;
+    a.charges = [...(a.charges || []).filter(x => x.weapon !== w.name), { weapon: w.name, power: w.power || 0, left: D.turns || 0, turn: Number(st.turnNo) || 0 }];
+    log(st, `${a.id} holds ${w.name} ready${D.turns ? ` (${D.turns} turn${D.turns === 1 ? '' : 's'})` : ''}: its next use ${D.use === 'melee' ? 'touches' : 'throws'} it with ${D.skill}`);
+}
+
+/** Deliver a charged ability: an attack with the deliver skill (the target defends), then its effect or damage. */
+function deliverCharge(st, a, t, w, held, step) {
+    const D = w.hb.deliver;
+    a.charges = (a.charges || []).filter(x => x !== held);
+    const sk = findSkill(a, D.skill);
+    const value = sk && norm(sk.name) === norm(D.skill) ? sk.value : attrRoll(st, a, D.skill);
+    const dw = { ...w, skill: value, use: D.use, ranged: D.use === 'ranged', defendWith: D.defenses.length ? D.defenses : w.defendWith, hb: { ...w.hb, deliver: null } };
+    log(st, `${a.id} ${D.use === 'melee' ? 'touches' : 'throws'} ${w.name} (${sk ? sk.name : D.skill} ${value})`);
+    if (t.side === a.side) { applyHit(st, a, t, dw, 0, null); return; }
+    if (hasArea(dw)) { areaAttack(st, a, t, dw, step); return; }
+    attack(st, a, t, dw, step.mod, step.location);
 }
 
 /** Opponents that could hit `c` in melee right now (used for retreat reactions). */
@@ -208,8 +545,65 @@ function threats(st, c) {
 
 /** Bonus for aiming: the pack's, else the Combat rules'. */
 export const aimBonus = (st) => (packOf(st).aim ?? st.rules.aimBonus) || 0;
-/** Retreat bonus (only in packs where the defender rolls and may step back). */
-export const retreatBonus = (st) => (packOf(st).defense.model === 'active' && packOf(st).defense.retreat ? Number(st.rules.retreatBonus) || 0 : 0);
+/** The aim bonus for weapon `w`: the rules' aiming.bonus formula ({ACC} the weapon's accuracy, {TURNS} turns aimed), else aimBonus. */
+export function aimBonusFor(st, a, w) {
+    const f = st.rules.aiming?.bonus;
+    if (!f) return aimBonus(st);
+    const acc = Number.isFinite(Number(w?.acc)) ? Number(w.acc) : Math.round(evalFormula(w?.hb?.acc, formulaVars(a)) ?? 0);
+    return Math.round(evalFormula(f, { ...formulaVars(a), ACC: acc, TURNS: Math.max(1, Number(a.aimTurns) || 1) }) ?? 0);
+}
+
+/** Range modifier for `w` at `yards` (rules.rangeMods: tables and formulas; entries with no match only count for ranged attacks). */
+export function rangeMod(st, w, yards) {
+    if (!(yards > 0)) return 0;
+    let m = 0;
+    for (const r of st.rules.rangeMods || []) {
+        if (r.match.length ? !r.match.some(k => attackKeywords(w).includes(` ${k} `)) : !w.ranged) continue;
+        if (r.table.length) { const row = r.table.find(x => yards <= x.upTo) || r.table[r.table.length - 1]; m += row.mod; }
+        if (r.mod) m += Math.round(evalFormula(r.mod, { YARDS: yards }) ?? 0);
+    }
+    return m;
+}
+
+/**
+ * The value a resisted ability is rolled at against `t`: capped by the rules' resistCap ({SKILL} the caster's value,
+ * {RESIST} the target's), e.g. "min({SKILL}, max(16, {RESIST}))".
+ */
+function cappedSkill(st, a, t, w, value) {
+    const cap = w?.ability && w.resist && t && t.side !== a.side ? resistCapOf(st, w) : '';
+    if (!cap) return value;
+    const resist = attrRoll(st, t, w.resist) + condMod(t, 'resist', w);
+    const v = evalFormula(cap, { ...formulaVars(a), SKILL: value, RESIST: resist });
+    return v === null ? value : Math.min(value, Math.floor(v));
+}
+/**
+ * Retreat bonus for defense `d` (only in packs where the defender rolls and may step back). The rules' retreatBonus is
+ * one number for every defense, or a map per defense kind ({ dodge: 3, parry: 1, block: 1, default: 0 }).
+ * Without `d`: the largest bonus (does retreating help at all?).
+ */
+export function retreatBonus(st, d = null) {
+    const pk = packOf(st);
+    if (pk.defense.model !== 'active' || !pk.defense.retreat) return 0;
+    const rb = st.rules.retreatBonus;
+    if (!rb || typeof rb !== 'object') return Number(rb) || 0;
+    if (!d) return Math.max(0, ...Object.values(rb).map(Number).filter(Number.isFinite));
+    const kind = defenseKind(pk, d);
+    return Number(rb[kind] ?? rb.default ?? 0) || 0;
+}
+
+/** Retreat bonus as text for the defend panel: "+3", or "+3 dodge, +1 parry, +1 block". */
+export function retreatText(st) {
+    const rb = st.rules.retreatBonus;
+    if (!retreatBonus(st)) return '';
+    if (!rb || typeof rb !== 'object') return signed(Number(rb) || 0);
+    return Object.entries(rb).filter(([, n]) => Number(n)).map(([k, n]) => `${signed(Number(n))} ${k === 'default' ? 'other' : k}`).join(', ');
+}
+
+/** Modifier on defense `d` of `t` from conditions and macros: "defense" ones, plus ones that name its kind (block…). */
+export function defenseMod(st, t, d, w = null) {
+    const kind = defenseKind(packOf(st), d);
+    return condMod(t, 'defense', w) + (kind && kind !== 'defense' ? condMod(t, kind, w) : 0);
+}
 
 /**
  * The fixed number an attack must reach in packs with a passive defense (armor class):
@@ -223,37 +617,55 @@ export function defenseNumber(st, t) {
         v = p.defense.passiveBase + (p.defense.passiveStat ? statMod(st, attrValue(t, p.defense.passiveStat)) : 0);
         if (p.armor === 'class') v += effDr(t);
     }
-    return v + condMod(t, 'defense');
+    const own = String(p.defense.passiveName || '').trim().toLowerCase();
+    return v + condMod(t, 'defense') + (own && own !== 'defense' ? condMod(t, own) : 0);
 }
 
-export function attack(st, a, t, w, mod) {
+export function attack(st, a, t, w, mod, location = null) {
     const p = packOf(st);
-    const bonus = (a.aimed ? aimBonus(st) : 0) + condMod(a, 'attack') + (Number(mod) || 0);
-    a.aimed = false;
+    // an aimed blow (hit locations on for the target): the location's penalty, and the hit lands there
+    const loc = locationsOn(st, t) && location ? findLocation(st, location, t) : null;
+    if (loc) w = { ...w, hitLoc: loc.name };
+    const rof = Math.max(1, Number(w.rof) || 1) * Math.max(1, Number(w.pellets) || 1);
+    const rf = st.rules.rapidFire || {};
+    const rofBonus = rof > 1 && rf.bonus ? Math.round(evalFormula(rf.bonus, { ROF: rof }) ?? 0) : 0;
+    const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, 'attack', w) + condMod(t, 'attacked', w) + (Number(mod) || 0) + (loc ? loc.mod : 0) + rangeMod(st, w, dist(a, t)) + rofBonus;
+    a.aimed = false; a.aimTurns = 0;
+    const value = cappedSkill(st, a, t, w, w.skill + bonus);
+    const hitsOf = (margin) => (rof > 1 && rf.hits ? Math.max(1, Math.min(rof, Math.floor(evalFormula(rf.hits, { MARGIN: margin, ROF: rof, RECOIL: Number(w.recoil) || 1 }) ?? 1))) : 1);
     if (p.defense.model === 'passive') {
         // no defense roll: the attack must reach the target's armor class
-        const r = check(st, w.skill + bonus, { dc: defenseNumber(st, t), vs: p.defense.passiveName });
-        log(st, `${a.id} ${w.name} → ${t.id}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+        const r = check(st, value, { dc: defenseNumber(st, t), vs: p.defense.passiveName });
+        useUp(st, a, 'attack');
+        log(st, `${a.id} ${w.name} → ${t.id}${loc ? ` at the ${loc.name}` : ''}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
         if (!r.success) return;
         if (r.crit === 'success') log(st, `Critical hit on ${t.id}`);
         passiveReaction(st, t, a);
-        applyHit(st, a, t, w, r.margin, r.crit);
+        hitTimes(st, a, t, w, r.margin, r.crit, hitsOf(r.margin));
         return;
     }
-    const r = check(st, w.skill + bonus);
-    log(st, `${a.id} ${w.name} → ${t.id}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+    const r = check(st, value);
+    useUp(st, a, 'attack');
+    log(st, `${a.id} ${w.name} → ${t.id}${loc ? ` at the ${loc.name}` : ''}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
     if (!r.success) return;
+    const hits = hitsOf(r.margin);
+    if (hits > 1) log(st, `${hits} of ${rof} shots hit`);
     if (r.crit === 'success' && p.crit.effect === 'nodefense') {
         log(st, `Critical hit: ${t.id} can't defend`);
         passiveReaction(st, t, a);
-        applyHit(st, a, t, w, r.margin, r.crit);
+        hitTimes(st, a, t, w, r.margin, r.crit, hits);
         return;
     }
-    st.pending = { type: 'defend', attacker: a.id, target: t.id, weapon: { ...w }, margin: r.margin, crit: r.crit };
+    st.pending = { type: 'defend', attacker: a.id, target: t.id, weapon: { ...w }, margin: r.margin, crit: r.crit, hits };
     if (t.controller === 'user') return; // the UI asks the user, then calls finishDefense
 
-    const plan = plannedDefense(st, t, a);
+    const plan = plannedDefense(st, t, a, w);
     finishDefense(st, plan.defense, { note: plan.note });
+}
+
+/** Several hits from one attack (rapid fire): each does its own damage (and lands at its own random location). */
+function hitTimes(st, a, t, w, margin, crit, n) {
+    for (let i = 0; i < Math.max(1, n); i++) { if (!['ok', 'down'].includes(t.status) && i > 0) break; applyHit(st, a, t, w, margin, crit); }
 }
 
 /** No defense roll is possible: a planned non-defense reaction to being attacked (counterattack…) still happens. */
@@ -264,21 +676,22 @@ function passiveReaction(st, t, a) {
 }
 
 /** Defense chosen by the defender's pre-planned reaction, or a fallback. */
-function plannedDefense(st, t, a) {
+function plannedDefense(st, t, a, w = null) {
+    const ok = usableDefenses(st, t, w);
     const r = st.reactions.find(x => x.actor === t.id && x.trigger === 'if_attacked' && !x.fired && (!x.target || x.target === a.id));
     if (r) {
         if (DEFENSES.includes(r.action)) r.fired = true; // other reactions are marked when they run
         if (r.action === 'none') return { defense: null, note: 'pre-planned: no defense' };
         if (DEFENSES.includes(r.action)) {
             const d = findDefense(t, r.action, r.arg);
-            if (d) return { defense: d.name, note: 'pre-planned' };
+            if (d && ok.includes(d)) return { defense: d.name, note: 'pre-planned' };
         } else {
             // a non-defense reaction (e.g. counterattack) happens after this attack resolves
             enqueueNow(st, [{ t: 'reaction', reaction: r, target: a.id }]);
         }
     }
-    const d = bestDefense(t);
-    return { defense: d ? d.name : null, note: d ? 'fallback: no planned defense' : 'no defense on sheet' };
+    const d = bestDefense(t, ok);
+    return { defense: d ? d.name : null, note: d ? 'fallback: no planned defense' : noDefenseWhy(st, t, w) };
 }
 
 /**
@@ -292,55 +705,200 @@ export function finishDefense(st, defenseName, opts = {}) {
     const a = byId(st, p.attacker);
     const t = byId(st, p.target);
     const note = opts.note ? ` [${opts.note}]` : '';
-    const d = defenseName ? t.defenses.find(x => x.name === defenseName) : null;
-    if (d) {
-        const value = d.value + condMod(t, 'defense') + (opts.retreat ? retreatBonus(st) : 0) + (Number(opts.mod) || 0);
-        const r = check(st, value);
-        log(st, `${t.id} ${d.name}${opts.retreat ? ' + retreat' : ''}${note}: ${describeRoll(r)}`);
-        if (r.success) return;
-    } else {
-        log(st, `${t.id}: no defense${note}`);
+    let hits = Math.max(1, Number(p.hits) || 1);
+    let d = defenseName ? t.defenses.find(x => x.name === defenseName) : null;
+    if (d && !usableDefenses(st, t, p.weapon).includes(d)) {
+        const kind = defenseKind(packOf(st), d);
+        const why = !allowedDefenses(t, p.weapon, packOf(st)).includes(d) ? `can't ${kind} ${p.weapon.name}`
+            : conditions(t).some(x => x.kind === 'nodefense') ? "can't defend now" : againMod(packOf(st), t, d) === null ? `already used ${kind} this turn` : `has nothing in hand to ${kind} with`;
+        log(st, `${t.id} ${why}`);
+        d = null;
     }
-    applyHit(st, a, t, p.weapon, p.margin || 0, p.crit || null);
+    if (!d) { log(st, `${t.id}: no defense${note}`); hitTimes(st, a, t, p.weapon, p.margin || 0, p.crit || null, hits); return; }
+    const tried = [];
+    while (d) {
+        tried.push(defenseKind(packOf(st), d));
+        const r = rollDefense(st, t, d, p, opts, note);
+        if (r && r.success) {
+            // rapid fire: a made defense stops only some of the hits (rules.rapidFire.dodged)
+            const rf = st.rules.rapidFire || {};
+            if (hits > 1 && rf.dodged) {
+                const stopped = Math.max(1, Math.floor(evalFormula(rf.dodged, { MARGIN: r.margin, RECOIL: Number(p.weapon.recoil) || 1 }) ?? hits));
+                hits -= stopped;
+                log(st, `${t.id} avoids ${Math.min(stopped, hits + stopped)} of ${hits + stopped} hits`);
+                if (hits > 0) hitTimes(st, a, t, p.weapon, p.margin || 0, p.crit || null, hits);
+            }
+            return;
+        }
+        // an all-out defense (maneuver self.defenses): another, different defense after a failed one
+        const extra = conditions(t).find(x => Number(x.defenses) > 0);
+        if (!extra) break;
+        const next = bestDefense(t, usableDefenses(st, t, p.weapon).filter(x => !tried.includes(defenseKind(packOf(st), x))));
+        if (!next) break;
+        extra.defenses -= 1;
+        log(st, `${t.id} defends again (${extra.name.replace(/ \(.*\)$/, '')})`);
+        d = next;
+        opts = { ...opts, retreat: false };
+    }
+    hitTimes(st, a, t, p.weapon, p.margin || 0, p.crit || null, hits);
+}
+
+/** One defense roll against the pending attack (abilities used as a defense pay their cost). The roll, or null. */
+function rollDefense(st, t, d, p, opts, note) {
+    const pk = packOf(st);
+    const again = againMod(pk, t, d) || 0;
+    const kind = defenseKind(pk, d);
+    t.defUsed = { ...(t.defUsed || {}), [kind]: (Number(t.defUsed?.[kind]) || 0) + 1 };
+    if (d.ability) {
+        const w = findWeapon(t, d.ability);
+        const eff = w ? effectiveWeapon(st, t, w, 0) : null;
+        if (eff && !canAfford(t, eff, st)) { log(st, `${t.id} ${d.name}: not enough ${pool(t, eff.resource).name}`); return null; }
+        if (eff) spendFp(st, t, eff);
+        if (w?.hb?.asDefense?.action) { t.owed = (Number(t.owed) || 0) + 1; }
+    }
+    const value = d.value + defenseMod(st, t, d, p.weapon) + again + (opts.retreat ? retreatBonus(st, d) : 0) + (Number(opts.mod) || 0);
+    const r = check(st, value);
+    useUp(st, t, 'defense');
+    if (kind !== 'defense') useUp(st, t, kind);
+    log(st, `${t.id} ${d.name}${opts.retreat ? ' + retreat' : ''}${again ? ` (again: ${signed(again)})` : ''}${note}: ${describeRoll(r)}`);
+    return r;
+}
+
+/** Why `t` has no defense against `w` (for the log). */
+function noDefenseWhy(st, t, w) {
+    if (!t.defenses.length) return 'no defense on sheet';
+    if (conditions(t).some(x => x.kind === 'nodefense')) return "can't defend now";
+    const works = allowedDefenses(t, w, packOf(st));
+    if (!works.length) return `no defense that works against ${w?.name || 'this'}`;
+    return 'its defenses are used up this turn';
 }
 
 /**
  * Roll damage for a hit. The pack decides whether armor soaks damage, whether wound multipliers apply,
  * which stat adds its modifier, and what a critical hit does (double dice / max dice).
  */
-export function applyDamage(st, a, t, w, { crit = null } = {}) {
-    if (!w.damage) { log(st, `${a.id} ${w.name} hits ${t.id} · no damage linked on the sheet, adjust HP by hand if needed`); return; }
+/**
+ * The stat modifier added to a weapon's damage: a pack rule whose word is in the weapon's name or stat text
+ * (damage.bonus.weapons: the best of its stats), else the melee / ranged stat. Abilities and improvised attacks add none.
+ */
+export function damageStatBonus(st, a, w) {
+    if (w.ability || w.improvised) return { bonus: 0, by: '' };
     const p = packOf(st);
-    const { n, type } = w.damage;
+    const text = `${w.name} ${w.tags || ''}`.toLowerCase();
+    const rule = (p.damage.bonus.weapons || []).find(x => new RegExp(`\\b${x.match.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text));
+    const stats = rule ? rule.stats : [w.ranged ? p.damage.bonus.ranged : p.damage.bonus.melee].filter(Boolean);
+    if (!stats.length) return { bonus: 0, by: '' };
+    const best = stats.map(s => ({ s, v: statMod(st, attrValue(a, s)) })).reduce((b, x) => (x.v > b.v ? x : b));
+    return { bonus: best.v, by: rule ? `${rule.match}: ${attrName(a, best.s, p)}` : '' };
+}
+
+/**
+ * opts: crit · half (a made save) · factor (area falloff: damage × factor before armor) · from (where pushes come from:
+ * an explosion's center) · noPush.
+ * Returns { injury, loc } (injury 0 when nothing got through).
+ */
+export function applyDamage(st, a, t, w, { crit = null, half = false, factor = 1, from = null, noPush = false } = {}) {
+    if (immune(st, a, t, w)) return { injury: 0, loc: null }; // home-brew immunity / phases (also checked earlier on the normal hit path)
+    if (!w.damage) { log(st, `${a.id} ${w.name} hits ${t.id} · no damage linked on the sheet, adjust HP by hand if needed`); return { injury: 0, loc: null }; }
+    const p = packOf(st);
+    const { type } = w.damage;
+    const n = Math.max(0, Number(w.damage.n) || 0); // 0 dice = flat damage
     const sides = Number(w.damage.sides) || 6;
     const mult = p.damage.multipliers ? (Number(w.damage.mult) || 1) : 1;
-    const role = w.ability || w.improvised ? '' : (w.ranged ? p.damage.bonus.ranged : p.damage.bonus.melee);
-    const statBonus = role ? statMod(st, attrValue(a, role)) : 0;
-    const add = (Number(w.damage.add) || 0) + statBonus;
+    const { bonus: statBonus } = a ? damageStatBonus(st, a, w) : { bonus: 0 };
+    const dmgMod = a ? condMod(a, 'damage', w) : 0;
+    if (dmgMod) useUp(st, a, 'damage');
+    const add = (Number(w.damage.add) || 0) + statBonus + dmgMod;
     const critEffect = crit === 'success' ? p.crit.effect : 'none';
     const count = critEffect === 'double' ? n * 2 : n;
-    const dice = critEffect === 'max' ? Array(n).fill(sides) : rollDice(count, sides);
-    const total = Math.max(st.rules.minDamage, sum(dice) + add);
+    // dice of other sizes (1d8 + 2d6): doubled / maxed on a critical like the rest
+    const extra = [...(Array.isArray(a?.homebrew?.damageDice) ? a.homebrew.damageDice : []), ...scopedDice(a, w)]; // dice from home-brew macros (mods.damage "1d6")
+    const more = [...(Array.isArray(w.damage.more) ? w.damage.more : []), ...extra].map(m => ({ n: critEffect === 'double' ? m.n * 2 : m.n, sides: m.sides }));
+    const dice = critEffect === 'max' ? [...Array(n).fill(sides), ...more.flatMap(m => Array(m.n).fill(m.sides))]
+        : [...rollDice(count, sides), ...more.flatMap(m => rollDice(m.n, m.sides))];
+    const moreTxt = more.map(m => `+${m.n}d${m.sides}`).join('');
+    const full = Math.max(st.rules.minDamage, sum(dice) + add);
+    const halved = half ? Math.floor(full / 2) : full;
+    const total = factor !== 1 ? Math.max(0, Math.floor(halved * factor)) : halved;
+    // hit locations (when the target's table has them): aimed, else random / default; armor there, multiplier, cap
+    let loc = null, locRoll = null;
+    if (locationsOn(st, t)) {
+        if (w.hitLoc) loc = findLocation(st, w.hitLoc, t);
+        if (!loc) ({ loc, roll: locRoll } = randomLocation(st, t));
+    }
+    const tw = t.homebrew?.woundMult || {};
+    const tKey = String(type || '').toLowerCase();
+    const own = Object.prototype.hasOwnProperty.call(tw, tKey) ? tw[tKey] : null; // the target's own multiplier for this type (injury tolerance)
+    const lm = locationMult(loc, type);
+    const useMult = own !== null && (t.homebrew?.woundMultAt === 'all' || lm === null) ? own : lm !== null ? lm : mult;
     const soak = p.armor === 'reduce';
-    const dr = soak ? effDr(t) : 0;
+    let dr = 0;
+    if (soak) {
+        dr = locationArmor(st, t, loc, effDr(t, w), condMod(t, 'dr', w)) + (loc ? loc.dr : 0);
+        // armor divisors ("(2)" in the damage text, or a macro's armorDivisor): only when the rules turn them on
+        const div = st.rules.armorDivisors ? (Number(w.damage.div) || Number(evalFormula(w.hb?.armorDivisor, formulaVars(a))) || 1) : 1;
+        if (div !== 1 && div > 0) dr = Math.floor(dr / div);
+    }
     const pen = Math.max(0, total - dr);
-    const injury = pen > 0 ? Math.max(1, Math.floor(pen * mult)) : 0;
+    const caps = [locationCap(loc, t), ...(t.homebrew?.injuryCaps || []).map(f => { const v = evalFormula(f, { ...formulaVars(t), INJURY: pen }); return v === null ? null : Math.max(0, Math.floor(v)); })].filter(x => x !== null);
+    const cap = caps.length ? Math.min(...caps) : null;
+    // home-brew damageTaken (resistance / vulnerability by keyword): 0 stops the injury
+    const hb = a && t && a.side !== t.side ? damageTakenMult(t, w) : { mult: 1, why: '' };
+    const raw = pen > 0 && hb.mult > 0 && useMult > 0 ? Math.max(1, Math.floor(pen * useMult * hb.mult)) : 0;
+    const injury = cap !== null ? Math.min(raw, cap) : raw;
     const before = t.hp;
     t.hp -= injury;
-    const math = `${dice.join(' + ')}${add ? ` ${add > 0 ? '+' : '-'} ${Math.abs(add)}` : ''} = ${total}`;
+    const math = (dice.length ? `${dice.join(' + ')}${add ? ` ${add > 0 ? '+' : '-'} ${Math.abs(add)}` : ''} = ${full}` : `${full}`) + (half ? ` (saved: half) = ${halved}` : '') + (factor !== 1 ? ` × ${Math.round(factor * 100) / 100} = ${total}` : '');
     const critTxt = critEffect === 'double' ? ' (critical: dice doubled)' : critEffect === 'max' ? ' (critical: maximum damage)' : '';
-    const after = soak ? ` − DR ${dr} = ${pen}${mult !== 1 && pen > 0 ? ` × ${mult}` : ''} → ${injury} injury` : `${mult !== 1 && pen > 0 ? ` × ${mult}` : ''} → ${injury} damage`;
-    log(st, `Damage ${count}d${sides}${signed(add)}${type ? ` ${type}` : ''}${critTxt}: ${math}${after} · ${t.id} HP ${t.hp}/${t.maxHp}`);
+    const capTxt = cap !== null && raw > cap ? ` (at most ${cap}${loc && cap === locationCap(loc, t) ? ` at the ${loc.name}` : ''})` : '';
+    const hbTxt = hb.mult !== 1 && pen > 0 ? ` × ${hb.mult} (${hb.why})` : '';
+    const after = soak ? ` − DR ${dr} = ${pen}${useMult !== 1 && pen > 0 ? ` × ${useMult}` : ''}${hbTxt} → ${injury} injury${capTxt}` : `${useMult !== 1 && pen > 0 ? ` × ${useMult}` : ''}${hbTxt} → ${injury} damage${capTxt}`;
+    const where = loc ? ` to the ${loc.name}${locRoll !== null ? ` (rolled ${locRoll})` : ''}` : '';
+    log(st, `Damage ${count ? `${count}d${sides}${moreTxt}${signed(add)}` : `${add}`}${type ? ` ${type}` : ''}${where}${critTxt}: ${math}${after} · ${t.id} HP ${t.hp}/${t.maxHp}`);
+    if (injury > 0) {
+        afterInjury(st, t, injury);
+        locationWound(st, t, loc, injury, w, raw);
+        injuryRolls(st, t, injury, loc, w);
+        startBleeding(st, t, injury, w);
+    }
     afterHpChange(st, t, before);
+    if (!noPush && a) pushes(st, a, t, w, { damage: total, injury, from });
+    return { injury, loc };
+}
+
+/** Shock (a penalty after being hurt) and losing a spell being cast, as the rules set them. */
+function afterInjury(st, t, injury) {
+    const S = st.rules.shock;
+    if (S && S.max > 0 && t.status === 'ok' && S.applies.length) {
+        const per = Math.max(1, evalFormula(S.per, formulaVars(t)) || 1);
+        const pen = Math.min(S.max, Math.floor(injury / per));
+        if (pen > 0) {
+            const old = conditions(t).find(x => x.name === 'shock');
+            const mod = Math.max(-S.max, (old ? Number(old.mod) || 0 : 0) - pen);
+            if (old) t.conditions = t.conditions.filter(x => x !== old);
+            addCondition(st, t, { name: 'shock', kind: 'debuff', stat: S.applies.join(','), mod, turns: 1 });
+            log(st, `${t.id} is in shock: ${mod} to ${S.applies.join(', ')} until the end of its next turn`);
+        }
+    }
+    const B = st.rules.castBreak;
+    if (t.charging && B && B.stat) {
+        const mod = Math.round(evalFormula(B.mod, { ...formulaVars(t), INJURY: injury }) ?? 0);
+        const r = check(st, attrRoll(st, t, B.stat) + mod);
+        log(st, `${t.id} keeps casting ${t.charging.weapon}? ${attrName(t, B.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''}: ${describeRoll(r)}${r.success ? '' : ' → loses the spell'}`);
+        if (!r.success) t.charging = null;
+    }
 }
 
 /** HP threshold reactions and going down. Also used when the user edits HP by hand. */
 export function afterHpChange(st, t, before) {
+    if (t.status !== 'ok') releaseHolds(st, t);
     for (const r of st.reactions) {
         if (r.actor === t.id && r.trigger === 'if_hp_below' && !r.fired && before >= r.value && t.hp < r.value) {
             enqueueNow(st, [{ t: 'reaction', reaction: r }]);
         }
     }
+    hitHpRolls(st, t, before); // low-HP rolls made when hurt (and failures from being hit while down)
+    if (t.status === 'dead') { releaseHolds(st, t); return; }
     const dies = deathThreshold(st.rules, t);
     if (dies !== null && t.hp <= dies && ['ok', 'down', 'bound', 'surrendered'].includes(t.status)) {
         const was = t.status;
@@ -348,7 +906,10 @@ export function afterHpChange(st, t, before) {
         log(st, `${t.id} is dead (HP ${t.hp}, dies at ${dies} or less)`);
         if (was === 'ok') fireAllyDown(st, t);
     } else if (t.status === 'ok' && t.hp <= downThreshold(st.rules, t)) {
+        releaseHolds(st, t);
         t.status = 'down';
+        t.downTurn = Number(st.turnNo) || 0;
+        downedHpRolls(st, t);
         log(st, `${t.id} is down (unconscious${dies !== null ? `; dies at ${dies} HP` : ''})`);
         fireAllyDown(st, t);
     }
@@ -356,7 +917,7 @@ export function afterHpChange(st, t, before) {
 
 // ── reactions ──────────────────────────────────────────────────────────
 
-function fireAllyDown(st, fallen) {
+export function fireAllyDown(st, fallen) {
     const tasks = [];
     for (const r of st.reactions) {
         const who = byId(st, r.actor);

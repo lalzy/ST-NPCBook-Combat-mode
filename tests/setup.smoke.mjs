@@ -56,10 +56,10 @@ const tobb = dlg.querySelector('[data-k="include"][data-i="4"]'); tobb.checked =
 ok(/Bystanders \(the LLM is told/.test(dlg.querySelector('#gc_checks').textContent), 'bystander listed in checks');
 popups.at(-1).close(); await p; await tick(40);
 
-const st = meta.gurps_combat;
+const st = meta.NPC_Book_Combat;
 ok(st && st.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join() === 'bob:player:party:user,mira:player:ally:llm,goblin#1:enemy:enemy:llm,goblin#2:enemy:enemy:llm', 'combatants: ' + st?.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join());
 ok(st.bystanders.map(b => b.name).join() === 'Tobb', 'bystander stored');
-ok(context.extensionSettings.gurps_combat.sideMemory['npcbook:mira'] === 'ally', 'Mira\'s side remembered');
+ok(context.extensionSettings.NPC_Book_Combat.sideMemory['npcbook:mira'] === 'ally', 'Mira\'s side remembered');
 ok(/mira \(Mira\) · YOURS · ALLY of the player/.test(prompts[0]) && /\[Bystanders, present but not fighting\] Tobb/.test(prompts[0]), 'prompt marks the ally and the bystander');
 ok(/\[Player's side\][^\n]*\n- bob \(Bob\) · the player acts/.test(prompts[0]), 'party listed under the player\'s side');
 
@@ -81,7 +81,7 @@ ok(!rr.blocking && rr.reactions[0].flags[0].msg.includes('you choose their defen
 ok(rr.reactions[3].actor === 'mira' && !rr.reactions[3].off, 'ally reaction kept');
 ok(reactionSentence(rr.reactions[3], s2) === 'Mira: when attacked, dodges.', 'sentence: ' + reactionSentence(rr.reactions[3], s2));
 ok(reactionSentence({ actor: 'goblin#1', trigger: 'if_retreats', target: 'bob', action: 'attack', arg: 'spear' }, s2) === 'goblin#1: when Bob backs away, attacks with spear.', 'sentence with target and weapon');
-closeArena({ save: false }); delete meta.gurps_combat;
+closeArena({ save: false }); delete meta.NPC_Book_Combat;
 
 // ── second fight: Mira starts as an ally (remembered); nobody in the party blocks the start
 p = openSetup({ scene: 'Again' });
@@ -91,5 +91,5 @@ ok(/Mira/.test(lane(dlg, 'ally')) && /remembered/.test(lane(dlg, 'ally')), 'Mira
 const bob = dlg.querySelector('[data-k="include"][data-i="0"]'); bob.checked = false; ev(bob, 'change');
 ok(/Nobody in your party/.test(dlg.querySelector('#gc_checks').textContent), 'empty party shown as a problem');
 popups.at(-1).close(); await p; await tick(20);
-ok(!meta.gurps_combat && toasts.some(t => /at least one character in your party/.test(t[0])), 'start refused without a party');
+ok(!meta.NPC_Book_Combat && toasts.some(t => /at least one character in your party/.test(t[0])), 'start refused without a party');
 console.log('\nALL SETUP SMOKE CHECKS PASSED');

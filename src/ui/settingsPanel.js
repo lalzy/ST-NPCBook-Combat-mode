@@ -1,13 +1,39 @@
+import { mountRulesTemplates, isTemplateStore, storeFromNamed } from './rulesTemplates.js';
 import { DEFAULT_RULES } from '../core/constants.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeRules, fillRules } from '../core/rules.js';
 import { formulaError } from '../core/formula.js';
+import { normalizeMacroDefs } from '../engine/homebrew.js';
 import { esc } from '../core/text.js';
 import { DEFAULT_SYSTEM_PROMPT } from '../llm/prompt.js';
 import { updateTagInstruction } from './startDetection.js';
 import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system } from '../engine/system.js';
 import { ctx } from '../core/context.js';
+
+const BUILT_INS = [{ id: 'builtin:generic', name: 'Generic (no book data)', rules: DEFAULT_RULES }];
+
+/** Rules templates in the shared shape. Older settings ({ [name]: rules }) are moved over once and kept as rulesTemplatesLegacy. */
+function templateStore() {
+    const s = settings();
+    if (!isTemplateStore(s.rulesTemplates)) {
+        const legacy = s.rulesTemplates && typeof s.rulesTemplates === 'object' && !Array.isArray(s.rulesTemplates) ? s.rulesTemplates : {};
+        if (Object.keys(legacy).length) s.rulesTemplatesLegacy = legacy;
+        s.rulesTemplates = storeFromNamed(legacy, { activeRules: s.rules, activeName: s.rules?.name && s.rules.name !== DEFAULT_RULES.name ? String(s.rules.name) : 'My rules', builtIns: BUILT_INS.map(b => ({ ...b, rules: fillRules(b.rules) })) });
+        saveSettings();
+    }
+    return s.rulesTemplates;
+}
+
+/** Formulas a fight can't read, as text lines. */
+function rulesProblems(obj) {
+    const saved = fillRules(obj);
+    const formulas = [['downAtHp', saved.downAtHp], ['deathAtHp', saved.deathAtHp],
+        ...(Array.isArray(saved.hpRolls) ? saved.hpRolls : []).flatMap((x, i) => ['below', 'every', 'mod', 'dc', 'wakeHp'].map(k => [`hpRolls[${i}].${k}`, x?.[k]]))];
+    const bad = formulas.filter(([, v]) => typeof v === 'string' && formulaError(v)).map(([k, v]) => `${k} "${v}": ${formulaError(v)} (a fight uses the default there)`);
+    normalizeMacroDefs(saved.macros, bad); // home-brew macro formulas ({PARAM} variables allowed)
+    return bad;
+}
 
 /** Extensions → NPC Book - Combat Mode drawer. */
 export function mountSettingsPanel() {
@@ -47,23 +73,12 @@ export function mountSettingsPanel() {
           <label>This chat <select id="gc_pack" class="text_pole"></select></label>
           <small id="gc_pack_info"></small>
           <hr>
-          <b>Rules pack</b>
-          <small>The extension ships generic mechanics only. Add your table's actions and values here from your own books. It's saved in your settings, never shipped. <code>downAtHp</code> and <code>deathAtHp</code> are formulas: e.g. <code>"0"</code>, <code>"-{HPMAX}"</code>, <code>"-{HPMAX} * 2"</code> or <code>"-2"</code> (variables {HPMAX} {HP} {FPMAX} {FP}; <code>""</code> = no death by HP).</small>
-          <textarea id="gc_rules" class="text_pole gc-mono" rows="12">${esc(JSON.stringify(s.rules, null, 2))}</textarea>
-          <div class="gc-row-end">
-            <div class="menu_button" id="gc_rules_reset">Reset to generic</div>
-            <label class="menu_button" for="gc_rules_file">Import…</label>
-            <input id="gc_rules_file" type="file" accept=".json,application/json" hidden>
-            <div class="menu_button" id="gc_rules_export">Export</div>
-            <div class="menu_button" id="gc_rules_apply">Apply</div>
-          </div>
-          <small id="gc_rules_msg"></small>
+          <div id="gc_rules_tpl"></div>
           </div>
         </div>
       </div>`);
 
     const $ = (id) => document.getElementById(id);
-    const msg = (t) => { $('gc_rules_msg').textContent = t; };
     $('gc_detect').addEventListener('change', (e) => { settings().detectTag = e.target.checked; saveSettings(); updateTagInstruction(); });
     $('gc_auto').addEventListener('change', (e) => { settings().autoStartCombat = e.target.checked; saveSettings(); });
     $('gc_inject').addEventListener('change', (e) => { settings().injectTagInstruction = e.target.checked; saveSettings(); updateTagInstruction(); });
@@ -98,32 +113,20 @@ export function mountSettingsPanel() {
     try { const c = ctx(); c.eventSource?.on?.(c.event_types?.CHAT_CHANGED, fillPacks); } catch { /* ignore */ }
     fillPacks();
 
-    const applyRules = (obj) => {
-        const saved = fillRules(obj); // exactly what you wrote, plus any missing keys
-        settings().rules = saved;
-        saveSettings();
-        $('gc_rules').value = JSON.stringify(saved, null, 2);
-        const r = normalizeRules(saved);
-        const bad = ['downAtHp', 'deathAtHp'].map(k => [k, saved[k]]).filter(([, v]) => typeof v === 'string' && formulaError(v)).map(([k, v]) => `${k} "${v}": ${formulaError(v)}`);
-        if (bad.length) { msg(`Saved as written, but a fight can't read ${bad.join('; ')}, so it uses the default there until you fix it.`); return; }
-        msg(`Saved "${r.name}" with ${r.actions.length} custom action(s). New fights use it; a running fight keeps its own copy.`);
-    };
-    $('gc_rules_apply').addEventListener('click', () => {
-        try { applyRules(JSON.parse($('gc_rules').value)); } catch (e) { msg(`Not valid JSON: ${e.message}`); }
-    });
-    $('gc_rules_reset').addEventListener('click', () => applyRules(DEFAULT_RULES));
-    $('gc_rules_export').addEventListener('click', () => {
-        const blob = new Blob([JSON.stringify(settings().rules, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'combat-rules.json';
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    });
-    $('gc_rules_file').addEventListener('change', async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        try { applyRules(JSON.parse(await file.text())); } catch (err) { msg(`Couldn't read that file: ${err.message}`); }
-        e.target.value = '';
+    mountRulesTemplates($('gc_rules_tpl'), {
+        prefix: 'gc',
+        intro: 'The extension ships generic mechanics only. Add your table\'s actions and values here from your own books. It\'s saved in your settings, never shipped. <code>downAtHp</code> and <code>deathAtHp</code> are formulas: e.g. <code>"0"</code>, <code>"-{HPMAX}"</code>, <code>"-{HPMAX} * 2"</code> or <code>"-2"</code> (variables {HPMAX} {HP} {FPMAX} {FP}; <code>""</code> = no death by HP). <code>hpRolls</code> sets rolls at low HP (death saves, staying conscious, waking up) and <code>initiative</code> the turn order (<code>side</code>, <code>stat</code> or <code>roll</code>); the README has examples.',
+        builtIns: BUILT_INS,
+        store: templateStore,
+        save: saveSettings,
+        validate: rulesProblems,
+        apply: (obj) => {
+            const saved = fillRules(obj); // exactly what you wrote, plus any missing keys
+            settings().rules = saved;
+            saveSettings();
+            const r = normalizeRules(saved);
+            return `${r.actions.length} custom action(s), ${r.macros.length} home-brew macro(s). New fights use it; a running fight keeps its own copy.`;
+        },
+        exportName: 'combat-rules',
     });
 }

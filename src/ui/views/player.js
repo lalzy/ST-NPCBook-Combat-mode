@@ -5,15 +5,19 @@ import { reactionSentence } from '../../engine/turns.js';
 import { opponents, allies, nearestOpponent } from '../../engine/geometry.js';
 import { helpless } from '../../engine/state.js';
 import { isStunned, conditions, conditionText } from '../../engine/effects.js';
-import { INTENTS, EFFECTS, ATTRS, MODES, SIZES, DAMAGE_TYPES, rollOptions, checkTarget, weaponText, capsOf } from '../../engine/narrative.js';
+import { INTENTS, EFFECTS, attrRoles, MODES, SIZES, DAMAGE_TYPES, rollOptions, checkTarget, weaponText, capsOf } from '../../engine/narrative.js';
 import { packOf, valueText } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
+import { inTurn } from '../../engine/turns.js';
+import { actionsOf, pool, isReady } from '../../engine/lookup.js';
+import { locationsOn, locationList } from '../../engine/locations.js';
+import { scaleMax, effectiveWeapon, activeSituations } from '../../engine/abilityRules.js';
 
 export const FREEFORM = 'freeform';
 
 /** Fill in sensible defaults for the action form. */
 export function normalizeForm(st, form) {
-    const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok');
+    const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok' && inTurn(st, c));
     const f = { action: 'attack', weapon: '', yards: '', mod: 0, ...form };
     if (!mine.some(c => c.id === f.actor)) f.actor = (mine.find(c => !c.acted) || mine[0])?.id || '';
     const actor = mine.find(c => c.id === f.actor);
@@ -25,7 +29,7 @@ export function normalizeForm(st, form) {
 }
 
 export function playerView(st, form, ui = {}) {
-    const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok');
+    const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok' && inTurn(st, c));
     if (!mine.length) return '<p class="gc-muted">None of your combatants can act. Press Next turn.</p>';
     const f = normalizeForm(st, form);
     const actor = mine.find(c => c.id === f.actor);
@@ -40,7 +44,8 @@ export function playerView(st, form, ui = {}) {
     ];
     const weapons = [{ value: '', label: '(best in reach)' }, ...actor.weapons.map(w => ({
         value: w.name,
-        label: w.ability ? `✦ ${w.name} (${w.ability}) · ${valueText(st, w.skill)}${w.cost ? ` · ${w.cost} FP` : ''}` : `${w.name} · ${valueText(st, w.skill)}`,
+        label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
+            : `${w.name} · ${valueText(st, w.skill)}${isReady(st.rules, actor, w) ? '' : ' · not in hand (ready it)'}${w.shots ? ` · ${Number(w.loaded) || 0}/${w.shots} loaded` : ''}`,
     }))];
 
     return `
@@ -51,13 +56,42 @@ export function playerView(st, form, ui = {}) {
         <label>Target<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>
         ${free ? '' : `<label>Weapon / ability<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>
         <label>Yards<input class="text_pole" type="number" min="0" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${actor.move}"></label>
+        ${(() => { const tg = st.combatants.find(c => c.id === f.target); return locationsOn(st, tg) ? `<label>Aim at<select class="text_pole" data-form="location">${options([{ value: '', label: '(random)' }, ...locationList(st, tg).map(l => ({ value: l.name, label: `${l.name} (${l.mod >= 0 ? '+' : ''}${l.mod})` }))], f.location || '')}</select></label>` : ''; })()}
+        ${(() => { const w = actor.weapons.find(x => x.name === f.weapon); const max = w ? scaleMax(w, actor) : 0; if (!max) return ''; const eff = effectiveWeapon(st, actor, w, Number(f.power) || 0); return `<label>Power<input class="text_pole" type="number" min="0" max="${max}" step="1" data-form="power" value="${esc(f.power || 0)}" title="Extra energy: up to ${max}. Now costs ${eff.cost}${eff.castTime > 1 ? `, ${eff.castTime} turns to cast` : ''}."></label>`; })()}
         <label>Mod<input class="text_pole" type="number" step="1" data-form="mod" value="${esc(f.mod)}"></label>
         ${button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary' })}`}
       </div>
       ${free ? freeformView(st, f, actor, ui) : ''}
       ${isStunned(actor) ? `<p class="gc-warn-text gc-small">${esc(actor.id)} is stunned and can't act this turn (${esc(conditions(actor).map(conditionText).join(', '))}).</p>` : ''}
-      ${actor.acted ? `<p class="gc-muted gc-small">${esc(actor.id)} already acted this turn. The engine won't stop you, so it's your call.</p>` : ''}
+      ${actionsOf(actor) > 1 ? `<p class="gc-muted gc-small">${esc(actor.id)} has ${actionsOf(actor)} actions a turn${actor.used ? ` (${actor.used} used)` : ''}.</p>` : ''}
+      ${actor.acted && (Number(actor.used) || 1) >= actionsOf(actor) ? `<p class="gc-muted gc-small">${esc(actor.id)} already acted this turn. The engine won't stop you, so it's your call.</p>` : ''}
+      ${skipBox(st)}
+      ${situationsBox(st)}
       ${reactionsBox(st)}`;
+}
+
+/** Let time pass while someone concentrates on a long cast (rules.skipTurnsMax). */
+function skipBox(st) {
+    const max = Number(st.rules.skipTurnsMax) || 0;
+    const casting = st.combatants.filter(c => c.status === 'ok' && c.charging);
+    if (!max || !casting.length) return '';
+    return `
+      <div class="gc-row-end gc-skip">
+        <span class="gc-grow gc-small">${esc(casting.map(c => `${c.id} is casting ${c.charging.weapon} (${c.charging.done} turns so far)`).join(' · '))}. Let turns pass with nobody else acting:</span>
+        <input class="text_pole gc-yd" type="number" min="1" max="${max}" step="1" data-form="skip" value="${esc(Math.min(max, 10))}" aria-label="Turns to let pass">
+        ${button('skip', `${icon('forward')} Let time pass`, { cls: 'gc-btn-small' })}
+      </div>`;
+}
+
+/** Fight-wide situations from the rules (weather, mana…): switch them on and off. */
+export function situationsBox(st) {
+    const all = st.rules.situations || [];
+    if (!all.length) return '';
+    const on = activeSituations(st).map(x => x.name);
+    return `
+      <div class="gc-situations gc-small"><b>Situation</b>
+        ${all.map(x => `<button type="button" class="menu_button gc-btn-small${on.includes(x.name) ? ' gc-primary' : ''}" data-act="situation" data-name="${esc(x.name)}" title="${esc(x.text)}" aria-pressed="${on.includes(x.name)}">${esc(x.name)}</button>`).join('')}
+      </div>`;
 }
 
 function reactionsBox(st) {
@@ -109,7 +143,7 @@ function freeformView(st, f, actor, ui) {
           <label>Resolve as<select class="text_pole" data-chk="mode">${options(Object.entries(MODES).map(([id, label]) => ({ value: id, label })), ck.mode)}</select></label>
           ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>Trying to<select class="text_pole" data-chk="intent">${options(Object.entries(INTENTS).filter(([id]) => id !== 'improvised').map(([id, x]) => ({ value: id, label: x.label })), ck.intent)}</select></label>` : ''}
           ${ck.mode !== 'narrative' ? `<label>${esc(actor.id)} rolls<select class="text_pole" data-chk="roll">${options(rolls, ck.roll?.name)}</select></label>` : ''}
-          ${ck.mode === 'contest' ? `<label>${t ? `${esc(t.id)} resists with` : 'Resisted by'}<select class="text_pole" data-chk="resist">${options([{ value: '', label: 'nothing (no resistance roll)' }, ...ATTRS.map(a => ({ value: a, label: attrName(t || actor, a, pack) }))], ck.resist?.role || '')}</select></label>` : ''}
+          ${ck.mode === 'contest' ? `<label>${t ? `${esc(t.id)} resists with` : 'Resisted by'}<select class="text_pole" data-chk="resist">${options([{ value: '', label: 'nothing (no resistance roll)' }, ...attrRoles(pack).map(a => ({ value: a, label: attrName(t || actor, a, pack) }))], ck.resist?.role || '')}</select></label>` : ''}
           ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>If it works<select class="text_pole" data-chk="effect">${options(Object.entries(EFFECTS).filter(([id]) => id !== 'damage').map(([id, label]) => ({ value: id, label })), ck.effect)}</select></label>` : ''}
         </div>
         ${ck.mode === 'attack' && ck.weapon ? `

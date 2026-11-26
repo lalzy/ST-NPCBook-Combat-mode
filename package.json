@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --import ./tests/setup-system.mjs --test tests/*.test.mjs",
-    "test:ui": "node --import ./tests/setup-system.mjs tests/ui.smoke.mjs && node --import ./tests/setup-system.mjs tests/debug.smoke.mjs && node --import ./tests/setup-system.mjs tests/setup.smoke.mjs && node --import ./tests/setup-system.mjs tests/freeform.smoke.mjs"
+    "test:ui": "node --import ./tests/setup-system.mjs tests/ui.smoke.mjs && node --import ./tests/setup-system.mjs tests/debug.smoke.mjs && node --import ./tests/setup-system.mjs tests/setup.smoke.mjs && node --import ./tests/setup-system.mjs tests/freeform.smoke.mjs && node --import ./tests/setup-system.mjs tests/setup-desktop.smoke.mjs"
   },
   "devDependencies": {
     "jsdom": "^24.0.0"

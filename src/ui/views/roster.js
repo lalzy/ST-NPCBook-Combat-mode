@@ -19,16 +19,21 @@ export function rosterView(st) {
             <div class="gc-unit-fields">
               <label>HP <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="hp" value="${c.hp}"></label>
               <span class="gc-muted">/ ${c.maxHp}</span>
-              ${c.maxFp > 0 ? `<label>FP <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="fp" value="${c.fp}"></label><span class="gc-muted">/ ${c.maxFp}</span>` : ''}
+              ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')} <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="fp" value="${c.fp}"></label><span class="gc-muted">/ ${c.maxFp}</span>` : ''}
+              ${(c.pools || []).filter(p => p.max > 0).map(p => `<span class="gc-muted">${esc(p.name)} ${p.cur}/${p.max}</span>`).join('')}
               <label>Pos <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="pos" value="${c.pos}"></label>
               <select class="text_pole" data-roster="${esc(c.id)}" data-f="status" aria-label="Status of ${esc(c.id)}">${options(STATUSES, c.status)}</select>
             </div>
-            <div class="gc-muted gc-small">${near ? `${dist(c, near)} yd to ${esc(near.id)} · ` : ''}Move ${effMove(c)} · DR ${effDr(c)}${(c.disarmed || []).length ? ` · dropped: ${esc(c.disarmed.map(x => x.weapon.name).join(', '))}` : ''}</div>
+            <div class="gc-muted gc-small">${Number.isFinite(c.initiative) ? `Initiative ${c.initiative} · ` : ''}${hpRollText(c)}${near ? `${dist(c, near)} yd to ${esc(near.id)} · ` : ''}Move ${effMove(c)} · DR ${effDr(c)}${(c.disarmed || []).length ? ` · dropped: ${esc(c.disarmed.map(x => x.weapon.name).join(', '))}` : ''}${(c.held || []).length ? ` · in hand: ${esc(c.held.join(', '))}` : ''}${c.charging ? ` · casting ${esc(c.charging.weapon)} (${c.charging.done})` : ''}${Object.values(c.defUsed || {}).some(n => n > 0) ? ` · defended: ${esc(Object.entries(c.defUsed).filter(([, n]) => n > 0).map(([k, n]) => `${k}${n > 1 ? ` ×${n}` : ''}`).join(', '))}` : ''}</div>
             ${conditionsBox(c)}
           </div>`;
     }).join('');
     return `<section class="gc-roster" aria-label="Combatants">${rows}</section>`;
 }
+
+/** Progress on low-HP rolls (death saves…): "Death save 2✓ 1✗ · " */
+const hpRollText = (c) => Object.entries(c.hpRollState || {}).filter(([, s]) => s.s || s.f || s.stable)
+    .map(([n, s]) => `${esc(n)} ${s.stable ? 'stable' : `${s.s}✓ ${s.f}✗`} · `).join('');
 
 /** Conditions (stun, buffs, debuffs) with a remove button, and a small form to add one by hand. */
 function conditionsBox(c) {

@@ -1,7 +1,13 @@
-export const MODULE = 'gurps_combat';
+// This extension's key in SillyTavern's settings, chat metadata and message data (matches the folder name).
+export const MODULE = 'NPC_Book_Combat';
+// The NPC Book Character Sheet's id (its Roll Dice source id and NPC Book extension id).
+export const SHEET_ID = 'NPC_Book_character_sheet';
+// Keys used by earlier versions; saved data under them is moved (core/migrate.js).
+export const LEGACY_MODULE = 'gurps_combat';
+export const LEGACY_SHEET_ID = 'gurps';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
-export const EFFECTS = ['attack', 'ability', 'skill', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'none'];
+export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'none'];
 
 /**
  * Generic actions shipped with the extension. Plain words, no book data.
@@ -9,7 +15,7 @@ export const EFFECTS = ['attack', 'ability', 'skill', 'move_toward', 'move_away'
  */
 export const BUILTIN_ACTIONS = {
     attack: { effect: 'attack', aliases: ['attack', 'strike', 'hit', 'stab', 'slash', 'swing', 'shoot', 'fire at', 'loose', 'lunge', 'thrust', 'smash', 'bash', 'punch', 'kick', 'bite', 'claw', 'throw', 'blast', 'zap', 'unleash', 'hurl', 'breathe'] },
-    cast: { effect: 'ability', aliases: ['cast', 'invoke', 'channel', 'conjure', 'heal', 'bless', 'curse', 'pray', 'chant', 'stun', 'daze', 'disarm', 'empower', 'weaken'] },
+    cast: { effect: 'ability', aliases: ['cast', 'concentrate', 'keep casting', 'invoke', 'channel', 'conjure', 'heal', 'bless', 'curse', 'pray', 'chant', 'stun', 'daze', 'disarm', 'empower', 'weaken'] },
     move: { effect: 'move_toward', aliases: ['move', 'advance', 'approach', 'close in', 'closer', 'charge', 'rush', 'run at', 'run toward', 'step toward', 'walk toward'] },
     retreat: { effect: 'move_away', aliases: ['retreat', 'back off', 'back away', 'fall back', 'withdraw', 'step back', 'move away'] },
     aim: { effect: 'aim', aliases: ['aim', 'take aim', 'draw a bead'] },
@@ -35,18 +41,83 @@ export const TRIGGER_IDS = TRIGGERS.map(t => t.id);
 /** Rules pack defaults: generic engine values only. Book-specific data is left for the user to fill in. */
 export const DEFAULT_RULES = {
     name: 'Generic (no book data)',
-    actions: [],              // [{ id, effect, skill, aliases: [] }]
+    // [{ id, effect, skill, aliases: [] }]. effect 'maneuver' (action modes: feint, all-out attack, evaluate…) also takes
+    //   self: { attack, defense, damage, skill, resist, move: formula, noDefense: bool, uses: n }  on the one who does it
+    //   target: { same keys }  on the target · contest: { stat: 'weapon' | name, vs: 'weapon' | 'defense' | name }  a quick
+    //   contest first ({MARGIN} = how much it won by) · then: 'attack' (attack as part of it) · turns: 0 = until its next turn
+    //   starts, n = through n of its own turns (target effects count the doer's turns)
+    actions: [],
     aimBonus: 0,
-    retreatBonus: 0,
-    critSuccessMax: null,     // optional: a dice total at or below this is a critical success (replaces the game system's; null = use the system's)
-    critFailureMin: null,     // optional: a dice total at or above this is a critical failure (null = use the system's)
+    retreatBonus: 0,          // a number for every defense, or per defense: { "dodge": 3, "parry": 1, "block": 1, "default": 0 }
+    critSuccessMax: null,     // optional: a dice total at or below this is a critical success (replaces the game system's; null = use the system's).
+                              //   A number, or a formula on {SKILL} (the value rolled with), e.g. "4 + min(2, max(0, {SKILL} - 14))"
+    critFailureMin: null,     // optional: a dice total at or above this is a critical failure (null = use the system's); number or {SKILL} formula
     minDamage: 0,
     downAtHp: '0',            // formula: HP at or below this = down (unconscious, out of the fight, can still be healed)
     deathAtHp: '',            // formula: HP at or below this = dead, e.g. '-{HPMAX}' or '-10'. Variables {HPMAX} {HP} {FPMAX} {FP}; '' = no death by HP
+    // Rolls tied to low HP (death saves, staying conscious, waking up, surviving a wound). Empty = none.
+    // [{ name, applies: 'down'|'up'|'any', below: formula (HP at or below), when: 'turn'|'act'|'hit', every: formula,
+    //    stat, mod: formula, dc: formula, successes, failures, onSuccess: 'none'|'wake'|'stable', onFailure: 'none'|'down'|'dead',
+    //    critSuccess: ''|'none'|'wake'|'stable', critFailure: n, hitFailures: n, wakeHp: formula }]
+    hpRolls: [],
+    // Turn order. side: your side, then the other (who starts is picked in the fight setup).
+    // stat: highest `stat` first (an attribute, or speed / move). roll: the system's dice + `stat`, rolled once per fight.
+    initiative: { mode: 'side', stat: '' },
+    // Hit locations: off unless `list` has entries. { random: dice, default: name,
+    //   list: [{ name, roll: '9-10', mod, dr, mult: { type: n }, multOther, cap: formula }] }
+    //   + armor: 'total' (one DR everywhere) | 'location' (worn items' DR where they cover), uncovered: 'all' | 'none' (items
+    //   with no "covers" list), and per location: groups, cripple / sever (formulas), severTypes, holds, track, onCripple / onSever
+    hitLocations: { random: '', default: '', list: [], armor: 'total', uncovered: 'all' },
+    // Weapons in hand: off when `weapons` is 0. weapons: how many can be held at once (others need "ready", an action);
+    // free: words for attacks that are always ready (punch, kick…). Parries need the weapon in hand.
+    held: { weapons: 0, free: [] },
+    // How many times one weapon (or hand) may attack in a turn. 0 = no limit.
+    attacksPerWeapon: 0,
+    // Shock: injury gives a penalty to `applies` until the end of the victim's next turn: floor(injury / per), at most `max`. max 0 = off.
+    shock: { per: '1', max: 0, applies: ['attack', 'defense', 'skill'] },
+    // Casting over several turns (an ability's cast time): hurt while casting → roll `stat` + `mod` ({INJURY} = the hit) or lose it. '' = never broken.
+    castBreak: { stat: '', mod: '' },
+    // Stun: the defense modifier while stunned, and (optional) a roll at the end of each of its turns to end it
+    // ({ stat: '', mod: '' } = it lasts its turns).
+    stun: { defense: -2, recover: { stat: '', mod: '' } },
+    // Rolls when one hit does a lot of injury (a major wound…): [{ name, minInjury: formula ({INJURY} {HPMAX}…),
+    //   locations: [], types: [], stat, mod: formula, onFailure: 'none'|'stun'|'knockdown'|'down'|'dead', turns,
+    //   worse: [{ by: n, then }] }]
+    injuryRolls: [],
+    // Bleeding from wounds: off while minInjury is ''. { minInjury, types: [], every: turns, stat, mod, damage, critDamage, stopMargin }
+    bleeding: { minInjury: '', types: [], every: 1, stat: '', mod: '', damage: '1', critDamage: '', stopMargin: '' },
+    // Pushes on every hit whose damage type / keywords match: knockback, pulls… [{ match: [], yards: formula, dir, who, roll, onFailure, when }]
+    knockback: [],
+    // Low FP / overspending: { min: formula (lowest FP that can be spent down to; '' = 0), hpPerFp: HP lost per FP spent
+    //   below 0, effects: [{ below: formula, mods: { stat: formula }, status: ''|'down', text }] }
+    fatigue: { min: '', hpPerFp: 0, effects: [] },
+    // Rules for abilities whose keywords match (spell, prayer…): cost / castTime formulas, resistCap, maintain
+    //   [{ match: [], cost: formula ({COST} {LEVEL}), castTime: formula ({CAST} {LEVEL}), resistCap: formula ({SKILL} {RESIST}),
+    //      maintain: { cost, every, resource } }]
+    abilityRules: [],
+    // Range modifiers: [{ match: [] (attack keywords; [] = every attack at range), table: [{ upTo: yards, mod }], mod: formula ({YARDS}) }]
+    rangeMods: [],
+    // Aiming: { bonus: formula ({ACC} {TURNS}), maxTurns } ('' = the game system's aim / aimBonus)
+    aiming: { bonus: '', maxTurns: 1 },
+    // Several shots in one attack (RoF): { bonus: formula ({ROF}), hits: formula ({MARGIN} {ROF} {RECOIL}), dodged: formula ({MARGIN} {RECOIL}) }
+    rapidFire: { bonus: '', hits: '', dodged: '' },
+    armorDivisors: false,     // damage text "(2)" / armorDivisor fields divide DR
+    // Other hit-location tables, picked per creature by a macro's `body` (same shape as hitLocations)
+    bodies: {},
+    // Situations for a whole fight (weather, mana level, darkness…), switched on in the fight setup or during the fight:
+    //   [{ name, text, on: false, mods: { stat: formula }, only: [], blocks: [], cost: formula ({COST}) }]
+    situations: [],
+    // Long casts: the turns a "skip turns" may move on at most at once (0 = no skipping)
+    skipTurnsMax: 0,
     escapeDistance: 50,       // flee succeeds once this far from every opponent
     defaultRangedRange: 100,
     defaultMove: 5,
     defaultHp: 10,
+    // Home-brew macros: what a {{keyword}} in a sheet's trait or item text does (see src/engine/homebrew.js and RULES.md).
+    // [{ name, aliases: [], params: [], defaults: {}, text, actions: formula, actionsTimes: formula,
+    //    immune: ['{param}' or word], damageTaken: [{ match, mult: formula }], mods: { attack, defense, damage, skill, resist, move, dr, all } }]
+    // {{extra-turn}} is built in; a macro of the same name here replaces it.
+    macros: [],
 };
 
 export const DEFAULT_SETTINGS = {
@@ -56,6 +127,7 @@ export const DEFAULT_SETTINGS = {
     startTag: '[COMBAT START]',
     systemPrompt: '',          // '' = built-in prompt
     rules: DEFAULT_RULES,
+    rulesTemplates: {},        // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js)
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
     bestiary: {},              // { [id]: enemy card } (same shape as an NPC Book card)
