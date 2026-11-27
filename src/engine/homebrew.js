@@ -3,9 +3,8 @@
  * whose meaning comes from rule data, never from the code.
  *
  * Definitions come from (later wins on the same name):
- *   1. BUILTIN_MACROS below (only {{extra-turn}}, kept for older sheets),
- *   2. the character sheet's rules (`macros`, sent with each character as `macroDefs`),
- *   3. this Combat rules pack (`macros`).
+ *   1. the character sheet's rules (`macros`, sent with each character as `macroDefs`),
+ *   2. this Combat rules pack (`macros`).
  *
  * A definition:
  *   { name, aliases: [], params: ["keyword"], defaults: { keyword: "" }, text: "what it does",
@@ -26,17 +25,6 @@ const PARAM_RX = /^[A-Za-z_]+$/;
 export const MACRO_MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr', 'all'];
 /** A mods key that names one defense (block, parry, dodge…). */
 const DEFENSE_KEY_RX = /^[a-z][a-z0-9_-]*$/;
-
-/** Built in so sheets written for older versions keep working. A definition with the same name replaces it. */
-export const BUILTIN_MACROS = [
-    {
-        name: 'extra-turn',
-        aliases: ['extra-turns', 'extra-action', 'extra-actions', 'grants-extra-turn', 'grants-extra-turns', 'grants-extra-action', 'grants-extra-actions'],
-        params: ['n'], defaults: { n: '1' },
-        text: '{N} extra action(s) a turn',
-        actions: 'max(1, floor({N}))',
-    },
-];
 
 const str = (v) => String(v ?? '').trim();
 const arr = (v) => (Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v]);
@@ -314,7 +302,7 @@ export function macroEffects(macros, table, vars = {}) {
 
 /** Home-brew effects of a Roll Dice source character in a fight with these Combat rules. */
 export function combatantMacros(ch, rules, vars = {}) {
-    const table = macroTable(BUILTIN_MACROS, ch?.macroDefs, rules?.macros);
+    const table = macroTable(ch?.macroDefs, rules?.macros);
     return macroEffects(ch?.macros, table, vars);
 }
 

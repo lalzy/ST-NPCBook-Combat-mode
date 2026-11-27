@@ -39,9 +39,8 @@ export function guessSide(ch) {
     if (SHORT[mem]) return { side: mem, why: REMEMBERED, weak: false };
     if (isPlayerish(ch)) return { side: 'party', why: 'your persona', weak: false };
     const api = window.NPCBook;
-    let inst = null;
     const id = npcId(ch);
-    try { inst = id ? api?.getInstance?.(id) : null; } catch { /* older NPC Book */ }
+    const inst = (id && api?.getInstance(id)) || null;
     if (getCard(inst?.instanceOf ?? id)) return { side: 'enemy', why: 'Bestiary card', weak: false };
     const flag = enemyFlag(inst);
     if (flag === true) return { side: 'enemy', why: 'the LLM marked it "enemy"', weak: false };
@@ -50,9 +49,7 @@ export function guessSide(ch) {
         const what = ['race', 'role', 'occupation', 'species', 'kind'].map(k => t[k] || inst[k]).filter(v => v && typeof v !== 'object').join(', ');
         return { side: 'enemy', why: `guessed from ${what || 'its traits'}`, weak: true };
     }
-    let nb = false;
-    try { nb = !!(id && api?.isEnemy?.(id)); } catch { /* older NPC Book */ }
-    if (nb) return { side: 'enemy', why: 'NPC Book lists it as an enemy', weak: false };
+    if (id && api?.isEnemy(id)) return { side: 'enemy', why: 'NPC Book lists it as an enemy', weak: false };
     if (flag === false) return { side: 'neutral', why: 'the LLM marked it "enemy": false', weak: false };
     if (inst) return { side: 'neutral', why: 'NPC, not marked as an enemy', weak: false };
     return { side: 'enemy', why: 'no information, assumed enemy', weak: true };

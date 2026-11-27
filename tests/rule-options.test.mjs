@@ -1,5 +1,5 @@
 // Rule options that used to be fixed in the code: retreat per defense, per-defense modifiers (macros and action
-// modes), dice in a macro's damage modifier, critical ranges that move with skill, and moving data saved under old keys.
+// modes), dice in a macro's damage modifier, and critical ranges that move with skill.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../src/core/rules.js';
@@ -15,8 +15,7 @@ import { systemApi } from '../../RollDice/src/system/index.js';
 import { playerAction, startPlayerTurn, setReview } from '../src/engine/turns.js';
 import { parseReply } from '../src/llm/parse.js';
 import { validateReview } from '../src/engine/validate.js';
-import { migrateSettings, migrateChatMeta, messageData } from '../src/core/migrate.js';
-import { MODULE, SHEET_ID } from '../src/core/constants.js';
+import { SHEET_ID } from '../src/core/constants.js';
 
 const pack = normalizePack({ id: 'd6-opt', base: 'classic-3d6', defense: { retreat: true } });
 const by = (st, id) => st.combatants.find(c => c.id === id);
@@ -129,23 +128,4 @@ test('critical ranges move with skill: critSuccessMax / critFailureMin as {SKILL
     assert.equal(fixed.crit.success, '3-5');
     assert.equal(normalizeRules({ critSuccessMax: 'nonsense(' }).critSuccessMax, null);
     setSystem(systemApi());
-});
-
-test('saved data under the old keys moves to the new ones', () => {
-    const es = { gurps_combat: { debug: true, sideMemory: { 'gurps:mira': 'ally', bob: 'party' }, bestiary: { gob: { id: 'gob', ext: { gurps: { enabled: true } } } } } };
-    assert.equal(migrateSettings(es), true);
-    assert.equal(es.gurps_combat, undefined);
-    assert.equal(es[MODULE].debug, true);
-    assert.deepEqual(es[MODULE].sideMemory, { [`${SHEET_ID}:mira`]: 'ally', bob: 'party' });
-    assert.deepEqual(es[MODULE].bestiary.gob.ext, { [SHEET_ID]: { enabled: true } });
-    assert.equal(migrateSettings(es), false, 'nothing left to move');
-    const meta = { gurps_combat: { combatants: [{ id: 'mira', key: 'gurps:mira', sourceId: 'gurps' }] }, gurps_combat_dead: { ids: ['gob'] } };
-    assert.equal(migrateChatMeta(meta), true);
-    assert.deepEqual(meta[MODULE].combatants[0], { id: 'mira', key: `${SHEET_ID}:mira`, sourceId: SHEET_ID });
-    assert.deepEqual(meta[`${MODULE}_dead`], { ids: ['gob'] });
-    assert.equal(meta.gurps_combat, undefined);
-    assert.deepEqual(messageData({ extra: { gurps_combat: { dead: ['x'] } } }), { dead: ['x'] });
-    const keep = { [MODULE]: { a: 1 }, gurps_combat: { a: 2 } };
-    migrateChatMeta(keep);
-    assert.deepEqual(keep, { [MODULE]: { a: 1 } }, 'new data is never overwritten');
 });

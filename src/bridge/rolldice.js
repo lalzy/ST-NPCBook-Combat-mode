@@ -1,11 +1,11 @@
 /** Everything this extension needs from Roll Dice goes through here. */
 
 /**
- * Tell Roll Dice that Combat Mode is running (Roll Dice API 5+): its popup then offers checks only, because attacks,
- * defenses and damage are rolled here. Older Roll Dice has no setCombatActive and is left alone.
+ * Tell Roll Dice that Combat Mode is running: its popup then offers checks only, because attacks,
+ * defenses and damage are rolled here.
  */
 export function announceCombat(rd = window.RollDice) {
-    try { if (typeof rd?.setCombatActive === 'function') rd.setCombatActive(true); } catch (e) { console.warn('[Combat Mode] Roll Dice handshake failed', e); }
+    try { rd?.setCombatActive(true); } catch (e) { console.warn('[Combat Mode] Roll Dice handshake failed', e); }
 }
 
 let announcing = false;
@@ -25,7 +25,6 @@ export function waitForRollDice(timeoutMs = 20000) {
 export function getCharacters() {
     const rd = window.RollDice;
     if (!rd) throw new Error('Roll Dice is not installed or not enabled. Combat Mode needs it.');
-    if (typeof rd.getCharacters !== 'function') throw new Error('Roll Dice is too old. Update it to version 3 or later.');
     return rd.getCharacters() || [];
 }
 

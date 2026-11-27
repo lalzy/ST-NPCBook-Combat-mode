@@ -25,7 +25,7 @@ const context = {
   },
 };
 globalThis.SillyTavern = { getContext: () => context };
-window.RollDice = { version: 3, getCharacters: () => [BOB, SPEARMAN, ARCHER], insertIntoInput: (t) => { document.getElementById('send_textarea').value = t; } };
+window.RollDice = { setCombatActive() {}, getCharacters: () => [BOB, SPEARMAN, ARCHER], insertIntoInput: (t) => { document.getElementById('send_textarea').value = t; } };
 
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);

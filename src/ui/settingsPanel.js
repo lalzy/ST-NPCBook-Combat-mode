@@ -1,4 +1,4 @@
-import { mountRulesTemplates, isTemplateStore, storeFromNamed } from './rulesTemplates.js';
+import { mountRulesTemplates, isTemplateStore, newStore } from './rulesTemplates.js';
 import { DEFAULT_RULES } from '../core/constants.js';
 import { GENERIC_RULES } from '../core/generic.js';
 import { settings, saveSettings } from '../core/settings.js';
@@ -12,16 +12,14 @@ import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system } from '../engine/system.js';
 import { ctx } from '../core/context.js';
 
-// Generic (default) goes with the character sheet's and Roll Dice's Generic (default); the empty pack keeps its old id
-const BUILT_INS = [{ id: 'builtin:generic-default', name: 'Generic (default)', rules: GENERIC_RULES }, { id: 'builtin:generic', name: 'None (no rules)', rules: DEFAULT_RULES }];
+// Generic (default) goes with the character sheet's and Roll Dice's Generic (default)
+const BUILT_INS = [{ id: 'builtin:generic-default', name: 'Generic (default)', rules: GENERIC_RULES }, { id: 'builtin:none', name: 'None (no rules)', rules: DEFAULT_RULES }];
 
-/** Rules templates in the shared shape. Older settings ({ [name]: rules }) are moved over once and kept as rulesTemplatesLegacy. */
+/** Rules templates in the shared shape (made on first use). */
 function templateStore() {
     const s = settings();
     if (!isTemplateStore(s.rulesTemplates)) {
-        const legacy = s.rulesTemplates && typeof s.rulesTemplates === 'object' && !Array.isArray(s.rulesTemplates) ? s.rulesTemplates : {};
-        if (Object.keys(legacy).length) s.rulesTemplatesLegacy = legacy;
-        s.rulesTemplates = storeFromNamed(legacy, { activeRules: s.rules, activeName: s.rules?.name && s.rules.name !== DEFAULT_RULES.name ? String(s.rules.name) : 'My rules', builtIns: BUILT_INS.map(b => ({ ...b, rules: fillRules(b.rules) })) });
+        s.rulesTemplates = newStore({ activeRules: s.rules, activeName: s.rules?.name && s.rules.name !== DEFAULT_RULES.name ? String(s.rules.name) : 'My rules', builtIns: BUILT_INS.map(b => ({ ...b, rules: fillRules(b.rules) })) });
         saveSettings();
     }
     return s.rulesTemplates;
@@ -64,7 +62,7 @@ export function mountSettingsPanel() {
           <b>Bestiary</b>
           <label class="checkbox_label"><input type="checkbox" id="gc_bestiary_on"${s.bestiaryEnabled !== false ? ' checked' : ''}> Keep enemies in the Bestiary: the LLM marks new enemies / monsters with "enemy": true, and they are stored in the Bestiary instead of NPC Book's NPC Library</label>
           <label class="checkbox_label"><input type="checkbox" id="gc_bestiary_guess"${s.bestiaryGuess !== false ? ' checked' : ''}> When the LLM leaves out "enemy", guess from the new character's race / role (goblin, orc, undead, raider, bandit, attacker…)</label>
-          <small>Open it with the <i class="fa-solid fa-dragon"></i> button in the NPC Book window. Needs NPC Book 2.1 (API 9) or newer.</small>
+          <small>Open it with the <i class="fa-solid fa-dragon"></i> button in the NPC Book window. Needs NPC Book.</small>
           <hr>
           <b>Debug</b>
           <label class="checkbox_label"><input type="checkbox" id="gc_debug"${s.debug ? ' checked' : ''}> Show debug panels in the combat screen: the exact prompt sent to the LLM, the endpoint and request body, the raw server reply, errors, and how the reply was parsed</label>
@@ -98,7 +96,7 @@ export function mountSettingsPanel() {
         if (!sys) {
             sel.innerHTML = '<option>Classic 3d6</option>';
             sel.disabled = true;
-            $('gc_pack_info').textContent = 'Roll Dice 1.2 (API 4) or later holds the game systems. Update Roll Dice to choose one.';
+            $('gc_pack_info').textContent = 'Roll Dice holds the game systems. Install or enable Roll Dice to choose one.';
             return;
         }
         sel.disabled = false;

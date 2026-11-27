@@ -80,7 +80,7 @@ export function readAttrs(ch) {
         if (!/attribute/i.test(String(r.group || ''))) continue;
         if (out[r.name] === undefined && Number.isFinite(Number(r.target))) out[r.name] = Number(r.target);
     }
-    // older sources: only rollables named like an attribute
+    // sources without attrs or an Attributes group: rollables named like an attribute
     for (const names of Object.values(statNames())) {
         for (const k of names) {
             if (Object.keys(out).some(x => x.toLowerCase() === k.toLowerCase())) continue;
@@ -156,7 +156,7 @@ function attackOption(r, dmg, rules) {
         w.castTime = Math.max(0, Math.floor(Number(r.castTime) || 0));
         w.hits = r.hits === 'auto' ? 'auto' : 'roll';
         w.cost = Math.max(0, Number(r.cost) || 0);
-        // what it does (NPC Book Character Sheet 1.2+); older sheets: ranged/melee damage
+        // what it does; when the source leaves it out: ranged/melee damage
         w.use = ['ranged', 'melee', 'utility'].includes(r.use) ? r.use : (ranged ? 'ranged' : 'melee');
         w.fx = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'haste', 'poison', 'bleed', 'none'].includes(r.fx) ? r.fx : 'damage';
         w.aim = ['enemy', 'ally', 'self', 'any'].includes(r.aim) ? r.aim : (['heal', 'fp', 'buff', 'haste'].includes(w.fx) ? 'ally' : 'enemy');

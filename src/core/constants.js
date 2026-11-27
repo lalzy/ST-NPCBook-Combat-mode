@@ -4,9 +4,6 @@ import { GENERIC_RULES } from './generic.js';
 export const MODULE = 'NPC_Book_Combat';
 // The NPC Book Character Sheet's id (its Roll Dice source id and NPC Book extension id).
 export const SHEET_ID = 'NPC_Book_character_sheet';
-// Keys used by earlier versions; saved data under them is moved (core/migrate.js).
-export const LEGACY_MODULE = 'gurps_combat';
-export const LEGACY_SHEET_ID = 'gurps';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
 export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'none'];
@@ -118,7 +115,6 @@ export const DEFAULT_RULES = {
     // Home-brew macros: what a {{keyword}} in a sheet's trait or item text does (see src/engine/homebrew.js and RULES.md).
     // [{ name, aliases: [], params: [], defaults: {}, text, actions: formula, actionsTimes: formula,
     //    immune: ['{param}' or word], damageTaken: [{ match, mult: formula }], mods: { attack, defense, damage, skill, resist, move, dr, all } }]
-    // {{extra-turn}} is built in; a macro of the same name here replaces it.
     macros: [],
 };
 

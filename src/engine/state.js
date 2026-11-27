@@ -57,12 +57,9 @@ export function downThreshold(rules, c) {
     return v === null ? 0 : Math.round(v);
 }
 
-/** HP at or below which a combatant dies (the rules' deathAtHp formula; null = no death by HP). Fights saved with the older multiple still work. */
+/** HP at or below which a combatant dies (the rules' deathAtHp formula; null = no death by HP). */
 export function deathThreshold(rules, c) {
     let src = rules?.deathAtHp;
-    if ((src === null || src === undefined) && rules && 'deathHpMultiple' in rules) {
-        src = rules.deathHpMultiple === null ? '' : `${Number(rules.deathHpMultiple)} * {HPMAX}`;
-    }
     if (src === undefined) src = '-{HPMAX}';
     const v = evalFormula(src, formulaVars(c));
     return v === null ? null : Math.round(v);

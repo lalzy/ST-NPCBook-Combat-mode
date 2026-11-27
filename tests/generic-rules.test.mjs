@@ -37,6 +37,7 @@ const goblin = (over = {}) => ({
     ...over,
 });
 
+const EXTRA_TURN = { name: 'extra-turn', params: ['n'], defaults: { n: '1' }, text: '{N} extra action(s) a turn', actions: 'max(1, floor({N}))' };
 function fight({ rules = {}, pack = D20, a = hero(), b = goblin(), ambush = '', start = true } = {}) {
     const r = normalizeRules(rules);
     const entries = assignIds([
@@ -228,7 +229,7 @@ test('turn order: only the combatants whose turn it is may act or be planned', (
 // ── actions, effects, resources ───────────────────────────────────────
 
 test('{{extra-turn}} on the sheet: two attacks a turn; the plan is held to the count', () => {
-    const st = fight({ b: goblin({ macros: [{ name: 'extra-turn', arg: '', from: 'Haste' }] }) });
+    const st = fight({ rules: { macros: [EXTRA_TURN] }, b: goblin({ macros: [{ name: 'extra-turn', arg: '', from: 'Haste' }] }) });
     endTurn(st);
     const rv = validateReview(st, parseReply('NARRATION:\n.\nPLAN:\n- goblin attack kara\n- goblin attack kara\n- goblin attack kara\nREACTIONS:\n', st));
     assert.match(rv.steps[2].flags.map(f => f.msg).join(' '), /2 actions a turn/);

@@ -12,7 +12,7 @@ class Popup { constructor(html) { this.dlg = document.createElement('dialog'); t
 const meta = {};
 globalThis.SillyTavern = { getContext: () => ({ chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { rules: {} } }, name1: 'Bob', chat: [], saveSettingsDebounced() {}, saveMetadata() {},
   eventSource: { on() {} }, event_types: {}, Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 }, generateRaw: async () => 'NARRATION:\nSteel.' }) };
-window.RollDice = { version: 3, getCharacters: () => [BOB, SPEARMAN, ARCHER, { ...SPEARMAN, key: 'w', name: 'Wolf' }] };
+window.RollDice = { setCombatActive() {}, getCharacters: () => [BOB, SPEARMAN, ARCHER, { ...SPEARMAN, key: 'w', name: 'Wolf' }] };
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const ok = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); };
 const size = (w, h) => { Object.defineProperty(window, 'innerWidth', { value: w, configurable: true }); Object.defineProperty(window, 'innerHeight', { value: h, configurable: true }); window.dispatchEvent(new window.Event('resize')); };

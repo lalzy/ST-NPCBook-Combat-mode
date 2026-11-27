@@ -202,15 +202,8 @@ test('death threshold: down at 0, dead at -{HPMAX} (rules pack formulas), any fo
     assert.equal(deathThreshold(normalizeRules({ deathAtHp: 'floor(-{hpmax} / 2) - 1' }), g), -7, 'functions, any case');
     assert.equal(deathThreshold(normalizeRules({ deathAtHp: '' }), g), null, 'empty: no death by HP');
     assert.equal(normalizeRules({ deathAtHp: '-{NOPE}' }).deathAtHp, '', 'broken formula: the default in the working copy');
-    // older saved settings
-    assert.equal(normalizeRules({ deathAtHp: -10 }).deathAtHp, '-10');
-    assert.equal(normalizeRules({ deathHpMultiple: -5 }).deathAtHp, '-5 * {HPMAX}');
-    assert.equal(normalizeRules({ deathHpMultiple: null }).deathAtHp, '');
-    assert.equal(normalizeRules({ downAtHp: 0, deathHpMultiple: -1, deathAtHp: null }).deathAtHp, '-{HPMAX}', 'settings saved by the last version');
-    assert.equal(normalizeRules({ downAtHp: 0, deathHpMultiple: -1, deathAtHp: -10 }).deathAtHp, '-10');
-    assert.equal(normalizeRules({ deathHpMultiple: -1, downAtHp: 0 }).downAtHp, '0');
-    assert.ok(!('deathHpMultiple' in normalizeRules({ deathHpMultiple: -1 })));
-    assert.equal(deathThreshold({ downAtHp: 0, deathHpMultiple: -1, deathAtHp: null }, g), -11, 'a fight saved before formulas');
+    assert.equal(normalizeRules({ deathAtHp: -10 }).deathAtHp, '-10', 'a number becomes a formula');
+    assert.equal(normalizeRules({ downAtHp: 0 }).downAtHp, '0');
     const { downThreshold } = await import('../src/engine/state.js');
     assert.equal(downThreshold(normalizeRules({ downAtHp: 'floor({HPMAX} / 3)' }), g), 3);
 });

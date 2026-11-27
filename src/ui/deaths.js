@@ -2,7 +2,6 @@
 // deleting the message (or going back to an earlier point of the chat) undoes it.
 import { MODULE } from '../core/constants.js';
 import { ctx, chatMeta } from '../core/context.js';
-import { messageData } from '../core/migrate.js';
 import { npcId } from '../engine/combatants.js';
 
 const PENDING = `${MODULE}_dead`;     // chatMetadata: deaths waiting for the summary to be sent
@@ -75,7 +74,7 @@ export function onNpcBookMessage(e) {
     const chat = ctx().chat || [];
     if (idx === undefined || idx !== chat.length - 1) return;
     const prev = chat[idx - 1];
-    const ids = prev?.is_user ? messageData(prev)?.dead : null;
+    const ids = prev?.is_user ? prev.extra?.[MODULE]?.dead : null;
     if (Array.isArray(ids) && ids.length) markDead(ids);
 }
 

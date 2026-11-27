@@ -89,7 +89,7 @@ The lowest rolled damage, applied **before** armor. Separately, any damage that 
 *flee* succeeds once the combatant is this many yards from every opponent.
 
 ### `downAtHp` (formula, `"0"`) and `deathAtHp` (formula, `""`)
-At or below `downAtHp` a combatant is down. At or below `deathAtHp` it is dead. `""` means no death from HP. Results are rounded. The older `deathHpMultiple` (a number, or `null`) is still read when `deathAtHp` is missing.
+At or below `downAtHp` a combatant is down. At or below `deathAtHp` it is dead. `""` means no death from HP. Results are rounded.
 
 ### `hpRolls` (list, `[]`)
 Rolls tied to low HP. Each entry, with its default after normalizing:
@@ -217,10 +217,9 @@ Used when a sheet gives no range, Move or HP.
 ### `macros` (list, `[]`): home-brew macros
 What a macro written in a sheet's trait or item text does. On the sheet you write `{{name}}`, `{{name arg}}`, `{{name arg1 arg2}}`, `{{name:arg}}` or `{{name a, b}}` (arguments are split on commas when there are any, else on spaces). Here you say what `name` does. Nothing is hard-coded: a macro with no definition does nothing.
 
-Definitions come from three places. On the same name, the later one wins:
-1. Built in: only `{{extra-turn}}` / `{{extra-turn:N}}` (N extra actions, at least 1; also read as `extra-turns`, `extra-action(s)`, `grants-extra-turn(s)`, `grants-extra-action(s)`).
-2. The character sheet rules' own `macros` (NPC Book - Character Sheet → Rules), sent with each character.
-3. This pack's `macros`.
+Definitions come from two places. On the same name, the later one wins:
+1. The character sheet rules' own `macros` (NPC Book - Character Sheet → Rules), sent with each character.
+2. This pack's `macros`.
 
 | Field | Default | Meaning |
 |---|---|---|

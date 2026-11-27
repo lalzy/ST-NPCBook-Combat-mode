@@ -22,11 +22,11 @@ function avatar(t, cls) {
 }
 
 const traitKeys = (t) => {
-    const keys = api()?.getSettings?.()?.traitKeys;
+    const keys = api()?.getSettings()?.traitKeys;
     return [...new Set([...(Array.isArray(keys) && keys.length ? keys : ['race', 'age', 'gender', 'role']), ...Object.keys(t?.traits || {})])];
 };
 
-const presentIds = () => new Set((api()?.getScene?.()?.roster || []).map(r => r.id));
+const presentIds = () => new Set((api()?.getScene()?.roster || []).map(r => r.id));
 const hasChat = () => !!ctx().getCurrentChatId?.();
 
 function ensureModal() {
@@ -109,7 +109,7 @@ function renderList() {
 }
 
 function cardTabs() {
-    try { return api()?.getCardTabs?.() || []; } catch (e) { console.warn('[Combat Mode] getCardTabs failed', e); return []; }
+    try { return api()?.getCardTabs() || []; } catch (e) { console.warn('[Combat Mode] getCardTabs failed', e); return []; }
 }
 
 function select(id, isNew = false, tab = null) {
@@ -221,7 +221,7 @@ function bindEditor(ed, t, isNew) {
         removeCard(t.id);
         state.selected = null;
         openBestiary();
-        api()?.refreshScene?.();
+        api()?.refreshScene();
     });
 }
 

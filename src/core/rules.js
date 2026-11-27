@@ -15,7 +15,6 @@ export function fillRules(r) {
     return out;
 }
 
-/** A threshold formula; numbers from older settings become text. Broken formulas fall back to the default. extra: more variable names it may use. */
 /** A critical bound: a number, or a formula on {SKILL} (the value rolled with); null = use the game system's. */
 function critOr(v) {
     if (v === null || v === undefined || String(v).trim() === '') return null;
@@ -34,6 +33,7 @@ function retreatOf(v) {
     return numOr(v, DEFAULT_RULES.retreatBonus);
 }
 
+/** A threshold formula; numbers become text. Broken formulas fall back to the default. extra: more variable names it may use. */
 function formulaOr(v, d, emptyOk, extra = []) {
     if (v === undefined) return d;
     if (v === null) return emptyOk ? '' : d;
@@ -137,14 +137,6 @@ function bodyOf(H0) {
     };
 }
 
-/** Older settings: dead at deathHpMultiple × max HP (null = no death by HP). */
-function fromMultiple(m) {
-    if (m === null) return '';
-    const n = Number(m);
-    if (!Number.isFinite(n)) return DEFAULT_RULES.deathAtHp;
-    return n === -1 ? '-{HPMAX}' : n === 1 ? '{HPMAX}' : `${n} * {HPMAX}`;
-}
-
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
 const count = (v, d) => Math.max(1, Math.floor(numOr(v, d)));
 
@@ -180,9 +172,7 @@ export function normalizeRules(r) {
         out[k] = numOr(src[k], DEFAULT_RULES[k]);
     }
     out.downAtHp = formulaOr(src.downAtHp, DEFAULT_RULES.downAtHp, false);
-    // older settings: deathAtHp null (or missing) + deathHpMultiple → a formula
-    const hasAt = src.deathAtHp !== null && src.deathAtHp !== undefined;
-    out.deathAtHp = !hasAt && 'deathHpMultiple' in src ? fromMultiple(src.deathHpMultiple) : formulaOr(src.deathAtHp, DEFAULT_RULES.deathAtHp, true);
+    out.deathAtHp = formulaOr(src.deathAtHp, DEFAULT_RULES.deathAtHp, true);
     out.hpRolls = (Array.isArray(src.hpRolls) ? src.hpRolls : []).filter(x => x && typeof x === 'object').map(normalizeHpRoll);
     const ini = src.initiative && typeof src.initiative === 'object' ? src.initiative : {};
     out.initiative = { mode: ['side', 'stat', 'roll'].includes(ini.mode) ? ini.mode : 'side', stat: String(ini.stat || '').trim() };

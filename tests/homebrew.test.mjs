@@ -17,6 +17,7 @@ const D20 = normalizePack({ id: 'd20-hb', base: 'generic-d20' });
 
 const HOMEBREW = {
     macros: [
+        { name: 'extra-turn', params: ['n'], defaults: { n: '1' }, text: '{N} extra action(s) a turn', actions: 'max(1, floor({N}))' },
         { name: 'haste', params: ['times'], defaults: { times: '2' }, text: 'actions x{times}', actionsTimes: '{TIMES}' },
         { name: 'immunity', aliases: ['immune'], params: ['keyword'], text: 'immune to {keyword}', immune: ['{keyword}'] },
         { name: 'resist', params: ['keyword', 'mult'], defaults: { mult: '0.5' }, damageTaken: [{ match: '{keyword}', mult: '{MULT}' }] },
@@ -135,8 +136,9 @@ test('definitions sent with the character (sheet rules macroDefs); the Combat pa
     assert.equal(actionsOf(by(st, 'yeti')), 2);
 });
 
-test('{{extra-turn}} is built in, and a rules macro of that name replaces it', () => {
-    assert.equal(actionsOf(by(fight(yeti(['{{extra-turn:2}}']), {}), 'yeti')), 3);
+test('{{extra-turn}} does nothing without a definition; a rules macro of that name gives it meaning', () => {
+    assert.equal(actionsOf(by(fight(yeti(['{{extra-turn:2}}']), {}), 'yeti')), 1);
+    assert.equal(actionsOf(by(fight(yeti(['{{extra-turn:2}}'])), 'yeti')), 3);
     assert.equal(actionsOf(by(fight(yeti(['{{extra-turn}}']), { macros: [{ name: 'extra-turn', actions: '5' }] }), 'yeti')), 6);
 });
 

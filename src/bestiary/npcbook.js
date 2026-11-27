@@ -1,4 +1,4 @@
-// Connects the Bestiary to NPC Book (needs NPC Book API 9+):
+// Connects the Bestiary to NPC Book:
 //   - a Bestiary button in the NPC Book window header (modalButton);
 //   - the Bestiary as a template library (templateLibrary): NPC Book looks ids / names up here too, keeps ids unique
 //     across both, and stores NEW characters the LLM marks "enemy": true here instead of in the NPC Library;
@@ -12,24 +12,19 @@ import { openBestiary, refreshBestiary } from './modal.js';
 import { chatId, watchPrune } from './prune.js';
 
 export const EXT_ID = 'NPC_Book_Combat_bestiary';
-const MIN_API = 9;
 
 const enabled = () => settings().bestiaryEnabled !== false;
 const guessing = () => settings().bestiaryGuess !== false;
 
 function register(api) {
     if (!api?.registerExtension) return;
-    if (Number(api.apiVersion) < MIN_API) {
-        toastr.warning(`The Bestiary needs NPC Book API ${MIN_API} or newer (this NPC Book has ${api.apiVersion}). Update NPC Book.`, 'Combat Mode');
-        return;
-    }
     api.registerExtension({
         id: EXT_ID,
         label: 'Bestiary',
         entryKeys: ['enemy', 'is_enemy', 'hostile'],
         // a new enemy without a "name" gets one, so NPC Book's best-fit picker offers the enemies you already have
         transformEntry: (entry) => (enabled() ? nameNewEnemy(entry, { guess: guessing() }) : undefined),
-        // Scene bar (NPC Book API 10): Bestiary enemies on the right, after a divider; everyone else on the left.
+        // Scene bar: Bestiary enemies on the right, after a divider; everyone else on the left.
         sceneSide: (inst) => (inst?.enemy === true || inst?.kind === 'enemy' || getCard(inst?.instanceOf ?? inst?.id) ? 'enemy' : undefined),
         modalButton: {
             icon: 'fa-dragon',
@@ -40,7 +35,7 @@ function register(api) {
             label: 'Bestiary',
             getAll: () => bestiary(),
             claim: (entry) => enabled() && isEnemyEntry(entry, { guess: guessing() }),
-            // who a new enemy may be: matched by what it is (goblin ~ goblin), not like a person by name (NPC Book API 11+)
+            // who a new enemy may be: matched by what it is (goblin ~ goblin), not like a person by name
             match: (entry, pool) => kindCandidates(entry, pool),
             add: (template, entry) => {
                 // auto: made by the AI; fromChat: dropped again if no message of that chat uses it (regenerate / revert)
@@ -66,6 +61,6 @@ export function initBestiary() {
 
 /** Re-apply after the setting changed (prompt and header button). */
 export function bestiarySettingChanged() {
-    window.NPCBook?.refreshPrompts?.();
-    window.NPCBook?.refreshModalButtons?.();
+    window.NPCBook?.refreshPrompts();
+    window.NPCBook?.refreshModalButtons();
 }

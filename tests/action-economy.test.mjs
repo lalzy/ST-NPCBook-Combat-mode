@@ -48,6 +48,7 @@ const brute = (over = {}) => ({
     ...over,
 });
 
+const EXTRA_TURN = { name: 'extra-turn', params: ['n'], defaults: { n: '1' }, text: '{N} extra action(s) a turn', actions: 'max(1, floor({N}))' };
 function fight({ rules = {}, p = pack(), a = hero(), b = brute(), dist = 1 } = {}) {
     const r = normalizeRules(rules);
     const entries = assignIds([
@@ -260,7 +261,7 @@ test('the LLM sees hands, ammo, casting, action modes and defense limits', () =>
 });
 
 test('the LLM plan: attacks with two weapons in one turn, the second hand only once', () => {
-    const st = fight({ rules: { attacksPerWeapon: 1 }, b: brute({ macros: [{ name: 'extra-turn', arg: 2 }] }) });
+    const st = fight({ rules: { attacksPerWeapon: 1, macros: [EXTRA_TURN] }, b: brute({ macros: [{ name: 'extra-turn', arg: 2 }] }) });
     st.phase = 'thinking'; st.next = 'enemy';
     setReview(st, validateReview(st, parseReply('NARRATION:\n.\nPLAN:\n- brute attack kara with Axe\n- brute attack kara with Axe\n- brute attack kara with Knife\nREACTIONS:\n', st)));
     forceDice(3, 3, 3, 1, 3, 3, 3, 1);

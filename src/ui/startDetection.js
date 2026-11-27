@@ -50,9 +50,8 @@ export function isEnemyCharacter(ch) {
     const key = npcId(ch);
     if (!key || key === 'user') return false;
     const api = window.NPCBook;
-    try { if (api?.isEnemy) return !!api.isEnemy(key); } catch { /* older NPC Book */ }
-    const inst = api?.getInstance?.(key);
-    return !!(inst?.enemy === true || inst?.kind === 'enemy' || getCard(inst?.instanceOf ?? key));
+    if (api) return !!api.isEnemy(key);
+    return !!getCard(key); // without NPC Book only the Bestiary knows
 }
 
 /**
@@ -61,7 +60,7 @@ export function isEnemyCharacter(ch) {
  */
 function afterNpcBook(idx, maxMs = 120000) {
     const api = window.NPCBook;
-    if (!api || api.getSettings?.()?.enabled === false) return Promise.resolve();
+    if (!api || api.getSettings()?.enabled === false) return Promise.resolve();
     return new Promise((resolve) => {
         const done = () => { clearTimeout(timer); document.removeEventListener('npcbook:message', onMsg); resolve(); };
         const onMsg = (e) => { if (e.detail?.idx === undefined || Number(e.detail.idx) === Number(idx)) done(); };

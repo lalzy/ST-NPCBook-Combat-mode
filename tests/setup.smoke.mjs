@@ -15,7 +15,7 @@ class Popup { constructor(html) { this.dlg = document.createElement('dialog'); t
 const MIRA = { ...SPEARMAN, key: 'npcbook:mira', name: 'Mira' };
 const TOBB = { key: 'npcbook:tobb', name: 'Tobb', hp: 10, combat: [] };
 // NPC Book is asked with its own ids (Roll Dice's key without the "npcbook:" source prefix)
-window.NPCBook = { getInstance: (k) => ({ 'mira': { traits: { role: 'raider' } }, 'tobb': { enemy: false }, 'gob_spear': { enemy: true }, 'gob_bow': { enemy: true } })[k] || null };
+window.NPCBook = { isEnemy: () => false, getInstance: (k) => ({ 'mira': { traits: { role: 'raider' } }, 'tobb': { enemy: false }, 'gob_spear': { enemy: true }, 'gob_bow': { enemy: true } })[k] || null };
 const prompts = [];
 const meta = {};
 const context = {
@@ -26,7 +26,7 @@ const context = {
   generateRaw: async ({ prompt }) => { prompts.push(prompt); return 'NARRATION:\nSteel.\nPLAN:\n- mira attack bob\nREACTIONS:\n- goblin#1 if_attacked -> dodge'; },
 };
 globalThis.SillyTavern = { getContext: () => context };
-window.RollDice = { version: 3, getCharacters: () => [BOB, MIRA, SPEARMAN, ARCHER, TOBB], insertIntoInput() {} };
+window.RollDice = { setCombatActive() {}, getCharacters: () => [BOB, MIRA, SPEARMAN, ARCHER, TOBB], insertIntoInput() {} };
 
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const ok = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); };

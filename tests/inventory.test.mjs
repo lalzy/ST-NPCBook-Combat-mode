@@ -171,6 +171,5 @@ test('Roll Dice handshake: Combat Mode tells Roll Dice it is running', async () 
     announceCombat({ setCombatActive });
     assert.equal(combatActive(), true);
     setCombatActive(null);
-    assert.doesNotThrow(() => announceCombat({})); // older Roll Dice: nothing to call
     assert.doesNotThrow(() => announceCombat(null));
 });

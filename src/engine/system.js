@@ -1,4 +1,4 @@
-// The game system a fight uses. Packs, rolls and their wording come from Roll Dice (API 4+): window.RollDice.system.
+// The game system a fight uses. Packs, rolls and their wording come from Roll Dice: window.RollDice.system.
 // A fight keeps the pack it started with (st.pack). Every check goes through check() below.
 import { rollDie } from './dice.js';
 import { hooks } from './hooks.js';
@@ -7,16 +7,15 @@ let override = null;
 /** Tests: supply the Roll Dice system API without a browser. */
 export const setSystem = (s) => { override = s; };
 
-/** Roll Dice's system API, or null when Roll Dice is missing or older than 4. */
+/** Roll Dice's system API, or null when Roll Dice is missing. */
 export function system() {
     if (override) return override;
-    const rd = globalThis.window?.RollDice ?? globalThis.RollDice;
-    return rd?.system && typeof rd.system.test === 'function' ? rd.system : null;
+    return (globalThis.window?.RollDice ?? globalThis.RollDice)?.system ?? null;
 }
 
 export function needSystem() {
     const s = system();
-    if (!s) throw new Error('Roll Dice 1.2 (API 4) or later is needed: it holds the game system packs. Update Roll Dice.');
+    if (!s) throw new Error('Roll Dice is needed: it holds the game system packs. Install or enable Roll Dice.');
     return s;
 }
 

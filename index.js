@@ -3,7 +3,7 @@
 // The LLM narrates each turn and plans the enemy side from a short list of actions.
 // The engine does every roll and checks every plan against the sheets.
 //
-// Needs Roll Dice v3+ (for sheet sources such as NPC Book). Entry point only; see src/.
+// Needs Roll Dice (for sheet sources such as NPC Book). Entry point only; see src/.
 
 import { MODULE } from './src/core/constants.js';
 import { ctx, chatMeta } from './src/core/context.js';
@@ -28,7 +28,7 @@ import { watchDeaths } from './src/ui/deaths.js';
     watchForStartTag();
     watchDeaths(); // the dead leave NPC Book's scene when the combat summary is sent
     updateTagInstruction();
-    initBestiary(); // Bestiary of enemies, inside NPC Book's window (needs NPC Book API 9+)
+    initBestiary(); // Bestiary of enemies, inside NPC Book's window
 
     const c = ctx();
     c.eventSource.on(c.event_types.CHAT_CHANGED, () => {
@@ -43,5 +43,4 @@ import { watchDeaths } from './src/ui/deaths.js';
 
     const rd = await waitForRollDice();
     if (!rd) toastr.warning('Roll Dice isn\'t loaded. Combat Mode needs it for character sheets.', 'Combat Mode');
-    else if (typeof rd.getCharacters !== 'function') toastr.warning('Update Roll Dice to version 3 or later for Combat Mode.', 'Combat Mode');
 })();
