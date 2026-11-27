@@ -9,7 +9,7 @@ import { rollDice, sum } from './dice.js';
 import { check, describeRoll, packOf, statMod } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
 import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, heldOn, weaponKey, reachText, fpCost, canAfford, pool, actionsOf, COUNTED } from './lookup.js';
+import { effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, heldOn, weaponKey, reachText, costsOf, shortOf, canAfford, pool, actionsOf, COUNTED } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf, maintainOf } from './abilityRules.js';
@@ -125,7 +125,7 @@ export function execStep(st, step, source) {
             if (t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name}: out of reach (${reachText(actor, w, t)}) · step skipped`); return; }
             // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
             if (held && w.hb?.deliver) { deliverCharge(st, actor, t, w, held, step); return; }
-            if (!canAfford(actor, w, st)) { const pl = pool(actor, w.resource); log(st, `${actor.id} ${w.name}: not enough ${pl.name} (needs ${fpCost(w)}, has ${pl.cur}) · step skipped`); actor.charging = null; return; }
+            if (!canAfford(actor, w, st)) { const sh = shortOf(actor, w, st); log(st, `${actor.id} ${w.name}: ${sh.pool.kind === 'ammo' ? 'out of' : 'not enough'} ${sh.pool.name} (needs ${sh.need}, has ${sh.pool.cur}) · step skipped`); actor.charging = null; return; }
             // a cast time of 2+ turns: concentrate, and it goes off on the last one (paid then)
             if (w.ability && Number(w.castTime) > 1) {
                 const ch = actor.charging;
@@ -156,7 +156,7 @@ export function execStep(st, step, source) {
             // area attacks (macro area / frag): everyone near the spot it lands on
             if (hasArea(w)) { areaAttack(st, actor, t, w, step); return; }
             // always hits: no roll, no defense, no resistance
-            if (w.ability && w.hits === 'auto') {
+            if (w.hits === 'auto' && (w.ability || t.side !== actor.side)) {
                 log(st, `${actor.id} ${w.name} → ${t.id === actor.id ? 'self' : t.id}: hits automatically`);
                 if (immune(st, actor, t, w)) return;
                 if (fxOf(w) === 'damage') applyDamage(st, actor, t, w);
@@ -450,19 +450,24 @@ function revive(st, c) {
     }
 }
 
-/** Pay an ability's cost from the resource it names (FP, mana, slots…; only resources that are tracked). */
+/**
+ * Pay an ability's cost from the resource it names (FP, mana, slots, an item's charges…), and what an item attack
+ * uses up (its ammo, resource pools). Only resources that are tracked.
+ */
 function spendFp(st, actor, w) {
-    const cost = fpCost(w);
-    const pl = pool(actor, w.resource);
-    if (!cost || !(pl.max > 0)) return;
-    spendFrom(st, actor, pl, cost, w.name);
+    for (const x of costsOf(w)) {
+        const pl = pool(actor, x.resource);
+        if (!(pl.max > 0)) continue;
+        spendFrom(st, actor, pl, x.cost, w.name);
+    }
 }
 
 /** Take `cost` from resource `pl` of `c`; for the first resource (FP) the rules' fatigue applies (HP below 0, low-FP effects). */
 export function spendFrom(st, c, pl, cost, what) {
     const before = pl.cur;
     pl.set(pl.cur - cost);
-    log(st, `${c.id} spends ${cost} ${pl.name} on ${what} · ${pl.name} ${before - cost}/${pl.max}`);
+    log(st, `${c.id} ${pl.kind === 'ammo' ? 'uses' : 'spends'} ${cost} ${pl.name} on ${what} · ${pl.name} ${before - cost}/${pl.max}`);
+    if (pl.hp) { afterHpChange(st, c, before); return; }
     if (pl.name !== (c.fpName || 'FP')) return;
     const F = st.rules.fatigue || {};
     // spent below 0: HP too

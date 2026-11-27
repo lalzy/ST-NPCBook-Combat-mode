@@ -1,3 +1,5 @@
+import { GENERIC_RULES } from './generic.js';
+
 // This extension's key in SillyTavern's settings, chat metadata and message data (matches the folder name).
 export const MODULE = 'NPC_Book_Combat';
 // The NPC Book Character Sheet's id (its Roll Dice source id and NPC Book extension id).
@@ -126,7 +128,7 @@ export const DEFAULT_SETTINGS = {
     autoStartCombat: true,     // start tag found: open the fight setup at once (enemies in the scene pre-ticked)
     startTag: '[COMBAT START]',
     systemPrompt: '',          // '' = built-in prompt
-    rules: DEFAULT_RULES,
+    rules: GENERIC_RULES,      // new installs start with the Generic (default) rules (src/core/generic.js)
     rulesTemplates: {},        // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js)
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)

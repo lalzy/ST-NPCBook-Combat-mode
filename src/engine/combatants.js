@@ -126,6 +126,19 @@ function attackOption(r, dmg, rules) {
         // the defenses that work against it (an ability's own list; [] = the pack decides)
         defendWith: (Array.isArray(r.defendWith) ? r.defendWith : String(r.defendWith || '').split(/[,;/]+/)).map(x => String(x).trim().toLowerCase()).filter(Boolean),
     };
+    // the inventory item it comes from (NPC Book Character Sheet item blocks)
+    if (String(r.item ?? '').trim()) w.item = String(r.item).trim();
+    // an item attack set to always hit: no roll, no defense
+    if (!r.ability && r.hits === 'auto') w.hits = 'auto';
+    // what one item attack uses up: its ammo (an inventory item, e.g. arrows) and resource pools (Consumes blocks)
+    if (!r.ability) {
+        const uses = [
+            ...(Array.isArray(r.ammo) ? r.ammo : []).filter(a => a && String(a.item || '').trim()).map(a => ({ resource: String(a.item).trim(), cost: Math.max(0, Number(a.per ?? 1) || 0), ammo: true })),
+            ...(Array.isArray(r.costs) ? r.costs.map(x => ({ resource: String(x?.pool || x?.resource || '').trim(), cost: Math.max(0, Number(x?.per ?? x?.cost) || 0) }))
+                : Number(r.cost) > 0 ? [{ resource: String(r.resource || '').trim(), cost: Number(r.cost) }] : []),
+        ].filter(u => u.cost > 0);
+        if (uses.length) w.uses = uses;
+    }
     // rate of fire, recoil, accuracy and armor divisor from the sheet's text ("RoF 3", "RoF 3x9", "Rcl 2", "Acc 2", "2d cut (2)")
     const wtext = `${r.note || ''} ${dmg?.note || ''} ${r.name}`;
     const rof = /\brof\s*:?\s*(\d+)(?:\s*[x×]\s*(\d+))?/i.exec(wtext);
@@ -188,6 +201,7 @@ export function readSheet(ch, rules, pack = null) {
         }
         const dmg = linkDamage(r, weaponDamages);
         if (!dmg && !WEAPON_GROUP_RX.test(r.group || '')) continue; // a plain skill, not an attack
+        if (dmg?.item && !r.item) continue; // a skill named like an item ("Bow"): the item's own attack entry is the weapon
         weapons.push(attackOption(r, dmg, rules));
     }
 
@@ -274,7 +288,11 @@ export function buildCombatant(ch, opts, rules, pack = null) {
     // abilities usable as a defense (macro asDefense: a blocking spell…)
     for (const w of c.weapons.filter(x => x.ability && x.hb?.asDefense)) c.defenses.push({ name: w.name, value: w.skill, ability: w.name, against: w.hb.asDefense.against, perTurn: w.hb.asDefense.perTurn });
     // worn armor with what it covers (NPC Book Character Sheet: [{ name, dr, covers: [] }]), for armor by location
-    c.armor = (Array.isArray(ch.armor) ? ch.armor : []).filter(x => x && Number.isFinite(Number(x.dr))).map(x => ({ name: String(x.name || ''), dr: Number(x.dr), covers: (Array.isArray(x.covers) ? x.covers : []).map(y => String(y).toLowerCase().trim()).filter(Boolean) }));
+    // a covers list with "all" (the sheet's slot for a piece worn everywhere) counts everywhere, like no list
+    c.armor = (Array.isArray(ch.armor) ? ch.armor : []).filter(x => x && Number.isFinite(Number(x.dr))).map(x => {
+        const covers = (Array.isArray(x.covers) ? x.covers : []).map(y => String(y).toLowerCase().trim()).filter(Boolean);
+        return { name: String(x.name || ''), dr: Number(x.dr), covers: covers.includes('all') ? [] : covers };
+    });
     // temporary resource boosts from macros (blessings and rituals done before the fight)
     for (const [name, add] of Object.entries(homebrew.pools || {})) {
         if (!add) continue;
@@ -282,9 +300,47 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         const other = c.pools.find(p => p.name.toLowerCase() === n);
         if (other) { other.cur += add; other.max += add; } else if (n === String(c.fpName).toLowerCase() || n === 'fp') { c.fp += add; c.maxFp += add; }
     }
+    // inventory ammo and item charges become resources of their own, used up during the fight
+    for (const p of itemPools(ch)) {
+        const n = p.name.toLowerCase();
+        if (n === String(c.fpName).toLowerCase() || c.pools.some(x => x.name.toLowerCase() === n)) continue;
+        c.pools.push(p);
+    }
     c.wounds = {};       // hit location → { injury, state: 'crippled' | 'severed' }
     c.held = startHeld(rules, c);
     return c;
+}
+
+/**
+ * Ammo and item charges on a Roll Dice character's combat entries, as resources:
+ * [{ name, cur, max, kind: 'ammo' | 'charges', item? }]. Ammo is the inventory item an attack uses (e.g. "Arrows",
+ * shared by every weapon that shoots it); charges are an item's own pool, named as the ability's resource
+ * ("Charges (Magic wand)"). Unlimited charges are kept with max 0 (not tracked), so they are never paid from FP.
+ */
+export function itemPools(ch) {
+    const out = [];
+    const add = (name, cur, max, kind, item = '') => {
+        const n = String(name || '').trim();
+        if (!n) return;
+        const had = out.find(p => p.name.toLowerCase() === n.toLowerCase());
+        if (had) { had.cur = Math.max(had.cur, cur); had.max = Math.max(had.max, max); return; }
+        out.push({ name: n, cur, max, kind, ...(item ? { item } : {}) });
+    };
+    for (const r of Array.isArray(ch?.combat) ? ch.combat : []) {
+        if (!r || r.kind === 'damage') continue;
+        for (const a of Array.isArray(r.ammo) ? r.ammo : []) {
+            const left = Math.max(0, Math.floor(Number(a?.left) || 0));
+            add(a?.item, left, left, 'ammo');
+        }
+        if (r.ability && r.charges && typeof r.charges === 'object') {
+            const left = r.charges.left === null || r.charges.left === undefined || r.charges.left === '' ? null : Math.max(0, Number(r.charges.left) || 0);
+            const max = Number(r.charges.max) > 0 ? Number(r.charges.max) : 0;
+            const name = String(r.resource || '').trim() || `${String(r.charges.pool || 'Charges').trim()}${r.item ? ` (${String(r.item).trim()})` : ''}`;
+            if (left === null) add(name, 0, 0, 'charges', String(r.item || '').trim());
+            else add(name, left, Math.max(left, max), 'charges', String(r.item || '').trim());
+        }
+    }
+    return out;
 }
 
 /** Give each entry an id; repeats of a name get #1, #2… */

@@ -10,7 +10,7 @@ const popups = [];
 class Popup { constructor(html) { this.dlg = document.createElement('dialog'); this.dlg.innerHTML = html; document.body.appendChild(this.dlg); popups.push(this); }
   show() { return new Promise(res => { this.complete = (r) => { this.dlg.remove(); res(r); }; }); } }
 const meta = {};
-globalThis.SillyTavern = { getContext: () => ({ chatMetadata: meta, extensionSettings: {}, name1: 'Bob', chat: [], saveSettingsDebounced() {}, saveMetadata() {},
+globalThis.SillyTavern = { getContext: () => ({ chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { rules: {} } }, name1: 'Bob', chat: [], saveSettingsDebounced() {}, saveMetadata() {},
   eventSource: { on() {} }, event_types: {}, Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 }, generateRaw: async () => 'NARRATION:\nSteel.' }) };
 window.RollDice = { version: 3, getCharacters: () => [BOB, SPEARMAN, ARCHER, { ...SPEARMAN, key: 'w', name: 'Wolf' }] };
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));

@@ -45,7 +45,7 @@ export function playerView(st, form, ui = {}) {
     const weapons = [{ value: '', label: '(best in reach)' }, ...actor.weapons.map(w => ({
         value: w.name,
         label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
-            : `${w.name} · ${valueText(st, w.skill)}${isReady(st.rules, actor, w) ? '' : ' · not in hand (ready it)'}${w.shots ? ` · ${Number(w.loaded) || 0}/${w.shots} loaded` : ''}`,
+            : `${w.name} · ${valueText(st, w.skill)}${isReady(st.rules, actor, w) ? '' : ' · not in hand (ready it)'}${w.shots ? ` · ${Number(w.loaded) || 0}/${w.shots} loaded` : ''}${(w.uses || []).map(u => { const p = pool(actor, u.resource); return p.max > 0 ? ` · ${u.cost} ${p.name} (${p.cur} left)` : ''; }).join('')}`,
     }))];
 
     return `

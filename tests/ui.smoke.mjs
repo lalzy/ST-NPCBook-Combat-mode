@@ -14,7 +14,7 @@ const prompts = [];
 const handlers = {};
 const meta = {};
 const context = {
-  chatMetadata: meta, extensionSettings: {}, name1: 'Bob', chat: [],
+  chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { rules: {} } }, name1: 'Bob', chat: [],
   saveSettingsDebounced() {}, saveMetadata() {}, setExtensionPrompt() {},
   eventSource: { on: (ev, fn) => { (handlers[ev] ||= []).push(fn); } }, event_types: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' },
   Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 },

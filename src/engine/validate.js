@@ -6,7 +6,7 @@
 import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
 import { packOf } from './system.js';
 import { dist, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, fpCost, pool, actionsOf, COUNTED } from './lookup.js';
+import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, costsOf, shortOf, pool, actionsOf, COUNTED } from './lookup.js';
 import { isStunned, effMove } from './effects.js';
 import { abilityTarget } from './resolve.js';
 
@@ -15,8 +15,8 @@ export function validateReview(st, review) {
     const get = (id) => sim.find(c => c.id === id);
     const isLlm = (c) => c && c.controller === 'llm';
     const used = {};
-    const spend = (a, w) => { const p = pool(a, w.resource); if (fpCost(w) && p.max > 0) p.set(p.cur - fpCost(w)); };
-    const short = (a, w) => { const p = pool(a, w.resource); return `${a.id} has ${p.cur} ${p.name}, ${w.name} needs ${fpCost(w)}, so it will be skipped`; };
+    const spend = (a, w) => { for (const x of costsOf(w)) { const p = pool(a, x.resource); if (p.max > 0) p.set(p.cur - x.cost); } };
+    const short = (a, w) => { const sh = shortOf(a, w); return `${a.id} has ${sh.pool.cur} ${sh.pool.name}, ${w.name} needs ${sh.need}, so it will be skipped`; };
 
     for (const s of review.steps) {
         s.flags = [];

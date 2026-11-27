@@ -37,22 +37,50 @@ export const findSkill = (c, name) => fuzzy(c.skills, name);
 export const fpCost = (w) => Math.max(0, Number(w?.cost) || 0);
 
 /**
+ * Everything one use of `w` spends: [{ resource, cost }]. An ability's cost in its resource, plus what an item
+ * attack uses up (w.uses: its ammo and the resource pools of its Consumes blocks).
+ */
+export const costsOf = (w) => [
+    ...(fpCost(w) ? [{ resource: w.resource, cost: fpCost(w) }] : []),
+    ...(Array.isArray(w?.uses) ? w.uses : []).filter(u => u && Number(u.cost) > 0).map(u => ({ resource: u.resource, cost: Number(u.cost), ...(u.ammo ? { ammo: true } : {}) })),
+];
+
+/** Names the health resource goes by when an item spends HP (its Consumes block names the health stat). */
+const HP_NAMES = ['hp', 'health', 'hit points'];
+
+/**
  * One of a combatant's resources (FP, mana, spell slots… from the sheet's rules): { name, cur, max, set(v) }.
  * The first resource is c.fp / c.maxFp; others live in c.pools. No name, or one it doesn't have: the first.
  */
 export function pool(c, name) {
     const n = String(name || '').trim().toLowerCase();
     const other = n && Array.isArray(c?.pools) ? c.pools.find(p => p.name.toLowerCase() === n) : null;
-    if (other) return { name: other.name, cur: Number(other.cur) || 0, max: Number(other.max) || 0, set: (v) => { other.cur = v; } };
+    if (other) return { name: other.name, cur: Number(other.cur) || 0, max: Number(other.max) || 0, set: (v) => { other.cur = v; }, ...(other.kind ? { kind: other.kind } : {}) };
+    // HP itself (an item that costs health to use); the first resource keeps its own name
+    if (n && n !== String(c?.fpName || 'FP').toLowerCase() && (HP_NAMES.includes(n) || n === String(c?.hpName || '').toLowerCase())) {
+        return { name: 'HP', cur: Number(c?.hp) || 0, max: Number(c?.maxHp) || 0, hp: true, set: (v) => { c.hp = v; } };
+    }
     return { name: c?.fpName || 'FP', cur: Number(c?.fp) || 0, max: Number(c?.maxFp) || 0, set: (v) => { c.fp = v; } };
 }
 
 /** Whether `c` can pay for `w`. Resources that aren't tracked (max 0) can always pay. */
-export const canAfford = (c, w, st = null) => {
-    const p = pool(c, w?.resource);
-    if (!fpCost(w) || !(p.max > 0)) return true;
-    return p.cur - fpCost(w) >= (p.name === (c?.fpName || 'FP') ? fpFloor(st, c) : 0);
-};
+export const canAfford = (c, w, st = null) => !shortOf(c, w, st);
+
+/** The first resource `c` lacks to use `w`: { pool, need } (need = all `w` takes from it), or null when it can pay. */
+export function shortOf(c, w, st = null) {
+    const need = new Map();
+    for (const x of costsOf(w)) {
+        const p = pool(c, x.resource);
+        const k = p.name.toLowerCase();
+        need.set(k, { pool: p, need: (need.get(k)?.need || 0) + x.cost });
+    }
+    for (const { pool: p, need: n } of need.values()) {
+        if (!(p.max > 0)) continue;
+        const floor = p.name === (c?.fpName || 'FP') ? fpFloor(st, c) : 0;
+        if (p.hp ? p.cur - n <= floor : p.cur - n < floor) return { pool: p, need: n };
+    }
+    return null;
+}
 
 /** The lowest the first resource (FP) can be spent down to: the rules' fatigue.min ('' = 0). */
 export function fpFloor(st, c) {
@@ -150,7 +178,7 @@ export function pickWeapon(c, t) {
     const harmful = c.weapons.filter(w => fxOf(w) === 'damage' && aimOf(w) !== 'ally' && aimOf(w) !== 'self');
     const usable = t ? harmful.filter(w => inReach(c, w, t)) : [];
     const pool = usable.length ? usable : harmful;
-    return best(pool.filter(w => !fpCost(w))) || best(pool.filter(w => canAfford(c, w))) || best(pool);
+    return best(pool.filter(w => !costsOf(w).length)) || best(pool.filter(w => canAfford(c, w))) || best(pool);
 }
 
 /**
@@ -205,6 +233,8 @@ export function describeWeapon(w) {
         w.resist ? (w.dc !== null && w.dc !== undefined && w.dc !== '' ? `${w.resist} save DC ${w.dc}${w.save === 'half' ? ' (half damage on a save)' : ''}` : `resisted by ${w.resist}`) : '',
         w.ranged ? (w.range >= 1000 ? 'any range' : `range ${w.range}`) : `reach ${w.reach}`,
         fpCost(w) ? `${fpCost(w)} ${w.resource || 'FP'}` : '',
+        ...(Array.isArray(w.uses) ? w.uses : []).map(u => `uses ${u.cost} ${u.resource}`),
+        w.hits === 'auto' && !w.ability ? 'always hits' : '',
         fxOf(w) === 'damage' && !w.damage ? 'no damage linked' : '',
         ...hbText(w),
     ].filter(Boolean);

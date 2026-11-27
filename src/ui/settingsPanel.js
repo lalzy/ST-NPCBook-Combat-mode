@@ -1,5 +1,6 @@
 import { mountRulesTemplates, isTemplateStore, storeFromNamed } from './rulesTemplates.js';
 import { DEFAULT_RULES } from '../core/constants.js';
+import { GENERIC_RULES } from '../core/generic.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeRules, fillRules } from '../core/rules.js';
 import { formulaError } from '../core/formula.js';
@@ -11,7 +12,8 @@ import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system } from '../engine/system.js';
 import { ctx } from '../core/context.js';
 
-const BUILT_INS = [{ id: 'builtin:generic', name: 'Generic (no book data)', rules: DEFAULT_RULES }];
+// Generic (default) goes with the character sheet's and Roll Dice's Generic (default); the empty pack keeps its old id
+const BUILT_INS = [{ id: 'builtin:generic-default', name: 'Generic (default)', rules: GENERIC_RULES }, { id: 'builtin:generic', name: 'None (no rules)', rules: DEFAULT_RULES }];
 
 /** Rules templates in the shared shape. Older settings ({ [name]: rules }) are moved over once and kept as rulesTemplatesLegacy. */
 function templateStore() {

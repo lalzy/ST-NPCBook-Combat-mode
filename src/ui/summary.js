@@ -3,7 +3,9 @@ export function buildSummary(st) {
     const lines = [`[Combat result · ${st.title} · ${st.round} round${st.round === 1 ? '' : 's'}]`];
     for (const c of st.combatants) {
         const state = c.status === 'ok' ? 'standing' : c.status;
-        lines.push(`${c.name}${c.id !== c.name.toLowerCase() ? ` (${c.id})` : ''}: ${state}, HP ${c.hp}/${c.maxHp}`);
+        // ammo and item charges used up in the fight, so the sheet's inventory can be brought up to date
+        const used = (c.pools || []).filter(p => p.kind && p.max > 0 && p.cur < p.max).map(p => `${p.name} ${p.cur} left (used ${p.max - p.cur})`);
+        lines.push(`${c.name}${c.id !== c.name.toLowerCase() ? ` (${c.id})` : ''}: ${state}, HP ${c.hp}/${c.maxHp}${used.length ? ` · ${used.join(', ')}` : ''}`);
     }
     const f = st.finale?.status === 'done' ? st.finale : null;
     if (f?.narration) lines.push(`How it ended: ${f.narration}`);
