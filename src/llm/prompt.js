@@ -3,7 +3,7 @@ import { packOf } from '../engine/system.js';
 import { defenseNumber } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
 import { allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon } from '../engine/lookup.js';
-import { conditions, conditionText, aimOf, fxOf } from '../engine/effects.js';
+import { conditions, conditionText, liveConditionTexts, aimOf, fxOf } from '../engine/effects.js';
 import { locationsOn, locationList } from '../engine/locations.js';
 import { macroSummary } from '../engine/homebrew.js';
 import { effectiveWeapon, activeSituations } from '../engine/abilityRules.js';
@@ -67,7 +67,8 @@ export function buildPrompt(st) {
         const abilities = abilitiesOnly(c);
         if (weapons.length) L.push(`  weapons: ${weapons.map(describeWeapon).join('; ')}`);
         if (abilities.length) L.push(`  abilities: ${abilities.map(describeWeapon).join('; ')}`);
-        if (conditions(c).length) L.push(`  conditions: ${conditions(c).map(conditionText).join(', ')}`);
+        const conds = [...conditions(c).map(conditionText), ...liveConditionTexts(c)];
+        if (conds.length) L.push(`  conditions: ${conds.join(', ')}`);
         if (macroSummary(c)) L.push(`  home-brew: ${macroSummary(c)}`);
         if ((c.disarmed || []).length) L.push(`  dropped: ${c.disarmed.map(x => x.weapon.name).join(', ')}`);
         if (heldOn(st.rules)) L.push(`  in hand: ${(c.held || []).join(', ') || 'nothing'} (other weapons need "ready" first, which takes the action)`);

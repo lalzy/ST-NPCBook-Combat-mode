@@ -5,7 +5,7 @@
  *   rules.situations    [{ name, text, on, mods, only, blocks, cost }]: weather, mana level… switched on for a fight
  */
 import { evalFormula, formulaVars } from '../core/formula.js';
-import { attackKeywords, onlyMatches } from './homebrew.js';
+import { attackKeywords, onlyMatches, levelOf } from './homebrew.js';
 
 const num = (f, vars, d) => { const v = evalFormula(f, vars); return v === null ? d : v; };
 const matches = (list, w) => !list?.length || list.some(k => attackKeywords(w).includes(` ${k} `));
@@ -37,7 +37,7 @@ export function blockedBy(st, w) {
 export function scaleMax(w, actor = null) {
     const S = w?.hb?.scale;
     if (!S) return 0;
-    return Math.max(0, Math.floor(num(S.max, { ...formulaVars(actor), LEVEL: Number(w.skill) || 0, COST: Number(w.cost) || 0 }, 0)));
+    return Math.max(0, Math.floor(num(S.max, { ...formulaVars(actor), LEVEL: levelOf(actor, w), COST: Number(w.cost) || 0 }, 0)));
 }
 
 /**
@@ -47,7 +47,7 @@ export function scaleMax(w, actor = null) {
 export function effectiveWeapon(st, actor, w, power = 0) {
     if (!w || (!w.ability && !w.hb?.scale)) return w;
     const out = { ...w, damage: w.damage ? { ...w.damage } : null };
-    const base = { ...formulaVars(actor), LEVEL: Number(w.skill) || 0 };
+    const base = { ...formulaVars(actor), LEVEL: levelOf(actor, w) };
     let cost = Number(w.cost) || 0;
     let cast = Number(w.castTime) || 0;
     const S = w.hb?.scale;

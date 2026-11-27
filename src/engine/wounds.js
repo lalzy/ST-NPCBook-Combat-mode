@@ -8,7 +8,7 @@
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { check, describeRoll, packOf } from './system.js';
 import { log, active } from './state.js';
-import { addCondition, attrRoll, attrName, stunTarget, disarm, conditions } from './effects.js';
+import { addCondition, attrRoll, attrName, stunTarget, disarm, conditions, condMod, putCondition } from './effects.js';
 import { moveAway, moveToward, dist } from './geometry.js';
 import { attackKeywords } from './homebrew.js';
 import { locationList } from './locations.js';
@@ -43,13 +43,15 @@ export function woundOutcome(st, t, what, why, turns = 1) {
 }
 
 /** One roll that may lead to an outcome: { stat, mod (formula), onFailure, worse: [{ by, then }] }. */
-function woundRoll(st, t, r, vars, why, turns) {
-    const mod = Math.round(num(r.mod, vars, 0));
+function woundRoll(st, t, r, vars, why, turns, hit = null) {
+    // the one rolling resists its injury: its resist modifiers (macro mods.resist, buffs) count, like on any resist roll
+    const mod = Math.round(num(r.mod, vars, 0)) + condMod(t, 'resist', hit);
     const res = check(st, attrRoll(st, t, r.stat) + mod);
     let then = res.success ? (r.onSuccess || 'none') : r.onFailure;
     if (!res.success) for (const w of r.worse || []) if (-res.margin >= w.by) { then = w.then; break; }
     log(st, `${t.id} ${why}: ${attrName(t, r.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(res)}${then !== 'none' ? ` → ${then}` : ''}`);
     if (then !== 'none') woundOutcome(st, t, then, why, turns);
+    if (!res.success && r.condition) putCondition(st, null, t, r.condition, { margin: -res.margin, injury: vars.INJURY });
 }
 
 /** Hands (locations that hold things) of `t` that still work, out of all of them. */
@@ -140,8 +142,8 @@ export function injuryRolls(st, t, injury, loc, w) {
         const vars = { ...formulaVars(t), INJURY: injury };
         if (r.minInjury && injury < num(r.minInjury, vars, Infinity)) continue;
         if (!inLoc(loc, r.locations) || !typeOk(w, r.types)) continue;
-        if (!r.stat) { if (r.onFailure !== 'none') woundOutcome(st, t, r.onFailure, r.name, r.turns); continue; }
-        woundRoll(st, t, r, vars, r.name, r.turns);
+        if (!r.stat) { if (r.onFailure !== 'none') woundOutcome(st, t, r.onFailure, r.name, r.turns); if (r.condition) putCondition(st, null, t, r.condition, { injury }); continue; }
+        woundRoll(st, t, r, vars, r.name, r.turns, w);
     }
 }
 

@@ -6,13 +6,16 @@
  * with no front or back.
  */
 import { evalFormula, formulaVars } from '../core/formula.js';
-import { check, describeRoll } from './system.js';
+import { check, describeRoll, packOf, lastRollOf } from './system.js';
 import { log, byId } from './state.js';
 import { condMod, resists, applyEffect, fxOf } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
-import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod } from './resolve.js';
+import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll } from './resolve.js';
 import { rollDie } from './dice.js';
+import { levelOf } from './homebrew.js';
 import { signed } from '../core/text.js';
+
+const HELPFUL = ['heal', 'fp', 'buff', 'haste'];
 
 export const hasArea = (w) => !!(w?.hb?.area || w?.hb?.frag);
 
@@ -26,12 +29,14 @@ function caught(st, a, pos, radius, hits) {
 }
 
 /** A victim may defend with one of the listed defenses (the best it can use): true when it made it. */
-function areaDefense(st, c, names, w) {
+function areaDefense(st, c, names, w, att = null) {
     if (!names.length) return false;
     const ok = usableDefenses(st, c, w).filter(d => names.some(n => d.name.toLowerCase().includes(n)));
     const d = bestDefense(c, ok);
     if (!d) return false;
-    const r = check(st, d.value + defenseMod(st, c, d, w));
+    // opposed packs: against the placement roll, when there was one
+    const value = d.value + defenseMod(st, c, d, w);
+    const r = att && packOf(st).defense.model === 'opposed' ? opposedRoll(st, value, att, { extra: condMod(c, 'dice', w) }) : check(st, value, { extra: condMod(c, 'dice', w) });
     log(st, `${c.id} ${d.name} against ${w.name}: ${describeRoll(r)}`);
     return r.success;
 }
@@ -40,14 +45,21 @@ function areaDefense(st, c, names, w) {
 export function areaAttack(st, a, t, w, step = {}) {
     const A = w.hb.area || null;
     const F = w.hb.frag || null;
-    const vars = { ...formulaVars(a), N: Number(w.power) || 0, LEVEL: Number(w.skill) || 0 };
+    const vars = { ...formulaVars(a), N: Number(w.power) || 0, LEVEL: levelOf(a, w) };
     const selfCentred = A?.center === 'self';
     let center = selfCentred || !t ? a.pos : t.pos;
     // the roll: at the spot (no defense), or the ability's own roll when it is centred on the user
-    if (!(w.ability && w.hits === 'auto')) {
+    // an ability with a DC isn't rolled by its user (like a one-target one): everyone caught saves against the DC instead
+    const dc = !!(w.ability && hasDc(w));
+    let placed = null; // the margin of the placement roll ({MARGIN} for damage), when there is one
+    let placedRoll = null;
+    if (!(w.ability && (w.hits === 'auto' || dc))) {
         const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (selfCentred || !t ? 0 : rangeMod(st, w, Math.abs(a.pos - t.pos)));
         a.aimed = false; a.aimTurns = 0;
-        const r = check(st, w.skill + bonus);
+        const r = check(st, w.skill + bonus, { extra: condMod(a, 'dice', w) });
+        placed = r.margin;
+        placedRoll = { total: r.total, margin: r.margin, success: r.success };
+        a.lastRoll = lastRollOf(r);
         log(st, `${a.id} ${w.name} → ${selfCentred || !t ? 'around itself' : `${t.id}'s spot`}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
         if (!r.success) {
             const sc = A?.scatter || '';
@@ -68,13 +80,14 @@ export function areaAttack(st, a, t, w, step = {}) {
             const yards = round1(Math.abs(c.pos - center));
             let factor = Math.max(0, num(A.falloff, { ...vars, YARDS: yards, RADIUS: radius }, 1));
             if (!(factor > 0)) { log(st, `${c.id} is too far from the center to be hurt`); continue; }
-            if (A.defenses.length && c.status === 'ok' && areaDefense(st, c, A.defenses, w)) {
+            if (A.defenses.length && c.status === 'ok' && areaDefense(st, c, A.defenses, w, placedRoll)) {
                 if (A.defended !== 'half') continue;
                 factor /= 2;
             }
             if (immune(st, a, c, w)) continue;
-            if (fxOf(w) === 'damage') applyDamage(st, a, c, { ...w, hitLoc: null }, { factor, from });
-            else if (!(w.ability && resists(st, a, c, w, 0))) applyEffect(st, a, c, w, {});
+            if (dc && c !== a && !HELPFUL.includes(fxOf(w))) { saveAbility(st, a, c, { ...w, hitLoc: null }, { factor, from }); continue; }
+            if (fxOf(w) === 'damage') { applyDamage(st, a, c, { ...w, hitLoc: null }, { factor, from, margin: placed }); hitConditions(st, a, c, w, placed || 0); }
+            else if (!(w.ability && resists(st, a, c, w, 0))) { applyEffect(st, a, c, w, {}); hitConditions(st, a, c, w, placed || 0); }
         }
     }
     if (F) fragments(st, a, w, F, center, vars, from);

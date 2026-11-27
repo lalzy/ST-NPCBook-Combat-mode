@@ -29,8 +29,11 @@ export function pairVars(a, t, extra = {}) {
     return { ...out, ...extra };
 }
 
-/** Attribute variables ({A_x}, {T_x}) depend on the sheet: accepted when a formula is checked. */
-const lenient = (vars) => new Proxy(vars, { has: (o, k) => k in o || /^(A|T)_/.test(String(k)), get: (o, k) => (k in o ? o[k] : 1) });
+/**
+ * Attribute variables ({A_x}, {T_x}) depend on the sheet, roll variables ({S_x} symbols, {L_x} result levels) on the
+ * game system pack: accepted when a formula is checked.
+ */
+const lenient = (vars) => new Proxy(vars, { has: (o, k) => k in o || /^(A|T|S|L)_/.test(String(k)), get: (o, k) => (k in o ? o[k] : 1) });
 
 /** Problem with a formula ('' when it is fine). An empty formula is fine (it means "off"). */
 export function formulaError(src, extra = []) {

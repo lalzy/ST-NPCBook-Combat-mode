@@ -16,6 +16,16 @@ const BULLET = /^\s*(?:[-*•]|\d+[.)]|\d+\s+(?=[a-z]))\s*/i;
 
 // ── vocabulary ─────────────────────────────────────────────────────────
 
+/** Every combatant's weapon and ability names, for telling an action word apart from a word inside a name. */
+function weaponNames(st) {
+    const seen = new Map();
+    for (const c of st.combatants || []) for (const w of c.weapons || []) {
+        const k = String(w.name || '').toLowerCase().trim();
+        if (k.length > 2 && !seen.has(k)) seen.set(k, { re: nameRx(k), ability: !!w.ability });
+    }
+    return [...seen.values()];
+}
+
 function actionVocab(rules) {
     const list = [];
     for (const a of rules.actions || []) list.push({ id: a.id, words: [a.id, a.id.replace(/_/g, ' '), ...a.aliases] });
@@ -41,6 +51,56 @@ function findActions(lc, vocab) {
         out.push(h);
     }
     return out;
+}
+
+/**
+ * The weapon or ability of `list` best named in lowercase text: a full name written there (longest first), else the one
+ * sharing the most words with it. List order only breaks ties.
+ */
+function weaponInText(list, lc) {
+    const words = (s) => String(s).toLowerCase().split(/[^a-z0-9]+/).filter(t => t.length > 2);
+    const full = list.filter(w => nameRx(w.name).test(lc)).sort((x, y) => y.name.length - x.name.length);
+    if (full.length) return full[0];
+    let best = null, score = 0;
+    for (const w of list) {
+        const t = words(w.name);
+        const hit = t.filter(x => new RegExp(`(?<![a-z])${rx(x)}`).test(lc)).length;
+        const s = hit ? hit * 100 - (t.length - hit) : 0;
+        if (s > score) { best = w; score = s; }
+    }
+    return best;
+}
+
+/** A name written as whole words, case ignored, any spacing / punctuation between its words. */
+const nameRx = (name) => new RegExp(`(?<![a-z0-9])${String(name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(rx).join('[^a-z0-9]+')}(?![a-z0-9])`);
+
+/** Where the names of weapons and abilities stand in lowercase text: [{ index, end, ability }], longest first at a spot. */
+function findNames(lc, names) {
+    const hits = [];
+    for (const n of names) {
+        const re = new RegExp(n.re.source, 'g');
+        let m;
+        while ((m = re.exec(lc))) hits.push({ index: m.index, end: m.index + m[0].length, ability: n.ability });
+    }
+    hits.sort((a, b) => a.index - b.index || (b.end - b.index) - (a.end - a.index));
+    const out = [];
+    for (const h of hits) { const last = out[out.length - 1]; if (last && h.index < last.end) continue; out.push(h); }
+    return out;
+}
+
+/**
+ * Action words that are only part of a weapon / ability name ("…bolt", "…strike") don't count as actions.
+ * A word that is the whole name (a custom action whose alias is the name) still counts. With no action word left, a
+ * named ability or weapon is the action itself (cast / attack) at the spot of its name.
+ */
+function actionsOutsideNames(lc, acts, env) {
+    const spans = findNames(lc, env.names || []);
+    if (!spans.length) return acts;
+    const inside = (h) => spans.some(s => h.index >= s.index && h.index + h.len <= s.end && h.len < s.end - s.index);
+    const kept = acts.filter(h => !inside(h));
+    if (kept.length || !acts.length) return kept;
+    const s = spans[0];
+    return [{ id: s.ability ? 'cast' : 'attack', index: s.index, len: 0 }];
 }
 
 function combatantMatchers(st) {
@@ -113,7 +173,7 @@ function parseStep(clause, env, prevActor, structured) {
     const lc = clause.toLowerCase();
     // action words inside a combatant's name don't count ("healer#1", "hexer")
     const names = findCombatants(lc, env.matchers);
-    const acts = findActions(lc, env.vocab).filter(h => !names.some(m => h.index >= m.index && h.index < m.end));
+    const acts = actionsOutsideNames(lc, findActions(lc, env.vocab).filter(h => !names.some(m => h.index >= m.index && h.index < m.end)), env);
     if (!acts.length) return [];
     // one clause may hold several actions: "shoots at Bob and moves closer"
     const cuts = [acts[0]];
@@ -142,10 +202,10 @@ function parsePiece(piece, lc, act, env, prevActor, structured) {
     let target = (others.find(m => m.index > act.index) || others[0])?.id || null;
 
     let weapon = null;
-    const withM = /\bwith\s+(?:it'?s|its|his|her|their|a|an|the|my|our)?\s*([a-z][a-z' -]{0,28}?)(?=\s*(?:$|[,.;!)]|\s(?:and|then|at|to|toward|towards|against|on|before|after|while|→)\b|\s*(?:->|→)))/i.exec(piece);
+    const withM = /\bwith\s+(?:(?:it'?s|its|his|her|their|a|an|the|my|our)\s+)?([a-z][a-z' -]{0,28}?)(?=\s*(?:$|[,.;!)]|\s(?:and|then|at|to|toward|towards|against|on|before|after|while|→)\b|\s*(?:->|→)))/i.exec(piece);
     if (withM) weapon = withM[1].trim();
     if (!weapon && a) {
-        const w = a.weapons.find(w => w.name.toLowerCase().split(/[^a-z0-9]+/).some(t => t.length > 2 && new RegExp(`(?<![a-z])${rx(t)}`).test(lc)));
+        const w = weaponInText(a.weapons, lc);
         if (w) weapon = w.name;
     }
     const isAttack = env.effect(act.id) === 'attack';
@@ -175,7 +235,7 @@ const DEF_WORD = /(?<![a-z])(block|parry|dodge|no defen[cs]e|none|nothing)(?![a-
 function reactionAction(cons, env) {
     const lc = stripMentions(cons, env.matchers);
     const dm = DEF_WORD.exec(lc);
-    const acts = findActions(lc, env.vocab);
+    const acts = actionsOutsideNames(lc, findActions(lc, env.vocab), env);
     if (dm && (!acts.length || dm.index <= acts[0].index)) {
         return { action: /^(no|none|nothing)/.test(dm[1]) ? 'none' : dm[1], arg: cleanArg(lc.slice(dm.index + dm[0].length)) };
     }
@@ -295,6 +355,7 @@ export function parseReply(text, st) {
     const llmSide = st.combatants.filter(c => c.controller === 'llm' && c.status === 'ok' && (!Array.isArray(st.turnIds) || st.next !== 'enemy' || st.turnIds.includes(c.id)));
     const env = {
         vocab: actionVocab(st.rules),
+        names: weaponNames(st),
         matchers: combatantMatchers(st),
         byId: byIdFn,
         llmSide,

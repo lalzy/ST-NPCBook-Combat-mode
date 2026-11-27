@@ -22,7 +22,7 @@ import { evalFormula, formulaError, formulaVars } from '../core/formula.js';
 
 export const MACRO_NAME_RX = /^[a-z][a-z0-9-]*$/;
 const PARAM_RX = /^[A-Za-z_]+$/;
-export const MACRO_MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr', 'all'];
+export const MACRO_MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr', 'dice', 'all'];
 /** A mods key that names one defense (block, parry, dodge…). */
 const DEFENSE_KEY_RX = /^[a-z][a-z0-9_-]*$/;
 
@@ -148,6 +148,12 @@ function attackFields(d, params, at, bad) {
     if (f(d.rof, 'rof')) out.rof = f(d.rof, 'rof');
     if (f(d.recoil, 'recoil')) out.recoil = f(d.recoil, 'recoil');
     if (f(d.acc, 'acc')) out.acc = f(d.acc, 'acc');
+    // damage from the margin the attack won by ({MARGIN}), instead of the rules' damageMargin
+    if (f(d.damageMargin, 'damageMargin')) out.damageMargin = f(d.damageMargin, 'damageMargin');
+    // the resource its damage goes to, instead of HP (a second damage track: the first resource / FP, or one by name)
+    if (str(d.track)) out.track = str(d.track);
+    // rules.conditions put on the target when it hits (and isn't resisted / saved against)
+    if (words(d.condition).length) out.condition = arr(d.condition).map(x => str(x)).filter(Boolean);
     const DL = obj(d.deliver);
     if (DL && str(DL.skill)) out.deliver = { skill: str(DL.skill), use: DL.use === 'melee' ? 'melee' : 'ranged', turns: Math.max(0, Math.floor(Number(DL.turns) || 0)), defenses: words(DL.defenses) };
     const SC = obj(d.scale);
@@ -237,11 +243,16 @@ function subst(f, values, def) {
         return `(${n})`;
     });
 }
-/** Every formula in an attack-fields object, params put in. */
-function substFields(o, values, def) {
-    if (typeof o === 'string') return subst(o, values, def);
-    if (Array.isArray(o)) return o.map(x => substFields(x, values, def));
-    if (o && typeof o === 'object') return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, substFields(v, values, def)]));
+/** Attack fields that hold names or words, not formulas: params are put in as the text written in the macro. */
+const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat']);
+/** Formula fields with those same names, by their parent field ("frag.skill", "frag.hits" are formulas). */
+const FORMULA_IN = { frag: new Set(['skill', 'hits']) };
+/** Every formula in an attack-fields object, params put in (as numbers); text fields get the params' text. */
+function substFields(o, values, def, key = '', parent = '') {
+    const text = TEXT_FIELDS.has(key) && !FORMULA_IN[parent]?.has(key);
+    if (typeof o === 'string') return text ? fill(o, values) : subst(o, values, def);
+    if (Array.isArray(o)) return o.map(x => substFields(x, values, def, key, parent));
+    if (o && typeof o === 'object') return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, substFields(v, values, def, k, key)]));
     return o;
 }
 
@@ -367,6 +378,17 @@ export function macroMod(c, stat, w = null) {
     for (const x of c?.homebrew?.scoped || []) if (w && onlyMatches(x.only, w)) v += modOf(x.mods, stat);
     for (const x of c?.situations || []) if (onlyMatches(x.only, w)) v += modOf(x.mods, stat);
     v += modOf(c?.fatigue?.mods, stat); // low-FP effects (rules.fatigue)
+    return v;
+}
+
+/**
+ * The level of ability / attack `w` of `c` as formulas see it ({LEVEL}): its sheet value plus the always-on macro
+ * `mods.skill` (and `all`) that apply to it. Passing conditions, situations and fatigue are left out.
+ */
+export function levelOf(c, w) {
+    let v = Number(w?.skill) || 0;
+    v += modOf(c?.homebrew?.mods, 'skill');
+    for (const x of c?.homebrew?.scoped || []) if (w && onlyMatches(x.only, w)) v += modOf(x.mods, 'skill');
     return v;
 }
 

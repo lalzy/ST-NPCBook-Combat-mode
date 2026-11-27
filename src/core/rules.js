@@ -42,7 +42,7 @@ function formulaOr(v, d, emptyOk, extra = []) {
     return formulaError(s, extra) ? d : s;
 }
 
-const MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr'];
+const MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr', 'dice'];
 /** What a maneuver does to the one who does it / its target (see DEFAULT_RULES.actions). */
 function modsOf(m) {
     if (!m || typeof m !== 'object') return null;
@@ -138,6 +138,34 @@ function bodyOf(H0) {
 }
 
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+
+/** Formula variables in condition formulas: the one who has it ({HP}, {A_x}…), the one who put it on as {T_…}, {MARGIN}. */
+const COND_VARS = ['MARGIN', 'INJURY'];
+/**
+ * A user-defined condition (rules.conditions): { name, mods, noActions, noDefense, stuck, turns, stacks, recover, while, text }.
+ * mods: stat → formula · turns: how long (0 = until it is shaken off, or the fight ends) · stacks: true = one per source
+ * recover: { stat, mod, dc }: a roll at the end of each of its turns ends it · while: formula, the condition is on by itself
+ * whenever it is true (its mods then follow the formula live, e.g. a penalty that grows with lost HP).
+ */
+function conditionOf(x) {
+    const R = x.recover && typeof x.recover === 'object' && String(x.recover.stat || '').trim() ? x.recover : null;
+    const mods = {};
+    for (const [k, v] of Object.entries(x.mods && typeof x.mods === 'object' ? x.mods : {})) {
+        const key = String(k).trim().toLowerCase();
+        if (!/^[a-z][a-z0-9_-]*$/.test(key)) continue;
+        const f = formulaOr(v, '', true, COND_VARS); if (f) mods[key] = f;
+    }
+    return {
+        name: String(x.name).trim(),
+        text: String(x.text || '').trim(),
+        mods,
+        noActions: x.noActions === true, noDefense: x.noDefense === true, stuck: x.stuck === true,
+        turns: Math.max(0, Math.floor(numOr(x.turns, 1))),
+        stacks: x.stacks === true,
+        recover: R ? { stat: String(R.stat).trim(), mod: formulaOr(R.mod, '', true, COND_VARS), dc: formulaOr(R.dc, '', true, COND_VARS) } : null,
+        while: formulaOr(x.while, '', true),
+    };
+}
 const count = (v, d) => Math.max(1, Math.floor(numOr(v, d)));
 
 /** One low-HP roll (see DEFAULT_RULES.hpRolls). */
@@ -175,7 +203,8 @@ export function normalizeRules(r) {
     out.deathAtHp = formulaOr(src.deathAtHp, DEFAULT_RULES.deathAtHp, true);
     out.hpRolls = (Array.isArray(src.hpRolls) ? src.hpRolls : []).filter(x => x && typeof x === 'object').map(normalizeHpRoll);
     const ini = src.initiative && typeof src.initiative === 'object' ? src.initiative : {};
-    out.initiative = { mode: ['side', 'stat', 'roll'].includes(ini.mode) ? ini.mode : 'side', stat: String(ini.stat || '').trim() };
+    // ties: 'side' (the player's side first, the default) · 'roll' (a die roll-off) · 'order' (the order they were added in)
+    out.initiative = { mode: ['side', 'stat', 'roll'].includes(ini.mode) ? ini.mode : 'side', stat: String(ini.stat || '').trim(), ties: oneOf(ini.ties, ['side', 'roll', 'order'], 'side') };
     out.hitLocations = bodyOf(src.hitLocations);
     const B = src.bodies && typeof src.bodies === 'object' && !Array.isArray(src.bodies) ? src.bodies : {};
     out.bodies = Object.fromEntries(Object.entries(B).filter(([k, v]) => String(k).trim() && v && typeof v === 'object').map(([k, v]) => [String(k).trim().toLowerCase(), bodyOf(v)]));
@@ -192,6 +221,7 @@ export function normalizeRules(r) {
         onSuccess: oneOf(x.onSuccess, WOUND_OUTCOMES, 'none'),
         turns: Math.max(1, Math.floor(numOr(x.turns, 1))),
         worse: list(x.worse).filter(w => Number.isFinite(Number(w.by))).map(w => ({ by: Number(w.by), then: oneOf(w.then, WOUND_OUTCOMES, 'none') })).sort((a, b) => b.by - a.by),
+        condition: String(x.condition || '').trim(), // a rules.conditions name put on when the roll fails (or always, with no stat)
     })).filter(x => x.minInjury !== '' || x.locations.length || x.types.length);
     const BL = src.bleeding && typeof src.bleeding === 'object' ? src.bleeding : {};
     out.bleeding = {
@@ -227,6 +257,8 @@ export function normalizeRules(r) {
     const RF = src.rapidFire && typeof src.rapidFire === 'object' ? src.rapidFire : {};
     out.rapidFire = { bonus: fv(RF.bonus), hits: fv(RF.hits), dodged: fv(RF.dodged) };
     out.armorDivisors = src.armorDivisors === true;
+    // added to the damage of every hit, from how much the attack won by ({MARGIN}); '' = off
+    out.damageMargin = fv(src.damageMargin);
     out.situations = list(src.situations).filter(x => String(x.name || '').trim()).map(x => ({
         name: String(x.name).trim(), text: String(x.text || '').trim(), on: x.on === true,
         mods: modsMap(x.mods), only: words(x.only), blocks: words(x.blocks), cost: formulaOr(x.cost, '', true, ['COST']),
@@ -254,6 +286,7 @@ export function normalizeRules(r) {
             aliases: (Array.isArray(a.aliases) ? a.aliases : []).map(x => String(x).toLowerCase().trim()).filter(Boolean),
             ...(a.effect === 'maneuver' ? maneuverOf(a) : {}),
         }));
+    out.conditions = list(src.conditions).filter(x => String(x.name || '').trim()).map(conditionOf);
     out.macros = normalizeMacroDefs(src.macros);
     return out;
 }

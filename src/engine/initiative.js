@@ -7,8 +7,8 @@
  * The order is played in turns: each turn is the next run of combatants with the same controller
  * (you or the LLM), so st.turnIds names who may act now and st.next says who plans it.
  */
-import { rollDice, sum } from './dice.js';
-import { packOf, isOver } from './system.js';
+import { rollDice, rollDie, sum } from './dice.js';
+import { packOf, isOver, check, describeRoll, extendedDice, diceLabel } from './system.js';
 import { log, active } from './state.js';
 import { attrValue, attrRoll, attrName } from './effects.js';
 import { turnHpRolls } from './dying.js';
@@ -35,7 +35,12 @@ export function setupInitiative(st, ambush = '') {
     const parts = [];
     for (const c of st.combatants) {
         const v = statOf(st, c, stat);
-        if (mode === 'roll') {
+        if (mode === 'roll' && extendedDice(p)) {
+            // custom faces / pools: the pack's own roll, its total is the score
+            const r = check(st, isOver(st) ? v.roll : v.score);
+            scores[c.id] = r.total;
+            parts.push(`${c.id} ${describeRoll(r).replace(/ vs .*$/, '')}`);
+        } else if (mode === 'roll') {
             const dice = rollDice(p.dice.count, p.dice.die);
             const add = isOver(st) ? v.roll : v.score;
             scores[c.id] = sum(dice) + add;
@@ -46,10 +51,15 @@ export function setupInitiative(st, ambush = '') {
         }
         c.initiative = scores[c.id];
     }
+    // ties: the higher stat, then the rules' tie-break (initiative.ties)
+    const ties = st.rules.initiative.ties || 'side';
+    const rolloff = {};
+    if (ties === 'roll') for (const c of st.combatants) rolloff[c.id] = rollDie(1000);
+    const tieBreak = (a, b) => (ties === 'roll' ? rolloff[b.id] - rolloff[a.id] : ties === 'order' ? 0 : (a.side === 'player' ? 0 : 1) - (b.side === 'player' ? 0 : 1));
     const order = [...st.combatants].sort((a, b) => (scores[b.id] - scores[a.id])
         || (statOf(st, b, stat).score - statOf(st, a, stat).score)
-        || ((a.side === 'player' ? 0 : 1) - (b.side === 'player' ? 0 : 1))).map(c => c.id);
-    const label = mode === 'roll' ? `${p.dice.count}d${p.dice.die}${stat ? ` + ${stat}` : ''}` : stat || 'order';
+        || tieBreak(a, b)).map(c => c.id);
+    const label = mode === 'roll' ? `${diceLabel(p)}${stat ? ` + ${stat}` : ''}` : stat || 'order';
     log(st, `Initiative (${label}): ${parts.join(', ')}`);
     const ambushers = ambush ? order.filter(id => st.combatants.find(c => c.id === id)?.side === ambush) : [];
     if (ambushers.length) log(st, `Ambush: ${ambushers.join(', ')} act${ambushers.length === 1 ? 's' : ''} first`);

@@ -9,7 +9,7 @@ import { esc } from '../core/text.js';
 import { DEFAULT_SYSTEM_PROMPT } from '../llm/prompt.js';
 import { updateTagInstruction } from './startDetection.js';
 import { bestiarySettingChanged } from '../bestiary/npcbook.js';
-import { system } from '../engine/system.js';
+import { system, diceLabel } from '../engine/system.js';
 import { ctx } from '../core/context.js';
 
 // Generic (default) goes with the character sheet's and Roll Dice's Generic (default)
@@ -105,7 +105,7 @@ export function mountSettingsPanel() {
         sel.innerHTML = `<option value="">Roll Dice default (${esc(def?.name || '?')})</option>`
             + sys.list().map(p => `<option value="${esc(p.id)}"${p.id === chosen ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
         const p = sys.active();
-        $('gc_pack_info').textContent = `${p.name}: ${p.test === 'under' ? `${p.dice.count}d${p.dice.die}, roll at or under the ${p.labels.value}` : `${p.dice.count}d${p.dice.die} + ${p.labels.value}, meet or beat the ${p.labels.target}`}; ${p.defense.model === 'active' ? 'the defender rolls to defend' : `attacks must reach the target's ${p.defense.passiveName}`}; armor ${p.armor === 'reduce' ? 'reduces damage' : `adds to ${p.defense.passiveName}`}.`;
+        $('gc_pack_info').textContent = `${p.name}: ${p.dice.pool || p.dice.kinds ? `${diceLabel(p)}, meet or beat the ${p.labels.target}` : p.test === 'under' ? `${diceLabel(p)}, roll at or under the ${p.labels.value}` : `${diceLabel(p)} + ${p.labels.value}, meet or beat the ${p.labels.target}`}; ${p.defense.model === 'active' ? 'the defender rolls to defend' : p.defense.model === 'opposed' ? "the defender's roll is compared with the attack's" : `attacks must reach the target's ${p.defense.passiveName}`}; armor ${p.armor === 'reduce' ? 'reduces damage' : `adds to ${p.defense.passiveName}`}.`;
     };
     $('gc_pack').addEventListener('change', (e) => { system()?.setChatPack(e.target.value); fillPacks(); });
     document.addEventListener('rolldice:pack', fillPacks);

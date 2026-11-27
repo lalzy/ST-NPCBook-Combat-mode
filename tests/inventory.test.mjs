@@ -77,7 +77,7 @@ test('Generic (default) combat rules: the default for new installs, and they rea
     const r = normalizeRules(fillRules(GENERIC_RULES));
     assert.equal(r.name, 'Generic (default)');
     assert.equal(r.deathAtHp, '-{HPMAX}');
-    assert.deepEqual(r.initiative, { mode: 'stat', stat: 'Speed' });
+    assert.deepEqual(r.initiative, { mode: 'stat', stat: 'Speed', ties: 'side' });
     assert.equal(r.hitLocations.armor, 'location');
     assert.deepEqual(r.hitLocations.list.map(l => l.name), ['head', 'shoulders', 'torso', 'arms', 'hands', 'legs', 'feet']);
     assert.equal(r.castBreak.mod, '-{INJURY}');

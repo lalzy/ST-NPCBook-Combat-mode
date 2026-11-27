@@ -19,15 +19,33 @@ export function allActionIds(rules) {
 
 const tokens = (s) => norm(s).split(' ').filter(t => t.length > 2);
 
-/** Fuzzy name lookup: exact, contains, then shared word. */
-function fuzzy(list, name, key = 'name') {
-    if (!name) return null;
+/** Whole-word containment: every word of `small` appears, in order and next to each other, in `big` (both normed). */
+const holds = (big, small) => !!small && (` ${big} `).includes(` ${small} `);
+
+/**
+ * Name lookup, case ignored, best match first:
+ * exact name → a name written whole inside the asked text (longest name wins) → the asked text written whole inside a name
+ * (shortest name wins) → plain substring either way → the most shared words (fewest extra words breaks a tie).
+ * List order only breaks ties of equal quality.
+ */
+export function fuzzy(list, name, key = 'name') {
+    if (!name || !Array.isArray(list) || !list.length) return null;
     const n = norm(name);
     if (!n) return null;
-    return list.find(x => norm(x[key]) === n)
-        || list.find(x => norm(x[key]).includes(n) || n.includes(norm(x[key])))
-        || list.find(x => tokens(x[key]).some(t => tokens(n).includes(t)))
-        || null;
+    const named = list.map((x, i) => ({ x, i, k: norm(x?.[key]) })).filter(e => e.k);
+    const best = (arr, score) => arr.length ? arr.map(e => ({ e, s: score(e) })).sort((a, b) => b.s - a.s || a.e.i - b.e.i)[0].e.x : null;
+    const exact = named.find(e => e.k === n);
+    if (exact) return exact.x;
+    const inAsked = named.filter(e => holds(n, e.k));
+    if (inAsked.length) return best(inAsked, e => e.k.length);
+    const inName = named.filter(e => holds(e.k, n));
+    if (inName.length) return best(inName, e => -e.k.length);
+    const sub = named.filter(e => e.k.includes(n) || n.includes(e.k));
+    if (sub.length) return best(sub, e => (n.includes(e.k) ? e.k.length : -e.k.length));
+    const want = tokens(n);
+    const shared = named.map(e => ({ ...e, t: tokens(e.k) })).map(e => ({ ...e, hit: e.t.filter(t => want.includes(t)).length })).filter(e => e.hit > 0);
+    if (shared.length) return best(shared, e => e.hit * 100 - (e.t.length - e.hit));
+    return null;
 }
 
 export const findWeapon = (c, name) => fuzzy(c.weapons, name);

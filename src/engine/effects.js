@@ -19,13 +19,13 @@
  */
 import { signed } from '../core/text.js';
 import { rollDice, sum } from './dice.js';
-import { check, describeRoll, packOf, roleOf, statNames, statMod } from './system.js';
+import { check, describeRoll, packOf, roleOf, statNames, statMod, rollVars } from './system.js';
 import { log } from './state.js';
 import { macroMod } from './homebrew.js';
-import { evalFormula, formulaVars } from '../core/formula.js';
+import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 
 export const FX = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'haste', 'poison', 'bleed', 'none'];
-export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'dr', 'move', 'all'];
+export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'dr', 'move', 'dice', 'all'];
 /** Stats that 'all' covers (DR and Move are only changed when named). */
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
 export const STUN_DEFENSE = -2;
@@ -38,23 +38,78 @@ export const defendable = (w) => !w?.ability || w.use !== 'utility';
 // ── conditions ─────────────────────────────────────────────────────────
 
 export const conditions = (c) => (Array.isArray(c?.conditions) ? c.conditions : []);
-export const isStunned = (c) => conditions(c).some(x => x.kind === 'stun' || x.noActions);
+export const isStunned = (c) => conditions(c).some(x => x.kind === 'stun' || x.noActions) || liveFlag(c, 'noActions');
 
 /** Total modifier from conditions for one stat, plus always-on home-brew macro modifiers (mods). */
 export function condMod(c, stat, w = null) {
     let m = macroMod(c, stat, w);
+    // being stunned is one state, however many sources stunned it: its defense modifier counts once (the worst one)
+    const stuns = [];
     for (const x of conditions(c)) {
-        if (x.kind === 'stun') { if (stat === 'defense') m += Number.isFinite(Number(x.defMod)) ? Number(x.defMod) : STUN_DEFENSE; continue; }
+        if (x.kind === 'stun') { if (stat === 'defense') stuns.push(Number.isFinite(Number(x.defMod)) ? Number(x.defMod) : STUN_DEFENSE); continue; }
         if (x.kind === 'haste' || x.kind === 'dot' || x.kind === 'nodefense' || x.kind === 'bleedroll' || x.kind === 'state') { if (x.kind === 'state' && x.mods) m += stateMod(x, stat); continue; }
         if (statsOf(x).includes(stat) || (x.stat === 'all' && ALL_COVERS.includes(stat))) m += Number(x.mod) || 0;
     }
+    if (stuns.length) m += Math.min(...stuns);
+    for (const x of liveConditions(c)) m += stateMod({ mods: liveMods(c, x) }, stat);
     return m;
+}
+
+// ── user-defined conditions (rules.conditions) ─────────────────────────
+
+/** The rules' conditions with a `while` formula that is true for `c` now (c.autoConditions, from buildCombatant). */
+export function liveConditions(c) {
+    const list = Array.isArray(c?.autoConditions) ? c.autoConditions : [];
+    if (!list.length) return [];
+    const v = formulaVars(c);
+    return list.filter(x => x.while && (evalFormula(x.while, v) || 0) !== 0);
+}
+/** A live condition's modifiers for `c` right now (its formulas read with c's current values). */
+function liveMods(c, x) {
+    const v = formulaVars(c);
+    return Object.fromEntries(Object.entries(x.mods || {}).map(([k, f]) => [k, Math.round(evalFormula(f, v) ?? 0)]));
+}
+/** Live conditions of `c` as text for the log / LLM: "wounded: -1 attack, -1 defense". */
+export function liveConditionTexts(c) {
+    return liveConditions(c).map(x => {
+        const bits = [...Object.entries(liveMods(c, x)).filter(([, v]) => v).map(([k, v]) => `${signed(v)} ${k}`), x.noActions && "can't act", x.noDefense && "can't defend", x.stuck && "can't move"].filter(Boolean);
+        return `${x.name}${bits.length ? `: ${bits.join(', ')}` : ''}`;
+    });
+}
+/** A live condition that stops acting / defending / moving. */
+const liveFlag = (c, flag) => liveConditions(c).some(x => x[flag]);
+
+/** A condition of the rules by name (case ignored), or null. */
+export const conditionDef = (st, name) => (st?.rules?.conditions || []).find(x => x.name.toLowerCase() === String(name || '').trim().toLowerCase()) || null;
+
+/**
+ * Put rules condition `name` on `t` (by `by`, from attack / ability `w`; `margin`: how much it won by). Its mods and recover
+ * DC are worked out now: {X} = t's values, {T_X} = the one who put it on, {MARGIN}. Returns the condition or null.
+ */
+export function putCondition(st, by, t, name, { margin = 0, injury = 0 } = {}) {
+    const def = conditionDef(st, name);
+    if (!def) { log(st, `no condition "${name}" in the rules · nothing happens`); return null; }
+    const vars = { ...pairVars(t, by), ...rollVars(st, by?.lastRoll), MARGIN: Number(margin) || 0, INJURY: Number(injury) || 0 };
+    const mods = {};
+    for (const [k, f] of Object.entries(def.mods || {})) { const v = Math.round(evalFormula(f, vars) ?? 0); if (v) mods[k] = v; }
+    const recover = def.recover ? { stat: def.recover.stat, mod: String(Math.round(evalFormula(def.recover.mod, vars) ?? 0)), dc: def.recover.dc ? Math.round(evalFormula(def.recover.dc, vars) ?? 0) : null } : null;
+    const x = addCondition(st, t, {
+        name: def.name, kind: 'state', state: def.name.toLowerCase(), stat: '', mod: 0, mods,
+        noActions: def.noActions || undefined, noDefense: def.noDefense || undefined, stuck: def.stuck || undefined,
+        turns: def.turns || 1, permanent: def.turns === 0 && !recover ? true : undefined, recover: recover || undefined,
+        source: def.stacks ? (by?.id || '') : `condition:${def.name.toLowerCase()}`,
+    });
+    if (def.turns === 0 && recover) x.untilRecovered = true;
+    const bits = [...Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`), def.noActions && "can't act", def.noDefense && "can't defend", def.stuck && "can't move"].filter(Boolean);
+    const how = recover ? `until a ${recover.stat} roll${recover.dc !== null ? ` (DC ${recover.dc})` : ''} at the end of its turn${def.turns ? `, at most ${def.turns} turn${def.turns === 1 ? '' : 's'}` : ''}` : def.turns ? `for ${def.turns} turn${def.turns === 1 ? '' : 's'}` : 'for the rest of the fight';
+    log(st, `${t.id} is ${def.name}${bits.length ? ` (${bits.join(', ')})` : ''} ${how}${def.text ? ` · ${def.text}` : ''}`);
+    return x;
 }
 
 const stateMod = (x, stat) => (Number(x.mods?.[stat]) || 0) + (ALL_COVERS.includes(stat) ? Number(x.mods?.all) || 0 : 0);
 const statsOf = (x) => String(x.stat || '').split(',').map(s => s.trim());
 /** Can `c` defend at all right now? (not when a condition says it can't, e.g. after an all-out attack) */
-export const canDefend = (c) => !conditions(c).some(x => x.kind === 'nodefense' || x.noDefense);
+export const canDefend = (c) => !conditions(c).some(x => x.kind === 'nodefense' || x.noDefense) && !liveFlag(c, 'noDefense');
 
 /** A roll of `stat` was made: conditions that last a number of uses count one down. */
 export function useUp(st, c, stat) {
@@ -79,7 +134,7 @@ export function startOwnTurn(st, c) {
 }
 
 export const effDr = (c, w = null) => Math.max(0, (Number(c.dr) || 0) + condMod(c, 'dr', w));
-export const effMove = (c) => (conditions(c).some(x => x.stuck) ? 0 : Math.max(0, (Number(c.move) || 0) + condMod(c, 'move')));
+export const effMove = (c) => (conditions(c).some(x => x.stuck) || liveFlag(c, 'stuck') ? 0 : Math.max(0, (Number(c.move) || 0) + condMod(c, 'move')));
 
 /** The side whose turn is running now. */
 export const actingSide = (st) => (st.phase === 'player' ? 'player' : 'enemy');
@@ -180,6 +235,16 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             if (!ticks(x)) return true;
             if (x.fresh) { x.fresh = false; return true; }
             if (x.permanent || x.kind === 'bleedroll' || (x.kind === 'state' && x.holder)) return true;
+            // a rules condition shaken off by a roll (conditions[].recover), against its DC when it has one
+            if (x.kind === 'state' && x.recover?.stat) {
+                const mod = Number(x.recover.mod) || 0;
+                const over = packOf(st).test !== 'under';
+                const dc = x.recover.dc;
+                const r = check(st, attrRoll(st, c, x.recover.stat) + mod + condMod(c, 'resist') + (dc !== null && !over ? dc : 0), dc !== null && over ? { dc, vs: 'DC' } : {});
+                log(st, `${c.id} tries to shake off ${x.name}: ${attrName(c, x.recover.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}${r.success ? ` · no longer ${x.name}` : ` · still ${x.name}`}`);
+                if (r.success) return false;
+                if (x.untilRecovered) return true;
+            }
             // a stun that ends on a roll (rules.stun.recover)
             if (x.kind === 'stun' && x.recover?.stat) {
                 const mod = Math.round(evalFormula(x.recover.mod, formulaVars(c)) ?? 0);
@@ -234,7 +299,7 @@ export function attrRoll(st, c, key) {
  */
 export function resists(st, caster, t, w, margin) {
     if (!w.resist || t.id === caster.id || t.side === caster.side) return false;
-    const r = check(st, attrRoll(st, t, w.resist) + condMod(t, 'resist'));
+    const r = check(st, attrRoll(st, t, w.resist) + condMod(t, 'resist'), { extra: condMod(t, 'dice', w) });
     const won = r.success && r.margin >= margin;
     log(st, `${t.id} resists with ${attrName(t, w.resist, packOf(st))}: ${describeRoll(r)} → ${won ? 'resisted' : 'fails to resist'}`);
     return won;
@@ -267,7 +332,8 @@ export function applyEffect(st, a, t, w, { revive } = {}) {
             const max = fx === 'heal' ? t.maxHp : t.maxFp;
             const before = Number(t[key]) || 0;
             t[key] = Math.min(max > 0 ? max : before + r.total, before + r.total);
-            log(st, `${a.id} ${w.name} → ${t.id}: ${r.text} = ${r.dice.join(' + ')}${r.total !== sum(r.dice) ? ` → ${r.total}` : ''} · ${fx === 'heal' ? 'HP' : 'FP'} ${before} → ${t[key]}${max > 0 ? `/${max}` : ''}`);
+            const math = r.dice.length ? `${r.text} = ${r.dice.join(' + ')}${r.total !== sum(r.dice) ? ` → ${r.total}` : ''}` : `${r.total}`; // a flat amount has no dice to show
+            log(st, `${a.id} ${w.name} → ${t.id}: ${math} · ${fx === 'heal' ? 'HP' : 'FP'} ${before} → ${t[key]}${max > 0 ? `/${max}` : ''}`);
             if (fx === 'heal') revive?.(t);
             return true;
         }

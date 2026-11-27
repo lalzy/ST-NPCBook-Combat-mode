@@ -6,7 +6,7 @@ import { opponents, allies, nearestOpponent } from '../../engine/geometry.js';
 import { helpless } from '../../engine/state.js';
 import { isStunned, conditions, conditionText } from '../../engine/effects.js';
 import { INTENTS, EFFECTS, attrRoles, MODES, SIZES, DAMAGE_TYPES, rollOptions, checkTarget, weaponText, capsOf } from '../../engine/narrative.js';
-import { packOf, valueText } from '../../engine/system.js';
+import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
 import { actionsOf, pool, isReady } from '../../engine/lookup.js';
@@ -124,8 +124,8 @@ function freeformView(st, f, actor, ui) {
     const rolls = rollOptions(actor, st).map(o => ({ value: o.name, label: `${o.name} ${valueText(st, o.value)}${o.kind === 'skill' ? '' : ' (attribute)'}` }));
     if (ck.roll && !rolls.some(r => r.value === ck.roll.name)) rolls.unshift({ value: ck.roll.name, label: `${ck.roll.name} ${valueText(st, ck.roll.value)}` });
     const rollLine = pack.test === 'under'
-        ? `Roll ${pack.dice.count}d${pack.dice.die}: ${total} or less`
-        : `Roll ${pack.dice.count}d${pack.dice.die} ${valueText(st, total)}${ck.mode === 'attack' ? ` vs ${t ? `${t.id}'s ` : ''}${pack.defense.model === 'passive' ? pack.defense.passiveName : pack.labels.target}` : ` vs ${pack.labels.target} ${pack.checks.normal}`}`;
+        ? `Roll ${diceLabel(pack)}: ${total} or less`
+        : `Roll ${diceLabel(pack)} ${valueText(st, total)}${ck.mode === 'attack' ? ` vs ${t ? `${t.id}'s ` : ''}${pack.defense.model === 'passive' ? pack.defense.passiveName : pack.labels.target}` : ` vs ${pack.labels.target} ${pack.checks.normal}`}`;
     const sit = ck.mods.filter(m => !m.free);
     const extra = ck.mods.filter(m => m.free);
     const mine = extra.find(m => m.user);

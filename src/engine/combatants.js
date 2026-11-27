@@ -306,6 +306,8 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         if (n === String(c.fpName).toLowerCase() || c.pools.some(x => x.name.toLowerCase() === n)) continue;
         c.pools.push(p);
     }
+    // rules conditions that are on by themselves while their formula is true (conditions[].while)
+    c.autoConditions = structuredClone((rules?.conditions || []).filter(x => x.while));
     c.wounds = {};       // hit location → { injury, state: 'crippled' | 'severed' }
     c.held = startHeld(rules, c);
     return c;

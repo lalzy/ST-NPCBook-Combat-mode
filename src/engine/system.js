@@ -49,7 +49,41 @@ export function packOf(st) {
 }
 
 export const isOver = (st) => packOf(st).test === 'over';
+/** Does the pack roll custom faces, pools, kept dice or mixed kinds (Roll Dice's extended dice)? */
+export const extendedDice = (p) => !!(p?.dice && (p.dice.faces?.length || p.dice.pool || p.dice.keep || p.dice.kinds || p.crit?.mode === 'symbol'));
+const varKey = (k) => String(k).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+/** The symbol names a pack's dice can show (faces, kinds, cancel pairs, the total symbol, symbol criticals). */
+export function packSymbols(p) {
+    const out = new Set();
+    const faces = [...(p?.dice?.faces || []), ...Object.values(p?.dice?.kinds || {}).flatMap(k => k.faces || [])];
+    for (const f of faces) if (f && typeof f === 'object') for (const k of Object.keys(f)) out.add(k);
+    for (const pair of p?.symbols?.cancel || []) pair.forEach(k => out.add(k));
+    if (p?.symbols?.total) out.add(p.symbols.total);
+    if (p?.crit?.mode === 'symbol') [p.crit.success, p.crit.failure].filter(Boolean).forEach(k => out.add(String(k).toLowerCase()));
+    return [...out];
+}
+/**
+ * Formula variables from a roll: {S_<symbol>} = its net count, {L_<level>} = 1 when the roll reached that level
+ * (every symbol and level of the pack is there, 0 when not rolled).
+ */
+export function rollVars(st, r) {
+    const p = packOf(st);
+    const out = {};
+    for (const k of packSymbols(p)) out[`S_${varKey(k)}`] = Number(r?.symbols?.[k]) || 0;
+    for (const l of p.levels || []) out[`L_${varKey(l.name)}`] = r?.level === l.name ? 1 : 0;
+    return out;
+}
+/** What formulas may read of `c`'s last attack / ability roll (symbols and level). */
+export const lastRollOf = (r) => (r ? { symbols: r.symbols || {}, level: r.level || '' } : null);
+
+/** How the pack rolls, in a few words ("3d6", "a pool of d6 sized by the skill"): Roll Dice's own text when it has one. */
+export function diceLabel(p) {
+    try { const t = system()?.diceText?.(p); if (t) return t; } catch { /* older Roll Dice */ }
+    return `${p.dice.count}d${p.dice.die}`;
+}
 export const passive = (st) => packOf(st).defense.model === 'passive';
+/** Defense rolls are compared with the attack's roll (pack defense.model 'opposed'). */
+export const opposed = (st) => packOf(st).defense.model === 'opposed';
 
 /**
  * Roll a check with the fight's pack.
@@ -59,7 +93,10 @@ export const passive = (st) => packOf(st).defense.model === 'passive';
 export function check(st, value, opts = {}) {
     const p = packOf(st);
     const s = needSystem();
-    const r = s.test(p, value, { dc: opts.dc, roll: rollDie });
+    // extra: bonus dice (+n, the best ones count) or penalty dice (−n, the worst count); in a pool, dice added or taken away
+    const extra = Math.trunc(Number(opts.extra) || 0);
+    const r = s.test(p, value, { dc: opts.dc, roll: rollDie, ...(extra ? { extra } : {}) });
+    if (extra) r.extraDice = extra;
     if (r.test === 'over') r.vsLabel = opts.vs || p.labels.target;
     try { r.chance = s.chance(p, value, opts.dc); } catch { /* debug only */ }
     try { hooks.roll?.(r); } catch { /* debug only */ }

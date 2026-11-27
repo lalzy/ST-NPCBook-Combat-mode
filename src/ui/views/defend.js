@@ -15,7 +15,7 @@ export function defendView(st, ui) {
       <h3 class="gc-warn-text">${esc(a?.id)} hits ${esc(t?.id)} with ${esc(p.weapon.name)}. Defend!</h3>
       <p class="gc-muted gc-small">The plan is paused here. The steps after this one run whatever the result.</p>
       <div class="gc-defs">
-        ${usableDefenses(st, t, p.weapon).map(d => { const v = d.value + defenseMod(st, t, d) + (againMod(packOf(st), t, d) || 0); return button('defend', `<b>${esc(d.name)}</b><span>${v} · ${Math.round(chanceOf(st, v) * 100)}%</span>`, { cls: 'gc-def', attrs: `data-name="${esc(d.name)}"` }); }).join('')}
+        ${usableDefenses(st, t, p.weapon).map(d => { const v = d.value + defenseMod(st, t, d) + (againMod(packOf(st), t, d) || 0); return button('defend', `<b>${esc(d.name)}</b><span>${v} · ${Math.round(chanceOf(st, v, p.roll && packOf(st).test === 'over' ? p.roll.total + (packOf(st).defense.ties === 'attacker' ? 1 : 0) : undefined) * 100)}%</span>`, { cls: 'gc-def', attrs: `data-name="${esc(d.name)}"` }); }).join('')}
         ${button('defend', '<b>No defense</b><span>take it</span>', { cls: 'gc-def', attrs: 'data-name=""' })}
       </div>
       <div class="gc-form">
