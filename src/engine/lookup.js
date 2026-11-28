@@ -139,9 +139,14 @@ export function isReady(rules, c, w) {
     return (c.held || []).some(h => sameWeapon(h, w.name) || (!!w.item && norm(h) === norm(w.item)));
 }
 
-/** Counting hands (held.hands > 0): a defense that comes from an item (a parry, a shield's block) needs that item in hand. */
+/**
+ * Counting hands (held.hands > 0): a defense that comes from a weapon (a parry) needs that weapon in hand. Only weapons
+ * are held: a defense from any other item (a shield's block, armor) works without it.
+ */
 export function defenseInHand(rules, c, d) {
     if (!heldOn(rules) || !(Number(rules.held?.hands) > 0) || !d?.item || d.ability) return true;
+    const weapon = (c.weapons || []).some(w => !w.ability && norm(w.item || w.name) === norm(d.item));
+    if (!weapon) return true;
     return (c.held || []).some(h => norm(h) === norm(d.item));
 }
 
@@ -262,7 +267,7 @@ export function describeWeapon(w) {
         w.ability || '',
         w.ability ? fxDesc(w) : '',
         w.ability && aimOf(w) !== 'enemy' ? `on ${aimOf(w)}` : '',
-        w.ability && w.use === 'utility' ? 'no defense' : '',
+        (w.ability && w.use === 'utility') || w.hits === 'direct' ? 'no defense' : '',
         w.resist ? (w.dc !== null && w.dc !== undefined && w.dc !== '' ? `${w.resist} save DC ${w.dc}${w.save === 'half' ? ' (half damage on a save)' : ''}` : `resisted by ${w.resist}`) : '',
         w.ranged ? (w.range >= 1000 ? 'any range' : `range ${w.range}`) : `reach ${w.reach}`,
         fpCost(w) ? `${fpCost(w)} ${w.resource || 'FP'}` : '',
@@ -314,3 +319,26 @@ export const abilitiesOnly = (c) => c.weapons.filter(w => w.ability);
 export function reachText(c, w, t) {
     return `${t.id} is ${dist(c, t)} yd away, ${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}`;
 }
+
+// ── resources shown counting up (rules.countUp) ────────────────────────
+
+/** Is resource `name` shown counting up (rules.countUp: what was used, e.g. Fatigue gained) rather than what is left? */
+export function countsUp(rules, name, c = null) {
+    const list = (rules?.countUp || []).map(x => String(x).toLowerCase());
+    const n = String(name || '').toLowerCase();
+    if (!list.length || !n) return false;
+    // "FP" in the list stands for the first resource, whatever the sheet calls it
+    return list.includes(n) || (list.includes('fp') && !!c && n === String(c.fpName || 'FP').toLowerCase());
+}
+/** What a resource shows: what is left ("FP 9/15"), or what was used ("Fatigue 6/15") when it counts up. */
+export function shownValue(rules, name, cur, max, c = null) {
+    return countsUp(rules, name, c) ? (Number(max) || 0) - (Number(cur) || 0) : Number(cur) || 0;
+}
+/** "Fatigue 6/15" — a resource as the rules show it. */
+export function poolText(rules, name, cur, max, c = null) {
+    return `${name} ${shownValue(rules, name, cur, max, c)}${Number(max) > 0 ? `/${max}` : ''}`;
+}
+/** The first resource of `c` as shown: "FP 9/15" / "Fatigue 6/15". */
+export const fpText = (rules, c) => poolText(rules, c.fpName || 'FP', c.fp, c.maxFp, c);
+/** The verb for paying from it: "spends" (what is left goes down) or "gains" (it counts up). */
+export const payVerb = (rules, name, c = null) => (countsUp(rules, name, c) ? 'gains' : 'spends');

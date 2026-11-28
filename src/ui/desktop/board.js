@@ -7,6 +7,7 @@
  * Each column scrolls on its own, so any number of PCs, allies and enemies fit without pushing the turn
  * controls off screen. Narrower windows (laptops, tablets) put the transcript under the turn panel.
  */
+import { poolText, fpText, shownValue, countsUp } from '../../engine/lookup.js';
 import { esc } from '../../core/text.js';
 import { options, button, icon } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';
@@ -80,7 +81,7 @@ function unitCard(st, c, pick) {
         ...hpRollText(c),
         near ? `${dist(c, near)} yd to ${esc(near.id)}` : '',
         `Move ${effMove(c)}`, `DR ${effDr(c)}`,
-        ...(c.pools || []).filter(p => p.max > 0).map(p => `${esc(p.name)} ${p.cur}/${p.max}`),
+        ...(c.pools || []).filter(p => p.max > 0).map(p => esc(poolText(st.rules, p.name, p.cur, p.max, c))),
         (c.disarmed || []).length ? `dropped: ${esc(c.disarmed.map(x => x.weapon.name).join(', '))}` : '',
         (c.held || []).length ? `in hand: ${esc(c.held.join(', '))}` : '',
         c.charging ? `casting ${esc(c.charging.weapon)} (${c.charging.done})` : '',
@@ -98,7 +99,7 @@ function unitCard(st, c, pick) {
         <div class="gc-dk-hpline"><div class="gc-hpbar"><div style="width:${pct}%"></div></div><span class="gc-dk-hpnum">${c.hp}/${c.maxHp}</span></div>
         <div class="gc-dk-fields">
           <label>HP<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="hp" value="${c.hp}"></label>
-          ${c.maxFp > 0 ? `<label title="max ${c.maxFp}">${esc(c.fpName || 'FP')}<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="fp" value="${c.fp}"></label>` : ''}
+          ${c.maxFp > 0 ? `<label title="max ${c.maxFp}${countsUp(st.rules, c.fpName || 'FP', c) ? ' (counts up)' : ''}">${esc(c.fpName || 'FP')}<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="fp" value="${shownValue(st.rules, c.fpName || 'FP', c.fp, c.maxFp, c)}"></label>` : ''}
           <label>Pos<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="pos" value="${c.pos}"></label>
           <select class="text_pole" data-roster="${id}" data-f="status" aria-label="Status of ${id}">${options(STATUSES, c.status)}</select>${c.posture ? `<select class="text_pole" data-roster="${id}" data-f="posture" aria-label="Posture of ${id}" title="${esc(postureText(c))}">${options((st.rules.postures?.list || []).map(x => x.name), c.posture.name)}</select>` : ''}
         </div>

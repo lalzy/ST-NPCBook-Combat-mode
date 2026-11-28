@@ -2,7 +2,7 @@ import { norm, firstNumber } from '../core/text.js';
 import { ROLES, statNames } from './system.js';
 import { startHeld, weaponKey } from './lookup.js';
 import { combatantMacros, attackFieldsFor, isRow, macroArgs } from './homebrew.js';
-import { formulaVars } from '../core/formula.js';
+import { formulaVars, evalFormula } from '../core/formula.js';
 import { startPosture } from './posture.js';
 import { startInHand } from './held.js';
 
@@ -136,8 +136,8 @@ function attackOption(r, dmg, rules) {
     // mixed pools (pack dice.kinds): the row's own dice counts ({ ability: 2, proficiency: 1 }) and variables ({ SKILL: 2 })
     if (r.pool && typeof r.pool === 'object') w.pool = { ...r.pool };
     if (r.poolVars && typeof r.poolVars === 'object') w.poolVars = { ...r.poolVars };
-    // an item attack set to always hit: no roll, no defense
-    if (!r.ability && r.hits === 'auto') w.hits = 'auto';
+    // an item attack set to always hit (no roll, no defense), or to hit direct (rolled, but no defense)
+    if (!r.ability && ['auto', 'direct'].includes(r.hits)) w.hits = r.hits;
     // what one item attack uses up: its ammo (an inventory item, e.g. arrows) and resource pools (Consumes blocks)
     if (!r.ability) {
         const uses = [
@@ -160,9 +160,10 @@ function attackOption(r, dmg, rules) {
     if (sh) { w.shots = sh.shots; w.reload = sh.reload; w.loaded = sh.shots; }
     if (r.ability) {
         w.ability = String(r.ability);
-        // turns to cast (2+: concentrate, it goes off on the last) · hits 'auto': no roll, no defense, no resistance
+        // turns to cast (2+: concentrate, it goes off on the last) · hits 'auto': no roll, no defense, no resistance;
+        // 'direct': rolled, no defense
         w.castTime = Math.max(0, Math.floor(Number(r.castTime) || 0));
-        w.hits = r.hits === 'auto' ? 'auto' : 'roll';
+        w.hits = ['auto', 'direct'].includes(r.hits) ? r.hits : 'roll';
         w.cost = Math.max(0, Number(r.cost) || 0);
         // what it does; when the source leaves it out: ranged/melee damage
         w.use = ['ranged', 'melee', 'utility'].includes(r.use) ? r.use : (ranged ? 'ranged' : 'melee');
@@ -294,9 +295,17 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         posture: startPosture(rules, opts.posture, ch.posture),
         ...sheet,
     };
+    // rules.attrDefaults: a stat its sheet doesn't have (a creature without a sheet's Limb Health) is worked out here
+    for (const [k, f] of Object.entries(rules?.attrDefaults || {})) {
+        if (Object.keys(c.attrs || {}).some(x => x.toLowerCase() === k.toLowerCase())) continue;
+        const v = evalFormula(f, formulaVars(c));
+        if (v !== null) c.attrs = { ...(c.attrs || {}), [k]: Math.floor(v) };
+    }
     // attack fields of home-brew macros (area, push, scale…) on the attacks they are written on
     const same = (from, name) => { const a = weaponKey(from), b = weaponKey(name); return !!a && !!b && (a === b || b.startsWith(a) || a.startsWith(b)); };
     for (const w of c.weapons) { const hb = attackFieldsFor(homebrew, w, same); if (Object.keys(hb).length) w.hb = hb; }
+    // reach effects: yards added to a melee attack's reach
+    for (const w of c.weapons.filter(x => x.hb?.reachBonus && !x.ranged)) { const n = Math.floor(evalFormula(w.hb.reachBonus, formulaVars(c)) ?? 0); if (n > 0) w.reach = (Number(w.reach) || 1) + n; }
     // an attack's keywords (homebrew `only`, immunities, situations…): the effects and {{macros}} written on it, on its
     // ability or on its item. Never its name or notes words.
     for (const w of c.weapons) {

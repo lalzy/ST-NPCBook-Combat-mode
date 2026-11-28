@@ -14,6 +14,7 @@
  * On a combatant: c.usedBy = { kind: n } this turn (n may go below 0 when it was given more), c.used = the total.
  */
 import { actionsOf, heldOn, allActionIds, effectOf } from './lookup.js';
+import { condMod } from './effects.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
@@ -76,7 +77,8 @@ export function stepCost(rules, eff) {
 export function capacity(rules, c) {
     const E = economyOf(rules);
     const extra = Math.max(0, actionsOf(c) - 1);
-    return Object.fromEntries(E.kinds.map(k => [k.name, (Number(k.per) || 0) + (k.name === (E.extra || E.kinds[0].name) ? extra : 0)]));
+    // condition / effect modifiers `actions_<kind>` (e.g. "actions_minor": "-1": a fumble costs next turn's minor action)
+    return Object.fromEntries(E.kinds.map(k => [k.name, Math.max(0, (Number(k.per) || 0) + (k.name === (E.extra || E.kinds[0].name) ? extra : 0) + condMod(c, `actions_${k.name}`))]));
 }
 
 const usedOf = (c) => (c.usedBy && typeof c.usedBy === 'object' ? c.usedBy : {});

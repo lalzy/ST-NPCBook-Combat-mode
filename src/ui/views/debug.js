@@ -3,7 +3,7 @@ import { debugOn, lastDebugEntry, debugEntries, rollLog, rollStats, chance } fro
 import { condMod, conditions, conditionText, liveConditionTexts, attrValue, attrName, effDr, effMove } from '../../engine/effects.js';
 import { packOf, chanceOf, valueText, ROLES, diceLabel } from '../../engine/system.js';
 import { defenseNumber } from '../../engine/resolve.js';
-import { describeWeapon } from '../../engine/lookup.js';
+import { describeWeapon, fpText, countsUp } from '../../engine/lookup.js';
 import { button, icon } from '../html.js';
 
 /** Best guesses at why a call failed, from the captured traffic. */
@@ -125,7 +125,7 @@ function sheetsBlock(st) {
         const dmod = condMod(c, 'defense');
         const lines = [
             `${c.id} (${c.name}) · side ${c.side}${c.role ? ` / ${c.role}` : ''} · played by ${c.controller === 'user' ? 'you' : 'the LLM'} · ${c.status}${c.acted ? ' · acted' : ''}`,
-            `HP ${c.hp}/${c.maxHp} · FP ${c.fp}/${c.maxFp} · Move ${c.move} (now ${effMove(c)}) · DR ${c.dr} (now ${effDr(c)})${p.defense.model === 'passive' ? ` · ${p.defense.passiveName} ${defenseNumber(st, c)}${Number.isFinite(Number(c.ac)) && c.ac !== null ? '' : ' (worked out)'}` : ''} · pos ${c.pos} yd${c.aimed ? ' · aimed' : ''}`,
+            `HP ${c.hp}/${c.maxHp} · ${fpText(st.rules, c)}${countsUp(st.rules, c.fpName || 'FP', c) ? ` (left ${c.fp})` : ''} · Move ${c.move} (now ${effMove(c)}) · DR ${c.dr} (now ${effDr(c)})${p.defense.model === 'passive' ? ` · ${p.defense.passiveName} ${defenseNumber(st, c)}${Number.isFinite(Number(c.ac)) && c.ac !== null ? '' : ' (worked out)'}` : ''} · pos ${c.pos} yd${c.aimed ? ' · aimed' : ''}`,
             `attributes: ${ROLES.map(r => `${attrName(c, r, p)} ${attrValue(c, r)}${c.stats?.[r] === undefined ? '*' : ''}`).join(' · ')}  (* = not on the sheet: from a skill of that name, or 10)`,
             `condition modifiers: ${mods.length ? mods.map(([k, v]) => `${k} ${sgn(v)}`).join(', ') : 'none'}`,
             `conditions: ${[...conditions(c).map(conditionText), ...liveConditionTexts(c)].join(', ') || 'none'}`,

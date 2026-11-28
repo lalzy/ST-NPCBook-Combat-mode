@@ -5,20 +5,20 @@
  */
 import { DEFENSES } from '../core/constants.js';
 import { signed, norm } from '../core/text.js';
-import { rollDice, sum } from './dice.js';
+import { rollDice, rollDie, sum } from './dice.js';
 import { check, describeRoll, packOf, statMod, rollVars, lastRollOf } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
 import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, costsOf, shortOf, canAfford, pool } from './lookup.js';
+import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf, maintainOf } from './abilityRules.js';
-import { locationWound, injuryRolls, startBleeding, pushes, handsOf } from './wounds.js';
+import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown } from './wounds.js';
 import { areaAttack, hasArea } from './area.js';
 import { findPosture, postureCost, postureEntry, postureText } from './posture.js';
 import { economyOf, readCost, stepCost, pay, refund, grant, canPay, costWords, leftText, noneLeftText } from './economy.js';
-import { handsMode, handsFor, heldName, handOf, takeInHand } from './held.js';
-import { fxOf, aimOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, stunTarget, putCondition, diceMod, noteLiveConditions, poolOpts, condParts } from './effects.js';
+import { handsMode, handsFor, heldName, handOf, takeInHand, dropFromHand } from './held.js';
+import { fxOf, aimOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, stunTarget, putCondition, endConditions, fixation, bearings, diceFormula, diceMod, noteLiveConditions, poolOpts, condParts } from './effects.js';
 import { actHpRolls, hitHpRolls, healedHpRolls, downedHpRolls } from './dying.js';
 import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf } from './homebrew.js';
 import { runTriggers } from './triggers.js';
@@ -124,7 +124,37 @@ export function execStep(st, step, source) {
     // casting over several turns: "cast" with nothing named goes on with it; any other action gives it up
     if (actor.charging && eff.effect === 'ability' && !step.weapon) step = { ...step, weapon: actor.charging.weapon, target: step.target || actor.charging.target, location: step.location || actor.charging.location };
     if (actor.charging && counts && eff.effect !== 'ability') { log(st, `${actor.id} stops casting ${actor.charging.weapon}`); actor.charging = null; }
-    const target = step.target ? byId(st, step.target) : nearestOpponent(st, actor);
+    let target = step.target ? byId(st, step.target) : nearestOpponent(st, actor);
+    // fixed on one combatant (a condition with `fixed`: berserk…): attacks, harmful abilities and moves go at it; no getting away
+    const fixedBy = fixation(st, actor);
+    if (fixedBy) {
+        const ft = byId(st, fixedBy.target);
+        if (['move_away', 'flee'].includes(eff.effect)) { skip(`${actor.id} can't get away from ${ft.id} (${fixedBy.name})`); return; }
+        const aimsOut = eff.effect !== 'ability' || !step.target || (target && target.side !== actor.side);
+        if (['attack', 'maneuver', 'move_toward', 'aim'].includes(eff.effect) || (eff.effect === 'ability' && aimsOut)) {
+            if (target !== ft) log(st, `${actor.id} is ${fixedBy.name}: goes for ${ft.id}${target ? ` instead of ${target.id}` : ''}`);
+            target = ft;
+            step = { ...step, target: ft.id };
+        }
+    }
+    // other fixed conditions: afraid of someone (only getting away), charmed by someone (never harming that one)
+    const goesAt = ['attack', 'maneuver', 'move_toward', 'aim'].includes(eff.effect) || (eff.effect === 'ability' && (!step.target || (target && target.side !== actor.side)));
+    for (const b of bearings(st, actor)) {
+        const bt = byId(st, b.target);
+        if (b.behavior === 'flee' && goesAt) { skip(`${actor.id} is ${b.name} of ${bt.id}: can only get away`); return; }
+        if (b.behavior === 'spare' && goesAt && target === bt) { skip(`${actor.id} is ${b.name} by ${bt.id}: won't harm them`); return; }
+    }
+    // confused: its attacks and harmful abilities go at someone at random (friend or foe)
+    const dazed = conditions(actor).find(x => x.confused);
+    if (dazed && goesAt && eff.effect !== 'move_toward') {
+        const pool = st.combatants.filter(o => o !== actor && o.status === 'ok');
+        if (pool.length) {
+            const pick = pool[rollDie(pool.length) - 1];
+            if (pick !== target) log(st, `${actor.id} is ${dazed.name}: goes for ${pick.id}${target ? ` instead of ${target.id}` : ''}`);
+            target = pick;
+            step = { ...step, target: pick.id };
+        }
+    }
 
     switch (eff.effect) {
         case 'attack': case 'ability': {
@@ -309,6 +339,16 @@ export function execStep(st, step, source) {
         case 'posture':
             changePosture(st, actor, step.posture || eff.posture || step.weapon, source);
             return;
+        case 'wake': {
+            // wake an ally who passed out from exhaustion (rules.fatigue.wake): within reach, it is back up
+            const W = st.rules.fatigue?.wake || {};
+            const ally = step.target ? byId(st, step.target) : st.combatants.filter(c => c !== actor && c.side === actor.side && c.status === 'down' && c.exhausted).sort((x, y) => dist(actor, x) - dist(actor, y))[0];
+            if (!ally || ally.side !== actor.side || ally.status !== 'down' || !ally.exhausted) { skip(`${actor.id}: nobody to wake${step.target ? ` (${step.target})` : ''}`); return; }
+            const reach = Number(W.reach) >= 0 ? Number(W.reach) : 1;
+            if (dist(actor, ally) > reach) { skip(`${actor.id}: ${ally.id} is ${dist(actor, ally)} yd away (wake needs ${reach} yd)`); return; }
+            wakeUp(st, ally, `${actor.id} wakes ${ally.id}`);
+            return;
+        }
         case 'surrender':
             actor.status = 'surrendered';
             log(st, `${actor.id} surrenders`);
@@ -528,7 +568,9 @@ export function abilityTarget(st, actor, w, targetId) {
     const fx = fxOf(w);
     const helpful = ['heal', 'fp', 'buff', 'haste'].includes(fx);
     const named = targetId ? byId(st, targetId) : null;
-    const usable = (c) => c && (active(c) || (fx === 'heal' && c.status === 'down'));
+    // someone down can still be healed, woken, bandaged… (an effect that heals, revives, restores or ends conditions)
+    const forDown = fx === 'heal' || !!(w.hb?.heal || w.hb?.revive || w.hb?.restore || w.hb?.ends?.length);
+    const usable = (c) => c && (active(c) || (forDown && c.status === 'down'));
     if (aim === 'self') return actor;
     if (named) {
         if (!usable(named)) return null;
@@ -573,9 +615,10 @@ function directAbility(st, a, t, w, mod) {
     const parts = [...condParts(a, ally ? 'skill' : 'attack', w), ...(ally ? [] : theirs(t, condParts(t, 'attacked', w))), { label: 'mod', n: Number(mod) || 0 }, { label: 'range', n: t !== a ? rangeMod(st, w, dist(a, t)) : 0 }].filter(x => x.n);
     const bonus = sumParts(parts);
     const value = cappedSkill(st, a, t, w, w.skill + bonus);
-    const r = check(st, value, { extra: diceMod(a, ally ? 'skill' : 'attack', w, ally ? null : t), parts: mathParts(w.name, w.skill, parts, value) });
+    let r = check(st, value, { extra: diceMod(a, ally ? 'skill' : 'attack', w, ally ? null : t), parts: mathParts(w.name, w.skill, parts, value) });
     a.lastRoll = lastRollOf(r);
     log(st, `${a.id} ${w.name} → ${t.id === a.id ? 'self' : t.id}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+    r = rollStage(st, a, t, w, r);
     if (!r.success) return;
     // several shots (macro rof): as many hits as the rules' rapidFire.hits gives
     const fw = withFireRate(a, w);
@@ -597,6 +640,9 @@ function applyHit(st, a, t, w, margin = 0, crit = null) {
 
 /** The rules conditions an attack puts on what it hits (macro attack field `condition`). */
 export function hitConditions(st, a, t, w, margin = 0) {
+    // first what it ends (macro attack field `ends`: First Aid stops bleeding), then what it puts on (a change: end one, put on another)
+    if (w?.hb?.ends?.length && ['ok', 'down'].includes(t.status)) endConditions(st, t, w.hb.ends, { max: w.hb.endsMax || 0, why: `${a?.id || ''} ${w.name}`.trim() });
+    hitExtras(st, a, t, w, margin);
     for (const name of w?.hb?.condition || []) {
         if (!['ok', 'down'].includes(t.status)) continue;
         const x = putCondition(st, a, t, name, { margin });
@@ -604,6 +650,48 @@ export function hitConditions(st, a, t, w, margin = 0) {
         if (x?.keptBy && a) for (const y of conditions(t)) if (y !== x && y.source === a.id && y.name === w.name && !y.keptBy) { y.keptBy = a.id; y.keptWith = x.name; }
     }
 }
+
+/**
+ * The other attack fields of an effect, on the one it hits or is used on: heal, restore (resources), revive (wake up),
+ * disarm (drops its primary weapon), knockdown; and blink (the user moves away from its nearest enemy).
+ */
+function hitExtras(st, a, t, w, margin) {
+    const H = w?.hb;
+    if (!H) return;
+    const vars = { ...formulaVars(a || t), MARGIN: Number(margin) || 0, N: Number(w.power) || 0, LEVEL: a ? levelOf(a, w) : 0 };
+    const alive = ['ok', 'down'].includes(t.status);
+    if (H.heal && alive) {
+        const { n: hn, rolls } = diceFormula(H.heal, vars); const n = Math.round(hn);
+        if (n > 0) { const was = t.hp; t.hp = Math.min(t.maxHp, t.hp + n); log(st, `${t.id} heals ${t.hp - was}${rolls.length ? ` (${rolls.join(' + ')})` : ''} → HP ${t.hp}/${t.maxHp}`); afterHpChange(st, t, was); revive(st, t); }
+    }
+    for (const [name, f] of Object.entries(H.restore || {})) {
+        if (!alive) break;
+        const p = pool(t, name);
+        const d = Math.round(diceFormula(f, vars).n);
+        if (!p || !d) continue;
+        const was = p.cur;
+        p.set(p.max > 0 ? Math.min(p.max, p.cur + d) : p.cur + d);
+        log(st, `${t.id} ${p.name}: ${poolText(st.rules, p.name, was, p.max, t).slice(p.name.length + 1)} → ${poolText(st.rules, p.name, p.cur, p.max, t).slice(p.name.length + 1)}`);
+    }
+    if (H.revive && t.status === 'down') {
+        if (t.exhausted) wakeUp(st, t, `${t.id} is brought round by ${a?.id || 'it'}`);
+        else if (t.hp > downThreshold(st.rules, t)) revive(st, t);
+        else log(st, `${t.id} is too badly hurt to get up (HP ${t.hp})`);
+    }
+    if (H.disarm && t.status === 'ok' && t !== a) {
+        const n = handsMode(st.rules) ? dropFromHand(t, 'primary') : '';
+        log(st, n ? `${t.id} drops ${n}` : `${t.id} has nothing in hand to drop`);
+    }
+    if (H.knockdown && t.status === 'ok') knockedDown(st, t);
+    if (H.blink && a && a.status === 'ok') {
+        const from = nearestOpponent(st, a);
+        const yd = Math.max(0, Math.floor(evalFormula(H.blink, vars) ?? 0));
+        if (from && yd) { moveAway(a, from, yd); log(st, `${a.id} blinks ${yd} yd away from ${from.id} (now ${dist(a, from)} yd)`); }
+    }
+}
+
+/** How much armor attack `w` ignores (its effects' armorPierce). */
+const armorPierceOf = (a, w) => (w?.hb?.armorPierce ? Math.max(0, Math.floor(evalFormula(w.hb.armorPierce, { ...formulaVars(a), N: Number(w.power) || 0, LEVEL: levelOf(a, w) }) ?? 0)) : 0);
 
 /** Healed above the "down" threshold → back in the fight. */
 function revive(st, c) {
@@ -630,7 +718,7 @@ function spendFp(st, actor, w) {
 export function spendFrom(st, c, pl, cost, what) {
     const before = pl.cur;
     pl.set(pl.cur - cost);
-    log(st, `${c.id} ${pl.kind === 'ammo' ? 'uses' : 'spends'} ${cost} ${pl.name} on ${what} · ${pl.name} ${before - cost}/${pl.max}`);
+    log(st, `${c.id} ${pl.kind === 'ammo' ? 'uses' : payVerb(st.rules, pl.name, c)} ${cost} ${pl.name} on ${what} · ${poolText(st.rules, pl.name, before - cost, pl.max, c)}`);
     if (pl.hp) { afterHpChange(st, c, before); return; }
     if (pl.name !== (c.fpName || 'FP')) return;
     fpDropped(st, c, before, cost);
@@ -672,15 +760,31 @@ export function fatigueCheck(st, c, spent = false) {
     for (const e of now) if (e.text && !was.includes(e.text)) log(st, `${c.id}: ${e.text}`);
     for (const e of now) {
         if (c.status !== 'ok') break;
-        if (e.status === 'down') { releaseHolds(st, c); c.status = 'down'; c.downTurn = Number(st.turnNo) || 0; log(st, `${c.id} collapses from exhaustion (${c.fpName || 'FP'} ${c.fp})`); fireAllyDown(st, c); break; }
+        if (e.status === 'down') { releaseHolds(st, c); c.status = 'down'; c.exhausted = true; c.downTurn = Number(st.turnNo) || 0; log(st, `${c.id} collapses from exhaustion (${c.fpName || 'FP'} ${c.fp})`); fireAllyDown(st, c); break; }
         if (spent && e.roll) {
             const mod = Math.round(evalFormula(e.roll.mod, vars) ?? 0);
             const r = check(st, attrRoll(st, c, e.roll.stat) + mod);
             log(st, `${c.id} stays conscious? ${attrName(c, e.roll.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
-            if (!r.success) { releaseHolds(st, c); c.status = 'down'; c.downTurn = Number(st.turnNo) || 0; log(st, `${c.id} passes out from exhaustion`); fireAllyDown(st, c); break; }
+            if (!r.success) { releaseHolds(st, c); c.status = 'down'; c.exhausted = true; c.downTurn = Number(st.turnNo) || 0; log(st, `${c.id} passes out from exhaustion`); fireAllyDown(st, c); break; }
         }
     }
 }
+
+/**
+ * Back up after passing out from exhaustion (rules.fatigue.wake): FP becomes `fp` (formula; '' = 0, i.e. as tired as
+ * it can be without passing out again), and `condition` (a rules condition name) is put on when given.
+ */
+export function wakeUp(st, c, why, condition = '') {
+    const W = st.rules.fatigue?.wake || {};
+    const v = W.fp ? evalFormula(W.fp, formulaVars(c)) : 0;
+    c.fp = Math.max(fpFloorOf(st, c), Math.min(c.maxFp, Math.round(v ?? 0)));
+    c.status = 'ok';
+    c.exhausted = false;
+    log(st, `${why} · ${fpText(st.rules, c)}`);
+    fatigueCheck(st, c);
+    if (condition) putCondition(st, null, c, condition);
+}
+const fpFloorOf = (st, c) => { const f = st.rules.fatigue?.min; const v = f ? evalFormula(f, formulaVars(c)) : 0; return v === null || v === undefined ? 0 : Math.min(0, Math.floor(v)); };
 
 /**
  * A two-step ability (macro deliver: a missile or a touch): the cast roll charges it, paid now; the next use delivers it
@@ -867,13 +971,24 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
     const extra = diceMod(a, 'attack', w, t);
     if (p.defense.model === 'passive') {
         // no defense roll: the attack must reach the target's armor class
-        let r = check(st, value, { dc: defenseNumber(st, t), dcParts: defenseNumberParts(st, t), vs: p.defense.passiveName, extra, parts: math, ...poolOpts(st, a, w, dist(a, t)) });
+        // roll-over packs: the total must reach the number; roll-under packs: the number comes off the value rolled under
+        // hits direct: no defense, so no defense number either
+        const direct = !defendable(w);
+        const ap = direct ? 0 : armorPierceOf(a, w);
+        const dn0 = direct ? 0 : defenseNumber(st, t);
+        const dn = Math.max(0, dn0 - ap);
+        const dps = direct ? [] : [...defenseNumberParts(st, t), ...(ap ? [{ label: 'armor-pierce', n: -(dn0 - dn) }] : [])];
+        let r = p.test === 'under'
+            ? check(st, value - dn, { extra, parts: [...math, ...dps.map((x, i) => ({ label: i ? x.label : `${t.id}'s ${p.defense.passiveName}`, n: -x.n }))], ...poolOpts(st, a, w, dist(a, t)) })
+            : check(st, value, { dc: dn, dcParts: dps, vs: p.defense.passiveName, extra, parts: math, ...poolOpts(st, a, w, dist(a, t)) });
         a.lastRoll = lastRollOf(r);
         useUp(st, a, 'attack');
         log(st, `${a.id} ${w.name} → ${t.id}${loc ? ` at the ${loc.name}` : ''}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
         r = rollStage(st, a, t, w, r);
         if (!r.success) return;
-        const hm = hitStage(st, a, t, w, r);
+        // hits direct: no defense reactions either (block, parry, dodge…)
+        if (direct) log(st, `${w.name} hits direct: ${t.id} can't defend`);
+        const hm = direct ? r.margin : hitStage(st, a, t, w, r);
         if (hm === null) return;
         if (r.crit === 'success') log(st, `Critical hit on ${t.id}`);
         passiveReaction(st, t, a);
@@ -889,6 +1004,14 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
     // critical failure); with nothing to defend with, the target number decides. Roll-under packs need the roll made.
     const vsRoll = p.defense.model === 'opposed' && p.test === 'over';
     if (!r.success && !(vsRoll && r.crit !== 'failure')) return;
+    if (!defendable(w)) {
+        // hits direct: rolled, but no defense roll and no defense reactions
+        if (!r.success) return;
+        log(st, `${w.name} hits direct: ${t.id} can't defend`);
+        passiveReaction(st, t, a);
+        hitTimes(st, a, t, w, r.margin, r.crit, hitsOf(r.margin));
+        return;
+    }
     const hm = hitStage(st, a, t, w, r, vsRoll);
     if (hm === null) return;
     if (hm !== r.margin) r = { ...r, margin: hm, total: r.total - (r.margin - hm) };
@@ -1244,6 +1367,8 @@ export function applyDamage(st, a, t, w, { crit = null, half = false, factor = 1
         if (div !== 1 && div > 0) dr = Math.floor(dr / div);
     }
     if (dz.armor !== null && dz.armor !== undefined) dr = dz.armor;
+    // armor-pierce: that much of the armor doesn't count (packs with an armor class take it off the Defense number instead)
+    if (soak && armored && dr > 0 && packOf(st).armor !== 'class') dr = Math.max(0, dr - armorPierceOf(a, w));
     const pen = Math.max(0, total - dr);
     const caps = [locationCap(loc, t), ...tf.injuryCaps.map(f => { const v = evalFormula(f, { ...formulaVars(t), INJURY: pen }); return v === null ? null : Math.max(0, Math.floor(v)); })].filter(x => x !== null);
     const cap = caps.length ? Math.min(...caps) : null;
@@ -1254,7 +1379,17 @@ export function applyDamage(st, a, t, w, { crit = null, half = false, factor = 1
     // a second damage track: the damage comes off that resource, not HP
     if (track) { trackDamage(st, a, t, w, track, { injury, count, sides, moreTxt, add, type, dice, full, half, halved, factor, total, dr, soak, critEffect }); damagedStage(st, a, t, w, total, injury); return { injury: 0, loc: null }; }
     const before = t.hp;
-    t.hp -= injury;
+    // temporary health (a condition's absorb: a magic shield): the damage comes off it first
+    let injuryLeft = injury;
+    for (const x of conditions(t)) {
+        if (!(Number(x.absorb) > 0) || injuryLeft <= 0) continue;
+        const took = Math.min(Number(x.absorb), injuryLeft);
+        x.absorb -= took; injuryLeft -= took;
+        log(st, `${t.id}'s ${x.name} absorbs ${took}${x.absorb > 0 ? ` (${x.absorb} left)` : ` and is gone`}`);
+        if (!(x.absorb > 0)) t.conditions = conditions(t).filter(y => y !== x);
+    }
+    t.hp -= injuryLeft;
+    t.lastHitBy = a && a !== t ? a.id : '';
     const math = (dice.length ? `${dice.join(' + ')}${add ? ` ${add > 0 ? '+' : '-'} ${Math.abs(add)}` : ''} = ${full}` : `${full}`) + (half ? ` (saved: half) = ${halved}` : '') + (factor !== 1 ? ` × ${Math.round(factor * 100) / 100} = ${total}` : '');
     const critTxt = critEffect === 'double' ? ' (critical: dice doubled)' : critEffect === 'max' ? ' (critical: maximum damage)' : '';
     const capTxt = cap !== null && raw > cap ? ` (at most ${cap}${loc && cap === locationCap(loc, t) ? ` at the ${loc.name}` : ''})` : '';
@@ -1262,16 +1397,18 @@ export function applyDamage(st, a, t, w, { crit = null, half = false, factor = 1
     const after = soak ? ` − DR ${dr} = ${pen}${useMult !== 1 && pen > 0 ? ` × ${useMult}` : ''}${hbTxt} → ${injury} injury${capTxt}` : `${useMult !== 1 && pen > 0 ? ` × ${useMult}` : ''}${hbTxt} → ${injury} damage${capTxt}`;
     const where = loc ? ` to the ${loc.name}${locRoll !== null ? ` (rolled ${locRoll})` : ''}` : '';
     log(st, `Damage ${count ? `${count}d${sides}${moreTxt}${signed(add)}` : `${add}`}${type ? ` ${type}` : ''}${where}${critTxt}: ${math}${after} · ${t.id} HP ${t.hp}/${t.maxHp}`);
-    if (injury > 0) {
-        afterInjury(st, t, injury);
-        locationWound(st, t, loc, injury, w, raw);
-        injuryRolls(st, t, injury, loc, w);
-        startBleeding(st, t, injury, w);
+    if (injuryLeft > 0 && t.exhausted && t.status === 'down' && st.rules.fatigue?.wake?.onHit && t.hp > downThreshold(st.rules, t)) wakeUp(st, t, `${t.id} is jolted awake by the hit`, st.rules.fatigue.wake.hitCondition || '');
+    if (injuryLeft > 0) {
+        afterInjury(st, t, injuryLeft);
+        locationWound(st, t, loc, injuryLeft, w, raw, crit);
+        injuryRolls(st, t, injuryLeft, loc, w);
+        startBleeding(st, t, injuryLeft, w);
     }
     afterHpChange(st, t, before);
-    if (!noPush && a) pushes(st, a, t, w, { damage: total, injury, from });
-    damagedStage(st, a, t, w, total, injury);
-    return { injury, loc };
+    t.lastHitBy = '';
+    if (!noPush && a) pushes(st, a, t, w, { damage: total, injury: injuryLeft, from });
+    damagedStage(st, a, t, w, total, injuryLeft);
+    return { injury: injuryLeft, loc };
 }
 
 /** After damage landed: conditions that end when hurt, keeping up concentration, and triggers 'damaged' ({DAMAGE}, {INJURY}). */
@@ -1304,6 +1441,9 @@ function afterInjury(st, t, injury) {
 }
 
 /** HP threshold reactions and going down. Also used when the user edits HP by hand. */
+/** Who did the damage that just took `t` down (its last hit this action), or null. */
+const downedBy = (st, t) => (t.lastHitBy ? byId(st, t.lastHitBy) || null : null);
+
 export function afterHpChange(st, t, before) {
     if (t.status !== 'ok') releaseHolds(st, t);
     for (const r of st.reactions) {
@@ -1319,7 +1459,7 @@ export function afterHpChange(st, t, before) {
         t.status = 'dead';
         log(st, `${t.id} is dead (HP ${t.hp}, dies at ${dies} or less)`);
         if (was === 'ok') fireAllyDown(st, t);
-        runTriggers(st, 'down', { subject: t, other: null, vars: { HP: t.hp, DEAD: 1 } });
+        runTriggers(st, 'down', { subject: t, other: downedBy(st, t), vars: { HP: t.hp, DEAD: 1 } });
     } else if (t.status === 'ok' && t.hp <= downThreshold(st.rules, t)) {
         releaseHolds(st, t);
         t.status = 'down';
@@ -1327,7 +1467,7 @@ export function afterHpChange(st, t, before) {
         downedHpRolls(st, t);
         log(st, `${t.id} is down (unconscious${dies !== null ? `; dies at ${dies} HP` : ''})`);
         fireAllyDown(st, t);
-        runTriggers(st, 'down', { subject: t, other: null, vars: { HP: t.hp, DEAD: 0 } });
+        runTriggers(st, 'down', { subject: t, other: downedBy(st, t), vars: { HP: t.hp, DEAD: 0 } });
     }
 }
 

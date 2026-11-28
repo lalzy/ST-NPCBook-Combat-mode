@@ -98,6 +98,7 @@ function woundEffect(st, t, loc, e, what, injury) {
         addCondition(st, t, { name: why, kind: 'state', stat: '', mod: 0, mods, permanent: true, source: 'wound', turns: 1 });
         log(st, `${t.id} ${why}: ${Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`).join(', ')} for the rest of the fight`);
     }
+    for (const name of e.condition || []) putCondition(st, null, t, name, { injury, source: `wound:${loc.name}` });
     if (e.stun) stunTarget(st, t, e.stun, why);
     if (e.roll) woundRoll(st, t, e.roll, { ...formulaVars(t), INJURY: injury }, why, 1);
     if (e.dead) woundOutcome(st, t, 'dead', why);
@@ -108,8 +109,8 @@ function woundEffect(st, t, loc, e, what, injury) {
  * Injury landed at a location: crippling / severing as the location's rules say. `raw` is the injury before the
  * location's cap (a hit that would do more than the cap still counts in full toward crippling).
  */
-export function locationWound(st, t, loc, injury, w, raw = injury) {
-    if (!loc || !(loc.cripple || loc.sever) || formOf(t).noWounds || !(injury > 0)) return;
+export function locationWound(st, t, loc, injury, w, raw = injury, crit = null) {
+    if (!loc || !(loc.cripple || loc.sever || loc.severOnCrit) || formOf(t).noWounds || !(injury > 0)) return;
     t.wounds ||= {};
     const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
     s.injury += raw;
@@ -117,7 +118,10 @@ export function locationWound(st, t, loc, injury, w, raw = injury) {
     const amount = loc.track === 'total' ? s.injury : raw;
     const vars = { ...formulaVars(t), INJURY: injury };
     const at = (f) => (f ? num(f, vars, Infinity) : Infinity);
-    if (loc.sever && typeOk(w, loc.severTypes) && amount >= at(loc.sever)) {
+    // severOnCrit: a critical hit aimed at this location severs it, whatever the injury
+    const critSever = loc.severOnCrit && crit === 'success' && w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase();
+    const severAmount = (loc.severTrack || loc.track) === 'total' ? s.injury : raw;
+    if (critSever || (loc.sever && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever))) {
         const was = s.state;
         s.state = 'severed';
         log(st, `${t.id}'s ${loc.name} is severed`);

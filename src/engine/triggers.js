@@ -27,14 +27,15 @@
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { check, describeRoll, packOf, rollVars } from './system.js';
 import { log } from './state.js';
-import { attrRoll, attrName, conditions, putCondition, isStunned, diceFormula, dropOrphans } from './effects.js';
+import { attrRoll, attrName, conditions, putCondition, endConditions, nameMatches, isStunned, diceFormula, dropOrphans } from './effects.js';
 import { onlyMatches, isRow } from './homebrew.js';
 import { defenseNumber, strikeAt, afterHpChange } from './resolve.js';
 import { askFirst, askReaction, askSpend, autoSpend } from './choices.js';
 import { canPay, pay, costWords } from './economy.js';
-import { pool } from './lookup.js';
+import { pool, isReady, countsUp, poolText } from './lookup.js';
 import { signed } from '../core/text.js';
 import { startCountdown, summon, endFight } from './scenario.js';
+import { knockedDown } from './wounds.js';
 
 export const STAGES = ['turnStart', 'turnEnd', 'declare', 'cast', 'roll', 'hit', 'defense', 'defended', 'damage', 'damaged', 'condition', 'move', 'down', 'countdown'];
 
@@ -154,7 +155,7 @@ function spendStage(st, stage, ctx) {
  * dodge…) or the attack's keywords; elsewhere the action's keywords.
  */
 function onlyOk(only, stage, ctx) {
-    if (stage === 'condition') return only.includes(String(ctx.name || '').toLowerCase());
+    if (stage === 'condition') return nameMatches(only, ctx.name);
     if ((stage === 'defense' || stage === 'defended') && ctx.defense && (only.includes(ctx.defense.name) || only.includes(ctx.defense.kind))) return true;
     return onlyMatches(only, ctx.w);
 }
@@ -187,6 +188,24 @@ function ready(st, stage, ctx, x, t, allowed) {
     return { other, vars, spend };
 }
 
+/**
+ * What a trigger's roll is made with: `roll.stat` "weapon" = the best melee weapon in hand (a parry), "row" = the
+ * ability or attack the trigger is written on (a counter-spell rolled with its own spell skill), else an attribute,
+ * role or skill by name.
+ */
+function triggerStat(st, x, t) {
+    const s = String(t.roll.stat).trim().toLowerCase();
+    if (s === 'weapon') {
+        const w = (x.weapons || []).filter(w => !w.ability && !w.ranged && isReady(st.rules, x, w)).sort((a, b) => b.skill - a.skill)[0];
+        if (w) return { value: Number(w.skill) || 0, name: w.name };
+    }
+    if (s === 'row' && t.row) {
+        const w = (x.weapons || []).find(w => isRow(t.row, w));
+        if (w) return { value: Number(w.skill) || 0, name: w.name };
+    }
+    return { value: attrRoll(st, x, t.roll.stat), name: attrName(x, t.roll.stat, packOf(st)) };
+}
+
 /** Trigger `t` of `x` goes off (ready() said it may): paid, counted, rolled, its effect. */
 function go(st, stage, ctx, x, t, { other, vars, spend }) {
     const k = useKey(t);
@@ -200,8 +219,9 @@ function go(st, stage, ctx, x, t, { other, vars, spend }) {
     if (t.roll?.stat) {
         const mod = Math.round(num(t.roll.mod, vars, 0));
         const dc = t.roll.dc ? Math.round(num(t.roll.dc, vars, 0)) : null;
-        const r = check(st, attrRoll(st, x, t.roll.stat) + mod + (dc !== null && packOf(st).test === 'under' ? -dc : 0), dc !== null && packOf(st).test !== 'under' ? { dc } : {});
-        log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}: ${attrName(x, t.roll.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
+        const base = triggerStat(st, x, t);
+        const r = check(st, base.value + mod + (dc !== null && packOf(st).test === 'under' ? -dc : 0), dc !== null && packOf(st).test !== 'under' ? { dc } : {});
+        log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}: ${base.name}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
         if (!r.success) return;
         vars.MARGIN = Number(r.margin) || 0;
     } else log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}${t.text ? `: ${t.text}` : ''}`);
@@ -231,16 +251,42 @@ function applyEffect(st, x, other, E, ctx, vars) {
     if (ctx.stage === 'damage' && ctx.damage !== null && ctx.damage !== undefined) ctx.vars.DAMAGE = ctx.damage;
     if (E.armor) ctx.armor = Math.max(0, roll(E.armor));
     if (E.defendWith?.stat) ctx.defendWith = { stat: E.defendWith.stat, mod: roll(E.defendWith.mod), by: x };
-    if (E.strike) strikeAt(st, x, other, E.strike, vars);
-    const on = E.conditionOn === 'other' && other ? other : x;
-    for (const name of Array.isArray(E.condition) ? E.condition : E.condition ? [E.condition] : []) putCondition(st, x, on, name, { margin: Number(vars.MARGIN) || 0 });
-    if (E.endCondition) {
-        const n = String(E.endCondition).toLowerCase();
-        for (const c of st.combatants) {
-            const gone = conditions(c).filter(y => y.name.toLowerCase() === n && (c === x || y.keptBy === x.id || y.source === x.id));
-            if (gone.length) { c.conditions = conditions(c).filter(y => !gone.includes(y)); log(st, `${c.id} is no longer ${gone[0].name}`); }
+    if (E.strike) {
+        // strike.target 'next': at another enemy of the owner (not the one in this event), the nearest
+        const next = E.strike?.target === 'next' ? st.combatants.filter(o => o.side !== x.side && o !== other && o.status === 'ok').sort((p, q) => Math.abs(p.pos - x.pos) - Math.abs(q.pos - x.pos))[0] : null;
+        if (E.strike?.target === 'next') { if (next) strikeAt(st, x, next, E.strike, vars); else log(st, `${x.id}: no one else to strike`); }
+        else strikeAt(st, x, other, E.strike, vars);
+    }
+    // hurt: the other one in it loses this much HP, no armor (a reflected blow, a thorn)
+    if (E.hurt && other && ['ok', 'down'].includes(other.status)) {
+        const { n, rolls } = diceFormula(E.hurt, vars);
+        const d = Math.max(0, Math.round(n));
+        if (d) { const was = other.hp; other.hp -= d; log(st, `${other.id} takes ${d}${rolls.length ? ` (${rolls.join(' + ')})` : ''} → HP ${other.hp}/${other.maxHp}`); afterHpChange(st, other, was); }
+    }
+    // knockdown: 'other' (default) or 'self' falls into the rules' knockdown posture
+    if (E.knockdown) { const k = E.knockdown === 'self' ? x : other; if (k && k.status === 'ok') knockedDown(st, k); }
+    // aura: { radius, condition, hits: 'allies' | 'enemies' | 'all' }: the condition on everyone that near the owner
+    if (E.aura && typeof E.aura === 'object') {
+        const r = Math.max(0, roll(E.aura.radius ?? 0));
+        const hits = E.aura.hits === 'enemies' ? 'enemies' : E.aura.hits === 'all' ? 'all' : 'allies';
+        for (const o of st.combatants) {
+            if (o.status !== 'ok' || Math.abs(o.pos - x.pos) > r) continue;
+            if (hits === 'allies' && o.side !== x.side) continue;
+            if (hits === 'enemies' && o.side === x.side) continue;
+            for (const name of Array.isArray(E.aura.condition) ? E.aura.condition : [E.aura.condition]) if (name) putCondition(st, x, o, String(name), { margin: Number(vars.MARGIN) || 0 });
         }
     }
+    const on = E.conditionOn === 'other' && other ? other : x;
+    // fixate: the condition is fixed on one combatant: 'subject' (the one this stage is about: who is about to bleed…) or
+    // 'other' (the other one in it); never on its own holder
+    const fix = E.fixate === 'subject' ? ctx.subject : E.fixate === 'other' ? other : null;
+    const fixOn = fix && fix !== on ? fix : null;
+    if (E.fixate && !fixOn) { /* nothing to fix on (it is about the holder itself) */ }
+    else for (const name of Array.isArray(E.condition) ? E.condition : E.condition ? [E.condition] : []) putCondition(st, x, on, name, { margin: Number(vars.MARGIN) || 0, target: fixOn });
+    // endCondition: on the owner, or wherever the owner keeps it up / put it on ("Name*" = every name starting so)
+    if (E.endCondition) for (const c of st.combatants) endConditions(st, c, E.endCondition, { keep: (y) => !(c === x || y.keptBy === x.id || y.source === x.id) });
+    // ends: on the one `conditionOn` names (whoever put them on), at most endsMax
+    if (E.ends) endConditions(st, on, E.ends, { max: Number(E.endsMax) > 0 ? Math.floor(Number(E.endsMax)) : 0 });
     dropOrphans(st);
     for (const [name, f] of Object.entries(E.pools || {})) {
         const p = pool(x, name);
@@ -249,7 +295,8 @@ function applyEffect(st, x, other, E, ctx, vars) {
         if (!d) continue;
         const was = p.cur;
         p.set(p.max > 0 ? Math.min(p.max, p.cur + d) : p.cur + d);
-        log(st, `${x.id} ${p.name} ${signed(p.cur - was)} → ${p.cur}${p.max > 0 ? `/${p.max}` : ''}`);
+        const up = countsUp(st.rules, p.name, x);
+        log(st, `${x.id} ${p.name} ${signed(up ? was - p.cur : p.cur - was)} → ${poolText(st.rules, p.name, p.cur, p.max, x).slice(p.name.length + 1)}`);
     }
     if (E.hp) {
         const { n, rolls } = diceFormula(E.hp, vars);

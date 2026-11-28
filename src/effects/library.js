@@ -9,6 +9,7 @@ import { settings, saveSettings } from '../core/settings.js';
 import { normalizeMacroDef, normalizeMacroDefs } from '../engine/homebrew.js';
 import { ctx } from '../core/context.js';
 import { SHEET_ID } from '../core/constants.js';
+import { CORE_EFFECTS } from '../core/core.js';
 
 export const EFFECTS_EVENT = 'combatmode:effects';
 const FORMAT = 'combat-mode-effects';
@@ -143,6 +144,28 @@ export function migrateEffects() {
     if (!found.length) { saveSettings(); return 0; }
     const r = importEffects(found, 'keep');
     return r.added;
+}
+
+/**
+ * The core effects (block, parry, dodge, counter-spell…: src/core/core.js) come with the extension: added to the
+ * library once (names already there are kept). After that they are yours to edit or delete; `restore` puts them back.
+ */
+/** The core effects of the first version that shipped them (a library seeded then has had these offered). */
+const FIRST_CORE = ['block', 'parry', 'dodge', 'counter-spell', 'blast', 'bleed', 'bind', 'stun', 'blind', 'silence', 'tie-up',
+    'resist', 'weak', 'immune', 'no-condition', 'bloodless', 'berserk', 'first-aid', 'tourniquet', 'cure'];
+
+/**
+ * Add the core effects to the library: each one once (a newer version's new core effects are added when it loads; one
+ * the user deleted isn't brought back). Same-named effects of the user's are kept. restore: every core effect again, as shipped.
+ */
+export function seedCoreEffects(restore = false) {
+    const s = settings();
+    const seen = new Set(Array.isArray(s.coreEffectsSeen) && s.coreEffectsSeen.length ? s.coreEffectsSeen : s.coreEffectsSeeded ? FIRST_CORE : []);
+    const todo = restore ? CORE_EFFECTS : CORE_EFFECTS.filter(d => !seen.has(d.name));
+    s.coreEffectsSeeded = true;
+    s.coreEffectsSeen = [...new Set([...seen, ...CORE_EFFECTS.map(d => d.name)])];
+    if (!todo.length) return 0;
+    return importEffects(copy(todo), restore ? 'merge' : 'keep').added;
 }
 
 /** window.CombatMode.effects: what other extensions (the character sheet) read. */

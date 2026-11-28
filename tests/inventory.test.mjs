@@ -73,8 +73,8 @@ function fight({ a = archer(), dist = 20 } = {}) {
     return st;
 }
 
-test('only None ships; the old Generic rules (a test fixture now) still read without problems', () => {
-    assert.deepEqual(BUILT_INS.map(b => b.id), ['builtin:none']);
+test('Core and None ship; the old Generic rules (a test fixture now) still read without problems', () => {
+    assert.deepEqual(BUILT_INS.map(b => b.id), ['builtin:core', 'builtin:none']);
     const r = normalizeRules(fillRules(GENERIC_RULES));
     assert.equal(r.name, 'Generic (default)');
     assert.equal(r.deathAtHp, '-{HPMAX}');

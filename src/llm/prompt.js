@@ -2,7 +2,7 @@ import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
 import { packOf } from '../engine/system.js';
 import { defenseNumber } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
-import { allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
+import { poolText, fpText, countsUp, allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
 import { conditions, conditionText, liveConditionTexts, aimOf, fxOf } from '../engine/effects.js';
 import { posturesOn, postureChoices, postureText, costText } from '../engine/posture.js';
 import { locationsOn, locationList } from '../engine/locations.js';
@@ -66,7 +66,9 @@ export function buildPrompt(st) {
             ? (c.side === 'player' ? 'YOURS · ALLY of the player' : 'YOURS')
             : (c.side === 'player' ? (llmAllies ? 'the player acts' : 'opponent') : 'enemy side, played by the player');
         const far = opponents(st, c).map(o => `${o.id} ${dist(c, o)} yd`).join(', ');
-        const res = [c.maxFp > 0 ? `${c.fpName || 'FP'} ${c.fp}/${c.maxFp}` : '', ...(c.pools || []).filter(p => p.max > 0).map(p => `${p.name} ${p.cur}/${p.max}`)].filter(Boolean).join(' · ');
+        // a resource that counts up (rules.countUp) reads "Fatigue 6/15 used": past the maximum it passes out (rules.fatigue)
+        const up = (name) => (countsUp(st.rules, name, c) ? ' used' : '');
+        const res = [c.maxFp > 0 ? `${fpText(st.rules, c)}${up(c.fpName || 'FP')}` : '', ...(c.pools || []).filter(p => p.max > 0).map(p => `${poolText(st.rules, p.name, p.cur, p.max, c)}${up(p.name)}`)].filter(Boolean).join(' · ');
         L.push(`- ${c.id} (${c.name}) · ${mine} · ${c.status} · HP ${c.hp}/${c.maxHp}${res ? ` · ${res}` : ''} · Move ${c.move} · ${armorText(st, c)}${econ.legacy ? (actionsOf(c) > 1 ? ` · ${actionsOf(c)} actions a turn` : '') : ` · actions left: ${leftText(st.rules, c)}`}`);
         const weapons = weaponsOnly(c);
         const abilities = abilitiesOnly(c);

@@ -80,6 +80,7 @@ export function effectText(t) {
     if (E.strike) out.push(E.strike?.roll === false ? 'a blow that lands' : 'an attack');
     if (E.condition) out.push([].concat(E.condition).join(', '));
     if (E.endCondition) out.push(`ends ${E.endCondition}`);
+    if (E.ends) out.push(`ends ${[].concat(E.ends).join(', ')} on ${E.conditionOn === 'other' ? 'the other one' : 'itself'}`);
     if (E.hp) out.push(`HP ${E.hp}`);
     for (const [k, v] of Object.entries(E.pools || {})) out.push(`${k} ${v}`);
     if (E.summon) out.push(`summons ${E.summon.name || ''}`.trim());

@@ -108,6 +108,8 @@ function woundEffect(e) {
     if (e.down === true) out.down = true;
     if (e.dead === true) out.dead = true;
     if (Number(e.stun) > 0) out.stun = Math.floor(Number(e.stun));
+    const cond = (Array.isArray(e.condition) ? e.condition : [e.condition]).map(x => String(x || '').trim()).filter(Boolean);
+    if (cond.length) out.condition = cond;
     if (e.roll && typeof e.roll === 'object' && String(e.roll.stat || '').trim()) out.roll = { stat: String(e.roll.stat).trim(), mod: formulaOr(e.roll.mod, '', true, ['INJURY']), onFailure: oneOf(e.roll.onFailure, WOUND_OUTCOMES, 'none') };
     return out;
 }
@@ -134,6 +136,8 @@ function bodyOf(H0) {
             severTypes: words(l.severTypes),
             holds: Math.max(0, Math.floor(numOr(l.holds, 0))),
             track: l.track === 'total' ? 'total' : 'hit',
+            severOnCrit: l.severOnCrit === true,
+            severTrack: l.severTrack === 'total' || l.severTrack === 'hit' ? l.severTrack : (l.track === 'total' ? 'total' : 'hit'),
             onCripple: woundEffect(l.onCripple),
             onSever: woundEffect(l.onSever),
         })),
@@ -179,6 +183,20 @@ function conditionOf(x) {
         concentration: x.concentration === true,
         // it ends when the one who has it takes damage (asleep…)
         endOnDamage: x.endOnDamage === true,
+        // fixed on one combatant (the one a trigger's `fixate` names): its attacks, abilities and moves go at that one,
+        // and it can't move away or flee
+        fixed: x.fixed === true,
+        // whom it is fixed on when nothing names one: 'source' = the one who put it on (taunted by, charmed by, afraid of)
+        fixedOn: x.fixedOn === 'source' ? 'source' : '',
+        // what being fixed means: 'attack' (attack or move toward it; no getting away) · 'flee' (only get away: no
+        // attacking or going toward anyone) · 'spare' (never attack or harm that one)
+        behavior: ['flee', 'spare'].includes(x.behavior) ? x.behavior : 'attack',
+        // its attacks and harmful abilities go at a random other combatant (friend or foe)
+        confused: x.confused === true,
+        // temporary health: damage comes off this first (a formula, rolled when put on); it ends when used up
+        absorb: formulaOr(x.absorb, '', true, COND_VARS, true),
+        // it ends on its own when its target is: 'down' (out of the fight) · 'dead' · '' (never)
+        until: ['down', 'dead'].includes(x.until) ? x.until : '',
         // triggers (see engine/triggers.js) whoever has it gets while it lasts
         on: list(x.on).map(t => normalizeTrigger(t)).filter(Boolean),
     };
@@ -347,6 +365,10 @@ export function normalizeRules(r) {
     const fv = (v, where) => formulaOr(v, '', true, ATTACK_VARS);
     const rollOf = (r) => (r && typeof r === 'object' && String(r.stat || '').trim() ? { stat: String(r.stat).trim(), mod: fv(r.mod) } : null);
     out.knockback = list(src.knockback).filter(x => fv(x.yards)).map(x => pushOf(x, fv, rollOf));
+    // resources shown counting up (what was used, e.g. Fatigue gained) instead of what is left; the engine keeps what is left
+    // stats a combatant's sheet may not have, worked out from its own numbers: { LimbHealth: 'floor({HPMAX} / 3)' }
+    out.attrDefaults = Object.fromEntries(Object.entries(src.attrDefaults && typeof src.attrDefaults === 'object' ? src.attrDefaults : {}).filter(([k, f]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && formulaOr(f, '', true)).map(([k, f]) => [k, formulaOr(f, '', true)]));
+    out.countUp = (Array.isArray(src.countUp) ? src.countUp : []).map(x => String(x ?? '').trim()).filter(Boolean);
     const FA = src.fatigue && typeof src.fatigue === 'object' ? src.fatigue : {};
     out.fatigue = {
         min: formulaOr(FA.min, '', true),
@@ -355,6 +377,8 @@ export function normalizeRules(r) {
             below: formulaOr(x.below, '', true), mods: modsMap(x.mods), status: x.status === 'down' ? 'down' : '', text: String(x.text || '').trim(),
             roll: rollOf(x.roll),
         })),
+        // waking up after passing out from exhaustion: an ally's "wake" action within `reach` yd, or (onHit) any hit
+        wake: (() => { const W = FA.wake && typeof FA.wake === 'object' ? FA.wake : {}; return { reach: Math.max(0, numOr(W.reach, 1)), fp: formulaOr(W.fp, '', true), onHit: W.onHit === true, hitCondition: String(W.hitCondition || '').trim() }; })(),
     };
     out.abilityRules = list(src.abilityRules).map(x => ({
         match: words(x.match),
@@ -436,5 +460,7 @@ export function normalizeRules(r) {
     out.economy = economyRules(src.economy);
     out.postures = posturesOf(src.postures, out.economy.kinds.length ? out.economy.kinds.map(k => k.name) : ['action']);
     out.macros = normalizeMacroDefs(src.macros);
+    // conditions an effect brings with it (effects library `conditions`): there unless the rules name one the same
+    for (const m of out.macros) for (const c of m.conditions || []) if (!out.conditions.some(x => x.name.toLowerCase() === String(c.name).trim().toLowerCase())) out.conditions.push(conditionOf(c));
     return out;
 }

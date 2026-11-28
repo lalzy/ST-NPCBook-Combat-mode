@@ -5,7 +5,7 @@ export const MODULE = 'NPC_Book_Combat';
 export const SHEET_ID = 'NPC_Book_character_sheet';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
-export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'posture', 'none'];
+export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'posture', 'wake', 'none'];
 
 /**
  * Generic actions shipped with the extension. Plain words, no book data.
@@ -88,7 +88,9 @@ export const DEFAULT_RULES = {
     knockback: [],
     // Low FP / overspending: { min: formula (lowest FP that can be spent down to; '' = 0), hpPerFp: HP lost per FP spent
     //   below 0, effects: [{ below: formula, mods: { stat: formula }, status: ''|'down', text }] }
-    fatigue: { min: '', hpPerFp: 0, effects: [] },
+    countUp: [],
+    attrDefaults: {},
+    fatigue: { min: '', hpPerFp: 0, effects: [], wake: { reach: 1, fp: '', onHit: false, hitCondition: '' } },
     // Rules for abilities whose keywords match (spell, prayer…): cost / castTime formulas, resistCap, maintain
     //   [{ match: [], cost: formula ({COST} {LEVEL}), castTime: formula ({CAST} {LEVEL}), resistCap: formula ({SKILL} {RESIST}),
     //      maintain: { cost, every, resource } }]
@@ -145,5 +147,7 @@ export const DEFAULT_SETTINGS = {
     sideMemory: {},            // { [character key or name]: 'party'|'ally'|'enemy'|'neutral' } sides you fixed in the fight setup
     effects: [],               // the effects library: [effect definition] (src/effects/library.js); abilities and items pick from it
     effectsMigrated: false,    // effects once written into rules templates (macros) were moved into the library
+    coreEffectsSeeded: false,  // the core effects (src/core/core.js) were added to the library
+    coreEffectsSeen: [],       // names of the core effects already offered to the library (new ones are added once)
     debug: false,              // show LLM debug panels (request, raw reply, errors, parse) in the combat screen
 };

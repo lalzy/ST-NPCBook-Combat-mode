@@ -15,7 +15,7 @@ globalThis.fetch = async (url, init) => new Response(JSON.stringify({ choices: [
 let mode = 'empty';
 const meta = {};
 const context = {
-  chatMetadata: meta, extensionSettings: {}, name1: 'Bob', chat: [], mainApi: 'openai', onlineStatus: 'gpt-x',
+  chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { rulesTemplates: { active: 'builtin:none', items: {} } } }, name1: 'Bob', chat: [], mainApi: 'openai', onlineStatus: 'gpt-x',
   chatCompletionSettings: { chat_completion_source: 'openrouter', reasoning_effort: 'high' },
   saveSettingsDebounced() {}, saveMetadata() {}, setExtensionPrompt() {},
   eventSource: { on() {} }, event_types: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' },

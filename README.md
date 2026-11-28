@@ -1,6 +1,6 @@
 # Combat Mode (SillyTavern extension)
 
-A generic combat screen. Game systems are rule packs of generic mechanics (Classic 3d6 roll-under and Generic d20 are built in). Combat as its own mode. The main chat is the story; a fight runs on a separate screen with its own transcript and its own LLM calls. You press **Next turn** every time, so you can check and correct anything before it goes further.
+A generic combat screen. Game systems are rule packs you write or import in Roll Dice (only a Blank pack is built in). Combat as its own mode. The main chat is the story; a fight runs on a separate screen with its own transcript and its own LLM calls. You press **Next turn** every time, so you can check and correct anything before it goes further.
 
 ## Requirements
 
@@ -67,18 +67,9 @@ Bestiary enemies use the same NPC Book Character Sheet, so monsters get abilitie
 
 Every roll goes through the chat's **game system pack**, which lives in Roll Dice (Extensions → Roll Dice → Game system, or Extensions → NPC Book - Combat Mode → Game system for this chat). A fight keeps the pack it started with.
 
-| | Classic 3d6 | Generic d20 |
-|---|---|---|
-| Check | 3d6, at or under the skill | 1d20 + bonus, meet or beat the target (DC 15 by default) |
-| Criticals | none (add them in a custom pack) | a natural 20 hits and doubles the damage dice, a natural 1 misses |
-| Defense | the defender rolls dodge / parry / block | none: the attack must reach the target's AC (sheet `ac`, else 10 + agility modifier + armor) |
-| Armor | DR subtracts from damage | adds to AC, doesn't soak |
-| Damage | weapon dice × the sheet's wound multiplier | weapon dice + strength (melee) or agility (ranged) modifier |
-| Attributes | rolled as they are | rolled as a modifier, (score − 10) / 2 |
-| Free-form caps | situation ±6, LLM ±4 | situation ±5, LLM ±4 |
-| Check difficulty | easy +3, hard −3 | DC 10 easy, 15 normal, 20 hard |
+Roll Dice ships only a **Blank** pack: you write or import your own (dice, roll under or over, active defenses or an armor class, how armor and damage work, criticals, attributes as scores or modifiers). Its RULES.md describes every key with examples of a roll-under 3d6 game and a d20 game.
 
-A pack also says what each attribute is for, under `stats`: a role name and the sheet names that fill it. A custom pack's `stats` is the whole list: its own role names, as many as it wants (`"presence": ["Cha"]`), one stat may fill two roles, and nothing else is added. The engine uses six of them when they're there: strength (lifting, shoving, melee damage), agility (dodging, ranged damage), mind, health, will and perception. Free-form checks and resistance rolls can use every role the pack names. A pack without `stats` gets the built-in names. Custom packs are JSON in Roll Dice's settings.
+A pack also says what each attribute is for, under `stats`: a role name and the sheet names that fill it. A custom pack's `stats` is the whole list: its own role names, as many as it wants (`"presence": ["Cha"]`), one stat may fill two roles, and nothing else is added. The engine uses six of them when they're there: strength (lifting, shoving, melee damage), agility (dodging, ranged damage), mind, health, will and perception. Free-form checks and resistance rolls can use every role the pack names. A pack without `stats` names none. Custom packs are JSON in Roll Dice's settings.
 
 **Damage stat per weapon.** `damage.bonus.melee` / `ranged` name the stat whose modifier adds to damage. `damage.bonus.weapons` adds rules for some weapons: a weapon whose name or stat text has the word `match` adds the best modifier of `stats` instead.
 ```json
@@ -102,7 +93,7 @@ A pack also says what each attribute is for, under `stats`: a role name and the 
 
 ## Rules pack (Extensions → NPC Book - Combat Mode)
 
-**Rules templates** keep several rules packs under names of your own ("Fantasy World", "Sci-fi"…). The built-in **Generic (no book data)** is the defaults; duplicate it to make your own.
+**Rules templates** keep several rules packs under names of your own ("Fantasy World", "Sci-fi"…). Two are built in: **Core rules** (the default: a d100 system with primary and minor actions, Defense from armor, aimed limbs, Fatigue and reactions; see RULES.md → Built-in templates) and **None**, the bare defaults. Duplicate one or import a template to make your own. The **core effects** (block, parry, dodge, counter-spell…) come in the effects library.
 
 The **Rules templates** block works the same in Roll Dice, NPC Book - Character Sheet and NPC Book - Combat Mode:
 
@@ -232,11 +223,14 @@ The LLM is told what is in hand, ammo, a spell being cast, the action modes and 
 
 ### Actions a turn
 
-Each combatant gets one attack, ability or skill use a turn; moving is free. The LLM's plan is held to it (extra steps are skipped, and the review flags them); for your own characters it's your call. More actions come from **`{{extra-turn}}`** (or `{{extra-turn:2}}`) written in a trait or item on the sheet, from abilities that do **haste** (extra actions for some turns), and from your own home-brew macros (below).
+Each combatant gets one attack, ability or skill use a turn; moving is free. The LLM's plan is held to it (extra steps are skipped, and the review flags them); for your own characters it's your call. More actions come from **`{{extra-turn}}`** (or `{{extra-turn:2}}`) written in a trait or item on the sheet, from abilities that do **haste** (extra actions for some turns), and from effects in your effects library (below).
 
-### Home-brew macros
+### Effects library
 
-Write a keyword in double braces into a trait or item on the sheet, for example `Quick {{haste}}` or `Snow-born {{immunity cold}}`, and say what it does in the rules pack's `macros` list (or in the character sheet rules' `macros`). Nothing about them is built in except `{{extra-turn}}`. A macro can add or multiply actions a turn, make a combatant immune to attacks with a keyword, change the injury from attacks with a keyword (resistance or weakness), and give always-on modifiers. The LLM sees each combatant's macros, and the log says when one applies. See RULES.md → `macros`.
+Every effect a fight knows is defined once, in **Extensions → NPC Book - Combat Mode → Effects library**: what `haste`, `resist <kind>` or `explosive <N>` does (extra actions, immunity, resistance or weakness, always-on modifiers, area attacks, triggers…). Nothing about them is built in except `{{extra-turn}}`. Share the library as an effects template (`effects.json`: Import / Export).
+
+On a character sheet (NPC Book - Character Sheet), the **Effects** field of a trait, ability, item or attack is a searchable picker over this library while Combat Mode is installed, so an effect is always one you defined. The LLM is told the library's names when it makes a character, and names it makes up are dropped. Effects once written into rules templates (`macros`) move into the library the first time this version runs. See RULES.md → *Effects library*.
+
 
 ## Reply length
 

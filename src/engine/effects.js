@@ -36,8 +36,8 @@ export const STUN_DEFENSE = -2;
 
 export const fxOf = (w) => (w?.ability ? (FX.includes(w.fx) ? w.fx : 'damage') : 'damage');
 export const aimOf = (w) => (w?.ability && ['enemy', 'ally', 'self', 'any'].includes(w.aim) ? w.aim : (['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)) ? 'ally' : 'enemy'));
-/** Can the target defend (dodge / parry / block) against it? */
-export const defendable = (w) => !w?.ability || w.use !== 'utility';
+/** Can the target defend (dodge / parry / block) against it? Not when it hits direct (an ability's old 'utility' too). */
+export const defendable = (w) => w?.hits !== 'direct' && (!w?.ability || w.use !== 'utility');
 
 // ── conditions ─────────────────────────────────────────────────────────
 
@@ -144,6 +144,7 @@ function liveText(c, x) {
  * "bo is now Reeling: -2 attack" / "bo is no longer Reeling". silent: only remember what is on (the fight's start).
  */
 export function noteLiveConditions(st, silent = false) {
+    endFixations(st);
     for (const c of st?.combatants || []) {
         if (!Array.isArray(c.autoConditions) || !c.autoConditions.length) continue;
         const live = liveConditions(c);
@@ -156,6 +157,33 @@ export function noteLiveConditions(st, silent = false) {
         c.liveOn = now;
     }
 }
+/** Conditions[].until: a condition fixed on a target ends once that target is down ('down') or dead ('dead'). */
+export function endFixations(st) {
+    for (const c of st?.combatants || []) {
+        const gone = conditions(c).filter(x => x.until && x.target && (() => {
+            const t = (st.combatants || []).find(o => o.id === x.target);
+            if (!t) return true;
+            return x.until === 'dead' ? ['dead', 'fled'].includes(t.status) : t.status !== 'ok';
+        })());
+        if (!gone.length) continue;
+        c.conditions = conditions(c).filter(x => !gone.includes(x));
+        for (const x of gone) log(st, `${c.id} is no longer ${x.name} (${x.target} is ${(st.combatants.find(o => o.id === x.target)?.status) || 'gone'})`);
+    }
+}
+/** The condition `c` is fixed on a target with (conditions[].fixed), while that target is still there: or null. */
+export function fixation(st, c) {
+    return bearings(st, c).find(x => !x.behavior || x.behavior === 'attack') || null;
+}
+/** Every fixed condition of `c` whose target is still there (attack / flee / spare). */
+export function bearings(st, c) {
+    return conditions(c).filter(x => x.fixed && x.target && (st.combatants || []).some(o => o.id === x.target && !['dead', 'fled'].includes(o.status)));
+}
+/** Does condition name `name` match one of `patterns` (names, case ignored; "Name*" = every name starting so)? */
+export function nameMatches(patterns, name) {
+    const n = String(name || '').toLowerCase();
+    return (patterns || []).some(p => { const q = String(p || '').trim().toLowerCase(); return q.endsWith('*') ? n.startsWith(q.slice(0, -1).trim()) : q === n; });
+}
+
 /** A live condition that stops acting / defending / moving. */
 const liveFlag = (c, flag) => liveConditions(c).some(x => x[flag]);
 
@@ -166,9 +194,15 @@ export const conditionDef = (st, name) => (st?.rules?.conditions || []).find(x =
  * Put rules condition `name` on `t` (by `by`, from attack / ability `w`; `margin`: how much it won by). Its mods and recover
  * DC are worked out now: {X} = t's values, {T_X} = the one who put it on, {MARGIN}. Returns the condition or null.
  */
-export function putCondition(st, by, t, name, { margin = 0, injury = 0 } = {}) {
+export function putCondition(st, by, t, name, { margin = 0, injury = 0, source = '', target = null } = {}) {
     const def = conditionDef(st, name);
     if (!def) { log(st, `no condition "${name}" in the rules · nothing happens`); return null; }
+    // effects with immuneConditions (an undead's "can't bleed"): it never gets it
+    if (nameMatches(t?.homebrew?.immuneConditions, def.name)) { log(st, `${t.id} is immune to ${def.name}`); return null; }
+    // fixed on a target already (berserk on the first one that bled): it stays on that one
+    // fixed on the one who put it on (taunted by, charmed by, afraid of)
+    if (def.fixed && !target && def.fixedOn === 'source' && by && by !== t) target = by;
+    if (def.fixed && target) { const had = conditions(t).find(x => x.name === def.name && x.fixed && x.target); if (had) return had; }
     const vars = { ...pairVars(t, by), ...rollVars(st, by?.lastRoll), MARGIN: Number(margin) || 0, INJURY: Number(injury) || 0 };
     // triggers 'condition': it is about to be put on (cancel: it isn't; `only` names conditions)
     if (runTriggers(st, 'condition', { subject: t, other: by, name: def.name, vars: { ...vars } }).cancel) { log(st, `${t.id} is not ${def.name}`); return null; }
@@ -186,12 +220,17 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0 } = {}) {
         name: def.name, kind: 'state', state: def.name.toLowerCase(), stat: '', mod: 0, mods,
         noActions: def.noActions || undefined, noDefense: def.noDefense || undefined, stuck: def.stuck || undefined,
         turns: def.turns || 1, permanent: def.turns === 0 && !recover ? true : undefined, recover: recover || undefined,
-        source: def.stacks ? (by?.id || '') : `condition:${def.name.toLowerCase()}`,
+        source: def.stacks ? (source || by?.id || '') : `condition:${def.name.toLowerCase()}`,
         perTurn: def.perTurn || undefined, by: def.perTurn && by ? by.id : undefined,
     });
     if (def.turns === 0 && recover) x.untilRecovered = true;
     if (def.form) x.form = structuredClone(def.form);
     if (def.endOnDamage) x.endOnDamage = true;
+    if (def.until) x.until = def.until;
+    if (def.fixed) { x.fixed = true; if (def.behavior && def.behavior !== 'attack') x.behavior = def.behavior; }
+    if (def.confused) x.confused = true;
+    if (def.absorb) { const n = Math.max(0, Math.round(perTurnValue(def.absorb, vars).n)); if (n) x.absorb = n; }
+    if (target) x.target = target.id || target;
     if (def.on?.length) x.on = structuredClone(def.on); // its triggers, while it lasts
     // kept up by the one who put it on: one at a time (an older one it keeps up ends)
     if (def.concentration && by) {
@@ -331,6 +370,24 @@ export function stunTarget(st, t, turns, source, name = 'stunned') {
     return x;
 }
 
+/**
+ * End conditions on `t` by name (case ignored): `patterns` are names, and a name ending in "*" matches every name
+ * starting so ("Bleeding*": Bleeding 1, Bleeding 2…). `max` > 0: at most that many (the worst first: the latest put
+ * on). `keep(x)` false leaves one alone. Returns what ended (logged).
+ */
+export function endConditions(st, t, patterns, { max = 0, keep = null, why = '' } = {}) {
+    const P = (Array.isArray(patterns) ? patterns : [patterns]).map(p => String(p || '').trim().toLowerCase()).filter(Boolean);
+    if (!P.length || !t) return [];
+    const hit = (name) => P.some(p => (p.endsWith('*') ? name.startsWith(p.slice(0, -1).trim()) : name === p));
+    let gone = conditions(t).filter(x => hit(String(x.name || '').toLowerCase()) && (!keep || !keep(x)));
+    if (max > 0) gone = gone.slice(-max);
+    if (!gone.length) return [];
+    t.conditions = conditions(t).filter(x => !gone.includes(x));
+    const names = [...new Set(gone.map(x => x.name))];
+    log(st, `${t.id} is no longer ${names.join(', ')}${why ? ` (${why})` : ''}`);
+    return gone;
+}
+
 export function removeCondition(c, i) {
     if (!Array.isArray(c.conditions)) return null;
     return c.conditions.splice(i, 1)[0] || null;
@@ -347,7 +404,7 @@ export function conditionText(x) {
     if (x.kind === 'bleedroll') return `${x.name} (a ${x.bleed?.stat || 'roll'} every ${Number(x.every) > 1 ? `${x.every} turns` : 'turn'})`;
     if (x.kind === 'state') {
         const bits = [...Object.entries(x.mods || {}).map(([k, v]) => `${signed(v)} ${k}`), x.stuck && "can't move away", x.noActions && "can't act", x.noDefense && "can't defend"].filter(Boolean);
-        return `${x.name}${x.holder ? ` by ${x.holder}` : ''}${bits.length ? `: ${bits.join(', ')}` : ''}${x.permanent ? ' (lasting)' : ''}`;
+        return `${x.name}${x.holder ? ` by ${x.holder}` : ''}${x.fixed && x.target ? (x.behavior === 'flee' ? ` (must get away from ${x.target})` : x.behavior === 'spare' ? ` (won't harm ${x.target})` : ` (must attack or move toward ${x.target})`) : x.target ? ` (on ${x.target})` : ''}${x.confused ? ' (attacks at random)' : ''}${Number(x.absorb) > 0 ? ` (absorbs ${x.absorb} more)` : ''}${bits.length ? `: ${bits.join(', ')}` : ''}${x.permanent ? ' (lasting)' : ''}`;
     }
     if (Number(x.defenses) > 0) return `${x.name}: ${x.defenses} extra defense${x.defenses === 1 ? '' : 's'}`;
     return `${x.name} ${signed(x.mod)} ${x.stat} (${x.turns})`;
@@ -465,7 +522,16 @@ export function attrName(c, key, pack = null) {
 
 /** The number rolled with for an attribute: the score (roll-under packs) or its modifier (d20-style packs). */
 export function attrRoll(st, c, key) {
+    // a skill found by name is already the number rolled with: the pack's statMod is for attributes only
+    if (isSkillKey(c, key)) return attrValue(c, key);
     return statMod(st, attrValue(c, key), key);
+}
+/** `key` names none of `c`'s attributes or roles, but one of its skills. */
+function isSkillKey(c, key) {
+    const k = String(key).toLowerCase().trim();
+    if (roleOf(key) || (c.stats && k in c.stats)) return false;
+    if (Object.keys(c.attrs || {}).some(x => x.toLowerCase() === k)) return false;
+    return (c.skills || []).some(s => s.name.toLowerCase() === k);
 }
 
 /**
@@ -543,7 +609,7 @@ export function applyEffect(st, a, t, w, { revive } = {}) {
         }
         case 'none':
             // a rules condition it puts on is its effect (hitConditions logs it); else the narration decides
-            if (w.hb?.condition?.length) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
+            if (w.hb?.condition?.length || w.hb?.ends?.length) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
             else log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''} · no automatic effect, the narration (or you) decides what happens`);
             return true;
         default:

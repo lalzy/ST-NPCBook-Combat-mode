@@ -1,6 +1,6 @@
 /** Combat state: plain JSON so it can live in chat metadata and be snapshotted for undo. */
 import { evalFormula, formulaVars } from '../core/formula.js';
-import { setupInitiative } from './initiative.js';
+import { setupInitiative, sideStart } from './initiative.js';
 import { applySituations } from './abilityRules.js';
 import { fatigueCheck } from './resolve.js';
 import { defaultPosture, postureText } from './posture.js';
@@ -40,6 +40,7 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         situations: Array.isArray(situations) ? situations : (rules?.situations || []).filter(x => x.on).map(x => x.name),
     };
     setupInitiative(st, amb);
+    if (!amb) { const s = sideStart(st, first); if (s) st.next = s; }
     applySituations(st);
     for (const c of combatants) fatigueCheck(st, c);
     // rules.postures: who starts in another posture than the default (lying down, sitting…)

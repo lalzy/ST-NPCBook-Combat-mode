@@ -28,12 +28,12 @@ function sync(c) {
 
 /**
  * What `c` starts holding. `asked`: { primary, off } from the setup or the sheet's Equipment tab (item or weapon names).
- * Nothing asked (both empty): the old way, its best weapons (and, counting hands, a one-handed item it blocks with in the
- * off-hand).
+ * Nothing asked (both empty): its best weapons. Only weapons are held.
  */
 export function startInHand(rules, c, asked) {
     if (!heldOn(rules)) return;
-    const names = [...Object.values(c.itemNames || {}), ...c.weapons.filter(w => !w.ability).flatMap(w => [heldName(w), w.name])];
+    // only weapons can be held: names of its inventory weapons (never any other item)
+    const names = c.weapons.filter(w => !w.ability && !w.unarmed).flatMap(w => [heldName(w), w.name]);
     const known = (n) => { const k = norm(n); return k ? names.find(x => norm(x) === k) || '' : ''; };
     const p0 = known(asked?.primary), o0 = known(asked?.off);
     if (p0 || o0 || asked?.set) {
@@ -48,12 +48,8 @@ export function startInHand(rules, c, asked) {
     if (!handsMode(rules)) { c.held = best; return; }
     const item = (n) => heldName(c.weapons.find(w => w.name === n));
     const first = best[0] ? item(best[0]) : '';
-    let second = first && handsFor(c, first) === 2 ? '' : (best.slice(1).map(item).find(x => x && norm(x) !== norm(first) && handsFor(c, x) === 1) || '');
-    if (first && !second && handsFor(c, first) === 1) {
-        // a shield or such: a defense of an item that isn't a weapon
-        const blocker = (c.defenses || []).map(d => d.item).find(x => x && norm(x) !== norm(first) && handsFor(c, x) === 1 && !c.weapons.some(w => norm(heldName(w)) === norm(x)));
-        if (blocker) second = blocker;
-    }
+    // only weapons are held (a shield's block works without being in hand)
+    const second = first && handsFor(c, first) === 2 ? '' : (best.slice(1).map(item).find(x => x && norm(x) !== norm(first) && handsFor(c, x) === 1) || '');
     c.inHand = { primary: first, off: second };
     sync(c);
 }

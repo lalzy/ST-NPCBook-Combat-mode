@@ -13,7 +13,7 @@ class Popup { constructor(html) { this.dlg = document.createElement('dialog'); t
 const meta = {};
 const prompts = [];
 const context = {
-  chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { debug: true } }, name1: 'Bob', chat: [],
+  chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { debug: true, rulesTemplates: { active: 'builtin:none', items: {} } } }, name1: 'Bob', chat: [],
   saveSettingsDebounced() {}, saveMetadata() {}, setExtensionPrompt() {},
   eventSource: { on() {} }, event_types: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' },
   Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 },

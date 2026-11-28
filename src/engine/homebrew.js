@@ -104,6 +104,9 @@ export function normalizeMacroDef(d, bad = null) {
         woundMultAt: d.woundMultAt === 'all' ? 'all' : 'base', // all: also replaces location multipliers
         injuryCap: formulaOf(d.injuryCap, params, `${at} injuryCap`, bad), // most injury one hit can do ({INJURY} too)
         noWounds: d.noWounds === true,           // no crippling / severing at hit locations
+        immuneConditions: arr(d.immuneConditions).map(str).filter(Boolean), // rules conditions it never gets ("Bleeding*": every name starting so)
+        // conditions this effect brings (same shape as rules.conditions); the rules' own of the same name win
+        conditions: arr(d.conditions).filter(x => x && typeof x === 'object' && !Array.isArray(x) && str(x.name)).map(x => structuredClone(x)),
         pools,                                   // resource name → added to it (current and max) when the fight starts
         attack: attackFields(d.attack && typeof d.attack === 'object' ? { ...d.attack, ...d } : d, params, at, bad), // fields for the attack it is written on (area, push, scale…)
         params,
@@ -170,6 +173,25 @@ function attackFields(d, params, at, bad) {
     if (str(d.track)) out.track = str(d.track);
     // rules.conditions put on the target when it hits (and isn't resisted / saved against)
     if (words(d.condition).length) out.condition = arr(d.condition).map(x => str(x)).filter(Boolean);
+    // rules.conditions it ends on what it hits (First Aid stops bleeding): names, "Bleeding*" = every name starting so;
+    // endsMax: at most that many (0 = all of them)
+    if (words(d.ends).length) out.ends = arr(d.ends).map(x => str(x)).filter(Boolean);
+    if (Number(d.endsMax) > 0) out.endsMax = Math.floor(Number(d.endsMax));
+    // armor it ignores: off the target's DR, or off its passive Defense number (packs with an armor class)
+    if (f(d.armorPierce, 'armorPierce')) out.armorPierce = f(d.armorPierce, 'armorPierce');
+    // what it does to the one it hits / is used on, besides damage: HP healed (dice allowed), resources restored
+    // ({ <resource>: formula }), woken up when down, the weapon in hand dropped, knocked down (rules.postures.knockdown)
+    // heal: dice text such as "2d6" or "1d6+2" (a param's text goes in as written: "heal 2d6")
+    if (str(d.heal)) out.heal = str(d.heal);
+    const RS = obj(d.restore);
+    if (RS) { const r = {}; for (const [k, v] of Object.entries(RS)) { const x = f(v, `restore.${k}`); if (x && str(k)) r[str(k)] = x; } if (Object.keys(r).length) out.restore = r; }
+    if (d.revive === true) out.revive = true;
+    if (d.disarm === true) out.disarm = true;
+    if (d.knockdown === true) out.knockdown = true;
+    // the user moves this many yards away from its nearest enemy after using it (a blink, a teleport)
+    if (f(d.blink, 'blink')) out.blink = f(d.blink, 'blink');
+    // yards added to a melee attack's reach (a long weapon, a whip)
+    if (f(d.reachBonus, 'reachBonus')) out.reachBonus = f(d.reachBonus, 'reachBonus');
     const DL = obj(d.deliver);
     if (DL && str(DL.skill)) out.deliver = { skill: str(DL.skill), use: DL.use === 'melee' ? 'melee' : 'ranged', turns: Math.max(0, Math.floor(Number(DL.turns) || 0)), defenses: words(DL.defenses) };
     const SC = obj(d.scale);
@@ -266,7 +288,7 @@ function subst(f, values, def) {
     });
 }
 /** Attack fields that hold names or words, not formulas: params are put in as the text written in the macro. */
-const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'conditionOn', 'name', 'text', 'endFight']);
+const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal']);
 /** Formula fields with those same names, by their parent field ("frag.skill", "frag.hits" are formulas). */
 const FORMULA_IN = { frag: new Set(['skill', 'hits']), scale: new Set(['cost']), maintain: new Set(['cost']) };
 /** Every formula in an attack-fields object, params put in (as numbers); text fields get the params' text. */
@@ -281,7 +303,7 @@ function substFields(o, values, def, key = '', parent = '') {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {} });
+const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [] });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -337,6 +359,7 @@ export function macroEffects(macros, table, vars = {}) {
             if (def.woundMultAt === 'all') fx.woundMultAt = 'all';
             if (def.injuryCap) fx.injuryCaps.push(subst(def.injuryCap, values, def));
             if (def.noWounds) fx.noWounds = true;
+            for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
             for (const [k, f] of Object.entries(def.pools || {})) fx.pools[k] = (fx.pools[k] || 0) + Math.round(ev(f, 0));
             if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: substFields(def.attack, values, def) });
             const shown = def.text ? fill(def.text, values).replace(/\{\s*([A-Za-z_]+)\s*\}/g, (a, k) => (k.toUpperCase() in fv ? String(fv[k.toUpperCase()]) : a)) : '';
@@ -494,7 +517,8 @@ export function attackFieldsFor(fx, w, sameName) {
         const mine = x.from && (sameName(x.from, w.name) || isRow(x.from, w));
         // written on one row (an ability, an attack): that row only, and its `only` too
         if (x.self ? !(mine && onlyMatches(x.only, w)) : !(mine || (x.only.length && onlyMatches(x.only, w)))) continue;
-        for (const [k, v] of Object.entries(x.fields)) out[k] = k === 'push' && out.push ? [...out.push, ...v] : v;
+        // lists add up (two effects that each put on or end a condition); the rest: the later one wins
+        for (const [k, v] of Object.entries(x.fields)) out[k] = ['push', 'condition', 'ends'].includes(k) && out[k] ? [...out[k], ...v] : v;
     }
     return out;
 }

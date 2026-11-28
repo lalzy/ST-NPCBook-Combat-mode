@@ -9,7 +9,7 @@ import { putInPosture } from './posture.js';
 import { resetUse } from './economy.js';
 import { runTriggers, resetTriggerUses } from './triggers.js';
 import { tickCountdowns, tickSummons, startCountdown } from './scenario.js';
-import { pool, canAfford, findWeapon } from './lookup.js';
+import { pool, canAfford, findWeapon, countsUp, shownValue } from './lookup.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { applySituations, effectiveWeapon } from './abilityRules.js';
 import { turnHpRolls, healedHpRolls } from './dying.js';
@@ -254,8 +254,10 @@ export function editCombatant(st, id, field, value) {
         runQueue(st);
     } else if (field === 'fp') {
         const before = c.fp;
-        c.fp = Math.trunc(Number(value) || 0);
-        log(st, `(edit) ${c.id} FP ${before} → ${c.fp}`);
+        // a resource that counts up is typed as what was used (Fatigue gained): what is left is the max minus it
+        const name = c.fpName || 'FP';
+        c.fp = countsUp(st.rules, name, c) ? c.maxFp - Math.trunc(Number(value) || 0) : Math.trunc(Number(value) || 0);
+        log(st, `(edit) ${c.id} ${name} ${shownValue(st.rules, name, before, c.maxFp, c)} → ${shownValue(st.rules, name, c.fp, c.maxFp, c)}`);
         fatigueCheck(st, c);
     } else if (field === 'pos') {
         c.pos = Number(value) || 0;

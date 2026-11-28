@@ -12,12 +12,12 @@ const FN = {
 const varKey = (k) => String(k).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
 
 /**
- * Variables a rule formula can use for a combatant: {HPMAX} {HP} {FPMAX} {FP} {MOVE} {DR} {AC} (the sheet's armor class), and each sheet
+ * Variables a rule formula can use for a combatant: {HPMAX} {HP} {FPMAX} {FP} {FPUSED} (FPMAX - FP: what was used, for resources that count up) {MOVE} {DR} {AC} (the sheet's armor class), and each sheet
  * attribute as {A_<key>} ({A_ST}, {A_HT}…). Formulas about two combatants also get the other one's under T_
  * ({T_HP}, {T_ST}…) from pairVars.
  */
 export const formulaVars = (c) => {
-    const v = { HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0, MOVE: Number(c?.move) || 0, DR: Number(c?.dr) || 0, AC: Number(c?.ac) || 0 };
+    const v = { HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0, FPUSED: (Number(c?.maxFp) || 0) - (Number(c?.fp) || 0), MOVE: Number(c?.move) || 0, DR: Number(c?.dr) || 0, AC: Number(c?.ac) || 0 };
     for (const [k, n] of Object.entries(c?.attrs || {})) if (Number.isFinite(Number(n))) v[`A_${varKey(k)}`] = Number(n);
     return v;
 };
@@ -38,7 +38,7 @@ const lenient = (vars) => new Proxy(vars, { has: (o, k) => k in o || /^(A|T|S|L)
 /** Problem with a formula ('' when it is fine). An empty formula is fine (it means "off"). */
 export function formulaError(src, extra = []) {
     if (String(src ?? '').trim() === '') return '';
-    try { run(src, lenient({ HPMAX: 10, HP: 10, FPMAX: 10, FP: 10, MOVE: 5, DR: 1, ...Object.fromEntries(extra.map(k => [String(k).toUpperCase(), 1])) })); return ''; } catch (e) { return e.message; }
+    try { run(src, lenient({ HPMAX: 10, HP: 10, FPMAX: 10, FP: 10, FPUSED: 0, MOVE: 5, DR: 1, ...Object.fromEntries(extra.map(k => [String(k).toUpperCase(), 1])) })); return ''; } catch (e) { return e.message; }
 }
 
 /** Value of a formula, or null when it is empty or broken. */

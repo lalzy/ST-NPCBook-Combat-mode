@@ -6,6 +6,7 @@
  * (minimize, maximize, close = end combat); the three sides as card groups side by side, each as wide as its cards
  * need; below, the transcript on the left and the turn panel (turnPanel.js, every feature kept) on the right.
  */
+import { poolText, fpText, shownValue, countsUp } from '../../engine/lookup.js';
 import { esc } from '../../core/text.js';
 import { options, button, icon } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';
@@ -70,7 +71,7 @@ function card(st, c) {
         ...hpRollText(c),
         near ? `${dist(c, near)} yd to ${esc(near.id)}` : '',
         `Move ${effMove(c)}`, `DR ${effDr(c)}`,
-        ...(c.pools || []).filter(p => p.max > 0).map(p => `${esc(p.name)} ${p.cur}/${p.max}`),
+        ...(c.pools || []).filter(p => p.max > 0).map(p => esc(poolText(st.rules, p.name, p.cur, p.max, c))),
         (c.disarmed || []).length ? `dropped: ${esc(c.disarmed.map(x => x.weapon.name).join(', '))}` : '',
         (c.held || []).length ? `in hand: ${esc(c.held.join(', '))}` : '',
         c.charging ? `casting ${esc(c.charging.weapon)} (${c.charging.done})` : '',
@@ -83,12 +84,12 @@ function card(st, c) {
         <div class="gc-dk-unit-top">
           <div class="gc-dk-fields">
             <label>HP<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="hp" value="${c.hp}" title="max ${c.maxHp}"></label>
-            ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')}<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="fp" value="${c.fp}" title="max ${c.maxFp}"></label>` : ''}
+            ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')}<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="fp" value="${shownValue(st.rules, c.fpName || 'FP', c.fp, c.maxFp, c)}" title="max ${c.maxFp}"></label>` : ''}
             <label>Pos<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="pos" value="${c.pos}"></label>
             <select class="text_pole" data-roster="${id}" data-f="status" aria-label="Status of ${id}">${options(STATUSES, c.status)}</select>${c.posture ? `<select class="text_pole" data-roster="${id}" data-f="posture" aria-label="Posture of ${id}" title="${esc(postureText(c))}">${options((st.rules.postures?.list || []).map(x => x.name), c.posture.name)}</select>` : ''}
           </div>
         </div>
-        <div class="gc-dk-hp"><div class="gc-hpbar"><div style="width:${pct}%"></div></div><span>${c.hp}/${c.maxHp}${c.maxFp > 0 ? ` · ${esc(c.fpName || 'FP')} ${c.fp}/${c.maxFp}` : ''}</span></div>
+        <div class="gc-dk-hp"><div class="gc-hpbar"><div style="width:${pct}%"></div></div><span>${c.hp}/${c.maxHp}${c.maxFp > 0 ? ` · ${esc(fpText(st.rules, c))}` : ''}</span></div>
         <div class="gc-dk-info">${info}${chips ? ` <span class="gc-conds">${chips}</span>` : ''}</div>
         <details class="gc-addcond gc-dk-addcond"><summary class="gc-cond-btn" role="button">${icon('plus')} Condition</summary>
           <div class="gc-unit-fields">

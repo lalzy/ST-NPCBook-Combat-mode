@@ -21,7 +21,7 @@ const pack = normalizePack({ id: 'd6-held', base: CLASSIC_3D6, defense: { agains
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 const logText = (st) => st.turnLog.join('\n');
 
-// shortsword (held), shield (held), dagger (not held)
+// shortsword (held), dagger (not held), shield (never held: only weapons are; the sheet's old off-hand Shield is ignored)
 const fighter = (over = {}) => ({
     key: 'npc-book-sheet:kara', sourceId: 'npc-book-sheet', name: 'Kara', hp: 30, move: 6, speed: 6, dr: 0,
     attrs: { Str: 12, Dex: 12, Will: 12 },
@@ -37,7 +37,7 @@ const fighter = (over = {}) => ({
         { group: 'Defense', name: 'Block (Shield)', target: 11, item: 'Shield' },
         { group: 'Defense', name: 'Dodge', target: 9 },
     ],
-    holdable: [{ name: 'Shortsword', hands: 1 }, { name: 'Shield', hands: 1 }, { name: 'Dagger', hands: 1 }, { name: 'Greatsword', hands: 2 }],
+    holdable: [{ name: 'Shortsword', hands: 1 }, { name: 'Dagger', hands: 1 }, { name: 'Greatsword', hands: 2 }],
     held: { primary: 'Shortsword', off: 'Shield' },
     hands: { primary: 'Right hand', off: 'Left hand' },
     ...over,
@@ -62,10 +62,10 @@ const atk = (st, weapon, source = 'plan') => { st.turnLog = []; hit(); noDef(); 
 
 // ── what is held ───────────────────────────────────────────────────────
 
-test('held: the sheet says what is in which hand; only that attacks and parries (a shield blocks only in hand)', () => {
+test('held: the sheet says what is in which hand; only that attacks and parries (a shield blocks without being held)', () => {
     const st = fight(GENERIC_RULES);
     const k = byId(st, 'kara');
-    assert.deepEqual(k.inHand, { primary: 'Shortsword', off: 'Shield' });
+    assert.deepEqual(k.inHand, { primary: 'Shortsword', off: '' }, 'only weapons are held');
     const club = byId(st, 'brute').weapons[0];
     const defs = usableDefenses(st, k, club).map(d => d.name);
     assert.ok(defs.includes('Parry (Shortsword)') && defs.includes('Block (Shield)'), defs.join(', '));
@@ -74,7 +74,7 @@ test('held: the sheet says what is in which hand; only that attacks and parries 
     const st2 = fight(GENERIC_RULES, { opts: { held: { primary: 'Dagger', off: '', set: true } } });
     const k2 = byId(st2, 'kara');
     assert.deepEqual(k2.inHand, { primary: 'Dagger', off: '' });
-    assert.ok(!usableDefenses(st2, k2, club).some(d => d.name === 'Block (Shield)'), 'no shield in hand: no block');
+    assert.ok(usableDefenses(st2, k2, club).some(d => d.name === 'Block (Shield)'), 'a shield is not held: it still blocks');
 });
 
 test('held: a two-handed item fills both hands; readying it puts the rest away', () => {
@@ -83,7 +83,7 @@ test('held: a two-handed item fills both hands; readying it puts the rest away',
     st.turnLog = [];
     execStep(st, { actor: 'kara', action: 'ready', weapon: 'Greatsword' }, 'plan');
     assert.deepEqual(k.inHand, { primary: 'Greatsword', off: '' }, logText(st));
-    assert.match(logText(st), /puts away Shortsword, Shield/);
+    assert.match(logText(st), /puts away Shortsword\)/);
     // a setup that asks for a two-handed item and something in the off-hand: the off-hand stays empty
     const st2 = fight(GENERIC_RULES, { opts: { held: { primary: 'Greatsword', off: 'Shield', set: true } } });
     assert.deepEqual(byId(st2, 'kara').inHand, { primary: 'Greatsword', off: '' });
@@ -124,9 +124,10 @@ test('generic economy: attacking with a weapon not in hand readies it (a move) a
     const st = fight(GENERIC_RULES);
     const k = byId(st, 'kara');
     const l = atk(st, 'Dagger');
-    assert.match(l, /kara readies Dagger \(puts away Shortsword\)/);
+    assert.match(l, /kara readies Dagger/);
+    assert.doesNotMatch(l, /puts away/, 'the off-hand was free');
     assert.match(l, /kara Dagger → brute/);
-    assert.deepEqual(k.inHand, { primary: 'Dagger', off: 'Shield' });
+    assert.deepEqual(k.inHand, { primary: 'Shortsword', off: 'Dagger' });
     assert.deepEqual(leftOf(st.rules, k), { main: 0, move: 0 });
     // with the move used, readying takes the main action and there is no attack left
     const st2 = fight(GENERIC_RULES);
@@ -141,7 +142,8 @@ test('generic economy: the LLM prompt lists the economy, the hands and what each
     const p = buildPrompt(st);
     assert.match(p, /\[Action economy\] each turn: 1 main, 1 move/);
     assert.match(p, /attack.*: 1 main/);
-    assert.match(p, /in hand: Shortsword \(Right hand\), Shield \(Left hand\)/);
+    assert.match(p, /in hand: Shortsword \(Right hand\)/);
+    assert.doesNotMatch(p, /Shield \(Left hand\)/);
     assert.match(p, /actions left: 1 main, 1 move/);
 });
 
@@ -181,7 +183,7 @@ test('quick draw: a failed roll loses what is left of the turn, and the dagger i
     clearForcedDice();
     assert.match(logText(st), /fumbles Dagger: not readied/);
     assert.doesNotMatch(logText(st), /Dagger → brute/);
-    assert.deepEqual(k.inHand, { primary: 'Shortsword', off: 'Shield' });
+    assert.deepEqual(k.inHand, { primary: 'Shortsword', off: '' });
     assert.equal(k.used, 2, 'the whole turn is gone');
 });
 

@@ -69,3 +69,18 @@ test('effects written in old rules templates (Combat and sheet) move into the li
     es[MODULE].effects = [];
     assert.equal(migrateEffects(), 0, 'only once');
 });
+
+test('core effects: added once; a library seeded by an older version gets only the new ones; deleted ones stay gone', async () => {
+    const { seedCoreEffects } = await import('../src/effects/library.js');
+    const { CORE_EFFECTS } = await import('../src/core/core.js');
+    // seeded by the first version (no list of names): its own effects were offered, the user deleted "blind", kept their own "heal"
+    const es = withSettings({ coreEffectsSeeded: true, effects: [{ name: 'heal', text: 'mine', heal: '1' }, { name: 'block', text: 'core block' }] });
+    const added = seedCoreEffects();
+    const names = effectList().map(d => d.name);
+    assert.ok(names.includes('knockdown') && names.includes('extra-primary') && names.includes('shield'), names.join(', '));
+    assert.ok(!names.includes('blind'), 'deleted before: not brought back');
+    assert.equal(getEffect('heal').text, 'mine', 'a same-named effect of the user stays theirs');
+    assert.equal(added, CORE_EFFECTS.length - 20 - 1);
+    assert.equal(seedCoreEffects(), 0, 'only once');
+    assert.equal(es[MODULE].coreEffectsSeen.length, CORE_EFFECTS.length);
+});

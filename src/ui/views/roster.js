@@ -1,4 +1,5 @@
 import { esc } from '../../core/text.js';
+import { poolText, fpText, shownValue, countsUp } from '../../engine/lookup.js';
 import { options, icon } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';
 import { conditions, conditionText, effDr, effMove, STATS } from '../../engine/effects.js';
@@ -20,8 +21,8 @@ export function rosterView(st) {
             <div class="gc-unit-fields">
               <label>HP <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="hp" value="${c.hp}"></label>
               <span class="gc-muted">/ ${c.maxHp}</span>
-              ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')} <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="fp" value="${c.fp}"></label><span class="gc-muted">/ ${c.maxFp}</span>` : ''}
-              ${(c.pools || []).filter(p => p.max > 0).map(p => `<span class="gc-muted">${esc(p.name)} ${p.cur}/${p.max}</span>`).join('')}
+              ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')} <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="fp" value="${shownValue(st.rules, c.fpName || 'FP', c.fp, c.maxFp, c)}"></label><span class="gc-muted">/ ${c.maxFp}</span>` : ''}
+              ${(c.pools || []).filter(p => p.max > 0).map(p => `<span class="gc-muted">${esc(poolText(st.rules, p.name, p.cur, p.max, c))}</span>`).join('')}
               <label>Pos <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="pos" value="${c.pos}"></label>
               <select class="text_pole" data-roster="${esc(c.id)}" data-f="status" aria-label="Status of ${esc(c.id)}">${options(STATUSES, c.status)}</select>${c.posture ? `<select class="text_pole" data-roster="${esc(c.id)}" data-f="posture" aria-label="Posture of ${esc(c.id)}" title="${esc(postureText(c))}">${options((st.rules.postures?.list || []).map(x => x.name), c.posture.name)}</select>` : ''}
             </div>

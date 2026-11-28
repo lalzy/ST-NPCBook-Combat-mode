@@ -24,6 +24,22 @@ function statOf(st, c, stat) {
 }
 
 /**
+ * Turns by side with a `stat` (rules.initiative { mode: 'side', stat }): the side with the highest single score goes
+ * first (a tie keeps `first`, the fight setup's pick). Returns 'player' | 'enemy', or null when it doesn't apply.
+ */
+export function sideStart(st, first) {
+    const I = st.rules?.initiative || {};
+    if ((I.mode || 'side') !== 'side' || !I.stat) return null;
+    const best = { player: -Infinity, enemy: -Infinity };
+    for (const c of st.combatants) if (c.side in best) best[c.side] = Math.max(best[c.side], statOf(st, c, I.stat).score);
+    if (best.player === -Infinity || best.enemy === -Infinity) return null;
+    const side = best.player === best.enemy ? (first === 'enemy' ? 'enemy' : 'player') : best.player > best.enemy ? 'player' : 'enemy';
+    const label = statOf(st, st.combatants[0], I.stat).label || I.stat;
+    st.turnLog.push(`Highest ${label}: yours ${best.player}, theirs ${best.enemy}. ${side === 'player' ? 'Your side' : 'Their side'} goes first.`);
+    return side;
+}
+
+/**
  * Work out the order when the fight starts. ambush: 'player' | 'enemy' | '' (none).
  * Ties: the higher score, then your side.
  */

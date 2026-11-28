@@ -2,7 +2,7 @@
 import { ctx } from '../core/context.js';
 import { esc } from '../core/text.js';
 import { normalizeMacroDef } from '../engine/homebrew.js';
-import { effectList, effectSummary, effectProblems, putEffect, removeEffect, exportEffects, importEffects, EFFECTS_EVENT } from '../effects/library.js';
+import { effectList, effectSummary, effectProblems, putEffect, removeEffect, exportEffects, importEffects, seedCoreEffects, EFFECTS_EVENT } from '../effects/library.js';
 
 const TITLE = 'Combat Mode';
 
@@ -86,6 +86,7 @@ export async function openEffectsLibrary() {
           <div class="menu_button gc-fx-new"><i class="fa-solid fa-plus"></i> New</div>
           <div class="menu_button gc-fx-import" title="Import an effects template (effects.json)"><i class="fa-solid fa-file-import"></i> Import</div>
           <div class="menu_button gc-fx-exportall" title="Export the whole library as effects.json"><i class="fa-solid fa-file-export"></i> Export</div>
+          <div class="menu_button gc-fx-core" title="Put the core effects (block, parry, dodge, counter-spell…) back as they shipped"><i class="fa-solid fa-rotate-left"></i> Core effects</div>
           <input type="file" class="gc-fx-file" accept=".json,application/json" hidden>
         </div>
         <label class="gc-small">On import, an effect with a name you already have: <select class="text_pole gc-fx-mode">
@@ -116,6 +117,9 @@ export async function openEffectsLibrary() {
         } else if (t.classList.contains('gc-fx-export')) { const d = byName(t); if (d) download(exportEffects([d.name]), `${d.name}.effects.json`); }
         else if (t.classList.contains('gc-fx-exportall')) download(exportEffects(), 'effects.json');
         else if (t.classList.contains('gc-fx-import')) dlg.querySelector('.gc-fx-file').click();
+        else if (t.classList.contains('gc-fx-core')) {
+            if (await c.Popup.show.confirm('Effects library', 'Put the core effects back as they shipped? Your own effects stay; a core effect you changed is replaced.')) { seedCoreEffects(true); render(); }
+        }
     });
     dlg.querySelector('.gc-fx-file').addEventListener('change', async (e) => {
         const file = e.target.files?.[0];

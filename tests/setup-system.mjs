@@ -1,5 +1,5 @@
 // Tests run without a browser: give the engine Roll Dice's game system API straight from the sibling Roll Dice folder.
-// Roll Dice ships only Blank; the old built-in packs live on as test fixtures, found by their ids here.
+// The old built-in packs live on as test fixtures, found by their ids here.
 import { systemApi } from '../../RollDice/src/system/index.js';
 import { normalizePack } from '../../RollDice/src/system/packs.js';
 import { FIXTURE_PACKS } from '../../RollDice/tests/fixtures/packs.mjs';
