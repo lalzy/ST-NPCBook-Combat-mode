@@ -9,7 +9,9 @@ import { INTENTS, EFFECTS, attrRoles, MODES, SIZES, DAMAGE_TYPES, rollOptions, c
 import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
-import { actionsOf, pool, isReady } from '../../engine/lookup.js';
+import { actionsOf, pool, isReady, allActionIds, effectOf } from '../../engine/lookup.js';
+import { postureChoices, postureText, costText } from '../../engine/posture.js';
+import { economyOf, leftText, leftOf } from '../../engine/economy.js';
 import { locationsOn, locationList } from '../../engine/locations.js';
 import { scaleMax, effectiveWeapon, activeSituations } from '../../engine/abilityRules.js';
 
@@ -33,8 +35,11 @@ export function playerView(st, form, ui = {}) {
     if (!mine.length) return '<p class="gc-muted">None of your combatants can act. Press Next turn.</p>';
     const f = normalizeForm(st, form);
     const actor = mine.find(c => c.id === f.actor);
-    const actions = [...Object.keys(BUILTIN_ACTIONS), ...st.rules.actions.map(a => a.id).filter(id => !BUILTIN_ACTIONS[id]), { value: FREEFORM, label: '✎ free-form (describe it)' }];
+    const actions = [...allActionIds(st.rules), { value: FREEFORM, label: '✎ free-form (describe it)' }];
     const free = f.action === FREEFORM;
+    // changing posture (rules.postures): pick the posture, with what it costs from the one it is in
+    const posing = effectOf(st.rules, f.action)?.effect === 'posture' && !effectOf(st.rules, f.action)?.posture;
+    const pChoices = posing ? postureChoices(st.rules, actor) : [];
     const targets = [
         ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${Math.abs(o.pos - actor.pos)} yd)` })),
         ...st.combatants.filter(c => c.side !== actor.side && helpless(c)).map(o => ({ value: o.id, label: `${o.id} (${o.status}, helpless) (${Math.abs(o.pos - actor.pos)} yd)` })),
@@ -54,6 +59,7 @@ export function playerView(st, form, ui = {}) {
         ${mine.length > 1 ? `<label>Who<select class="text_pole" data-form="actor">${options(mine.map(c => ({ value: c.id, label: `${c.id}${c.acted ? ' (acted)' : ''}` })), f.actor)}</select></label>` : ''}
         <label>Action<select class="text_pole" data-form="action">${options(actions, f.action)}</select></label>
         <label>Target<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>
+        ${posing ? `<label>Posture<select class="text_pole" data-form="posture">${options([{ value: '', label: `(now ${actor.posture?.name || '?'})` }, ...pChoices.map(x => ({ value: x.name, label: `${x.name} · ${costText(x.cost, st.rules)}` }))], f.posture || '')}</select></label>` : ''}
         ${free ? '' : `<label>Weapon / ability<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>
         <label>Yards<input class="text_pole" type="number" min="0" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${actor.move}"></label>
         ${(() => { const tg = st.combatants.find(c => c.id === f.target); return locationsOn(st, tg) ? `<label>Aim at<select class="text_pole" data-form="location">${options([{ value: '', label: '(random)' }, ...locationList(st, tg).map(l => ({ value: l.name, label: `${l.name} (${l.mod >= 0 ? '+' : ''}${l.mod})` }))], f.location || '')}</select></label>` : ''; })()}
@@ -62,9 +68,11 @@ export function playerView(st, form, ui = {}) {
         ${button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary' })}`}
       </div>
       ${free ? freeformView(st, f, actor, ui) : ''}
+      ${actor.posture ? `<p class="gc-muted gc-small">${esc(actor.id)} is ${esc(postureText(actor))}.</p>` : ''}
       ${isStunned(actor) ? `<p class="gc-warn-text gc-small">${esc(actor.id)} is stunned and can't act this turn (${esc(conditions(actor).map(conditionText).join(', '))}).</p>` : ''}
-      ${actionsOf(actor) > 1 ? `<p class="gc-muted gc-small">${esc(actor.id)} has ${actionsOf(actor)} actions a turn${actor.used ? ` (${actor.used} used)` : ''}.</p>` : ''}
-      ${actor.acted && (Number(actor.used) || 1) >= actionsOf(actor) ? `<p class="gc-muted gc-small">${esc(actor.id)} already acted this turn. The engine won't stop you, so it's your call.</p>` : ''}
+      ${economyOf(st.rules).legacy ? (actionsOf(actor) > 1 ? `<p class="gc-muted gc-small">${esc(actor.id)} has ${actionsOf(actor)} actions a turn${actor.used ? ` (${actor.used} used)` : ''}.</p>` : '') : `<p class="gc-muted gc-small">${esc(actor.id)} has ${esc(leftText(st.rules, actor))} left this turn.</p>`}
+      ${actor.inHand && (actor.inHand.primary || actor.inHand.off) ? `<p class="gc-muted gc-small">In hand: ${esc([actor.inHand.primary, actor.inHand.off ? `${actor.inHand.off} (${actor.handLabels?.off || 'off-hand'})` : ''].filter(Boolean).join(', '))}.</p>` : ''}
+      ${actor.acted && (economyOf(st.rules).legacy ? (Number(actor.used) || 1) >= actionsOf(actor) : Object.values(leftOf(st.rules, actor)).every(n => n <= 0)) ? `<p class="gc-muted gc-small">${esc(actor.id)} already acted this turn. The engine won't stop you, so it's your call.</p>` : ''}
       ${skipBox(st)}
       ${situationsBox(st)}
       ${reactionsBox(st)}`;

@@ -21,11 +21,15 @@ import { signed } from '../core/text.js';
 import { rollDice, sum } from './dice.js';
 import { check, describeRoll, packOf, roleOf, statNames, statMod, rollVars } from './system.js';
 import { log } from './state.js';
-import { macroMod } from './homebrew.js';
+import { macroParts } from './homebrew.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
+import { postureMod } from './posture.js';
+import { runTriggers } from './triggers.js';
 
 export const FX = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'haste', 'poison', 'bleed', 'none'];
-export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'dr', 'move', 'dice', 'all'];
+export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'dr', 'move', 'dice', 'dice_attack', 'dice_defense', 'dice_resist', 'dice_skill', 'attacked', 'dice_attacked', 'all'];
+/** The kinds of roll a dice_<kind> modifier can name (plain `dice` counts for every roll). */
+export const DICE_KINDS = ['attack', 'defense', 'resist', 'skill'];
 /** Stats that 'all' covers (DR and Move are only changed when named). */
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
 export const STUN_DEFENSE = -2;
@@ -42,17 +46,51 @@ export const isStunned = (c) => conditions(c).some(x => x.kind === 'stun' || x.n
 
 /** Total modifier from conditions for one stat, plus always-on home-brew macro modifiers (mods). */
 export function condMod(c, stat, w = null) {
-    let m = macroMod(c, stat, w);
+    return condParts(c, stat, w).reduce((n, x) => n + x.n, 0);
+}
+
+/**
+ * condMod as named parts ([{ label, n }], zeros left out): every modifier that counts, by where it comes from (its
+ * conditions, stun, live conditions, posture, effects, situations, fatigue). The roll's shown math lists them.
+ */
+export function condParts(c, stat, w = null) {
+    const out = [...macroParts(c, stat, w)];
+    const add = (label, n) => { n = Number(n) || 0; if (n) out.push({ label, n }); };
     // being stunned is one state, however many sources stunned it: its defense modifier counts once (the worst one)
     const stuns = [];
     for (const x of conditions(c)) {
         if (x.kind === 'stun') { if (stat === 'defense') stuns.push(Number.isFinite(Number(x.defMod)) ? Number(x.defMod) : STUN_DEFENSE); continue; }
-        if (x.kind === 'haste' || x.kind === 'dot' || x.kind === 'nodefense' || x.kind === 'bleedroll' || x.kind === 'state') { if (x.kind === 'state' && x.mods) m += stateMod(x, stat); continue; }
-        if (statsOf(x).includes(stat) || (x.stat === 'all' && ALL_COVERS.includes(stat))) m += Number(x.mod) || 0;
+        if (x.kind === 'haste' || x.kind === 'dot' || x.kind === 'nodefense' || x.kind === 'bleedroll' || x.kind === 'state') { if (x.kind === 'state' && x.mods) add(x.name, stateMod(x, stat)); continue; }
+        if (statsOf(x).includes(stat) || (x.stat === 'all' && ALL_COVERS.includes(stat))) add(String(x.name || x.kind || 'condition').replace(/ \(.*\)$/, ''), x.mod);
     }
-    if (stuns.length) m += Math.min(...stuns);
-    for (const x of liveConditions(c)) m += stateMod({ mods: liveMods(c, x) }, stat);
-    return m;
+    if (stuns.length) add('stunned', Math.min(...stuns));
+    for (const x of liveConditions(c)) add(x.name, stateMod({ mods: liveMods(c, x) }, stat));
+    add(c?.posture?.name ? String(c.posture.name).toLowerCase() : 'posture', postureMod(c, stat, w)); // rules.postures: the posture it is in
+    return out;
+}
+
+/**
+ * Bonus (+) or penalty (−) dice on a roll of `kind` ('attack' | 'defense' | 'resist' | 'skill'): every `dice` modifier
+ * plus the `dice_<kind>` ones. On an attack, `attackedBy` is the target: its `dice_attacked` modifiers count too.
+ */
+export function diceMod(c, kind, w = null, attackedBy = null) {
+    let n = condMod(c, 'dice', w) + (kind ? condMod(c, `dice_${kind}`, w) : 0);
+    if (attackedBy && attackedBy !== c) n += condMod(attackedBy, 'dice_attacked', w);
+    return n;
+}
+
+/**
+ * A mixed pool's per-kind parts for `c` rolling with `w` (pack dice.kinds): kinds = a modifier per die kind from
+ * mods `pool_<kind>` (conditions, macros: { "pool_boost": "1", "pool_setback": "1" }), vars = c's formula variables
+ * plus the row's own (w.poolVars: { SKILL: 2 }), pool = the row's counts given outright (w.pool: { ability: 2 }).
+ * Spread into check()'s options. {} for packs without kinds.
+ */
+export function poolOpts(st, c, w = null) {
+    const K = packOf(st)?.dice?.kinds;
+    if (!K || !c) return {};
+    const kinds = {};
+    for (const k of Object.keys(K)) { const n = condMod(c, `pool_${k}`, w); if (n) kinds[k] = n; }
+    return { kinds, vars: { ...formulaVars(c), ...(w?.poolVars || {}) }, pool: w?.pool || {} };
 }
 
 // ── user-defined conditions (rules.conditions) ─────────────────────────
@@ -71,10 +109,29 @@ function liveMods(c, x) {
 }
 /** Live conditions of `c` as text for the log / LLM: "wounded: -1 attack, -1 defense". */
 export function liveConditionTexts(c) {
-    return liveConditions(c).map(x => {
-        const bits = [...Object.entries(liveMods(c, x)).filter(([, v]) => v).map(([k, v]) => `${signed(v)} ${k}`), x.noActions && "can't act", x.noDefense && "can't defend", x.stuck && "can't move"].filter(Boolean);
-        return `${x.name}${bits.length ? `: ${bits.join(', ')}` : ''}`;
-    });
+    return liveConditions(c).map(x => liveText(c, x));
+}
+function liveText(c, x) {
+    const bits = [...Object.entries(liveMods(c, x)).filter(([, v]) => v).map(([k, v]) => `${signed(v)} ${k}`), x.noActions && "can't act", x.noDefense && "can't defend", x.stuck && "can't move"].filter(Boolean);
+    return `${x.name}${bits.length ? `: ${bits.join(', ')}` : ''}`;
+}
+
+/**
+ * Log the rules conditions that are on by themselves (while) and came on or went off since the last look:
+ * "bo is now Reeling: -2 attack" / "bo is no longer Reeling". silent: only remember what is on (the fight's start).
+ */
+export function noteLiveConditions(st, silent = false) {
+    for (const c of st?.combatants || []) {
+        if (!Array.isArray(c.autoConditions) || !c.autoConditions.length) continue;
+        const live = liveConditions(c);
+        const now = live.map(x => x.name);
+        const was = Array.isArray(c.liveOn) ? c.liveOn : [];
+        if (!silent && ['ok', 'down'].includes(c.status)) {
+            for (const x of live.filter(y => !was.includes(y.name))) log(st, `${c.id} is now ${liveText(c, x)}`);
+            for (const n of was.filter(y => !now.includes(y))) log(st, `${c.id} is no longer ${n}`);
+        }
+        c.liveOn = now;
+    }
 }
 /** A live condition that stops acting / defending / moving. */
 const liveFlag = (c, flag) => liveConditions(c).some(x => x[flag]);
@@ -90,20 +147,98 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0 } = {}) {
     const def = conditionDef(st, name);
     if (!def) { log(st, `no condition "${name}" in the rules · nothing happens`); return null; }
     const vars = { ...pairVars(t, by), ...rollVars(st, by?.lastRoll), MARGIN: Number(margin) || 0, INJURY: Number(injury) || 0 };
+    // triggers 'condition': it is about to be put on (cancel: it isn't; `only` names conditions)
+    if (runTriggers(st, 'condition', { subject: t, other: by, name: def.name, vars: { ...vars } }).cancel) { log(st, `${t.id} is not ${def.name}`); return null; }
+    // conditions[].resist: a roll as it is put on; made, and it isn't put on (whatever else the hit did still happens)
+    if (def.resist) {
+        const R = rollOf(def.resist, vars);
+        const r = conditionRoll(st, t, R);
+        log(st, `${t.id} resists ${def.name}: ${attrName(t, R.stat, packOf(st))}${R.mod ? ` ${signed(R.mod)}` : ''} ${describeRoll(r)} → ${r.success ? `not ${def.name}` : `fails, ${def.name}`}`);
+        if (r.success) return null;
+    }
     const mods = {};
     for (const [k, f] of Object.entries(def.mods || {})) { const v = Math.round(evalFormula(f, vars) ?? 0); if (v) mods[k] = v; }
-    const recover = def.recover ? { stat: def.recover.stat, mod: String(Math.round(evalFormula(def.recover.mod, vars) ?? 0)), dc: def.recover.dc ? Math.round(evalFormula(def.recover.dc, vars) ?? 0) : null } : null;
+    const recover = def.recover ? rollOf(def.recover, vars) : null;
     const x = addCondition(st, t, {
         name: def.name, kind: 'state', state: def.name.toLowerCase(), stat: '', mod: 0, mods,
         noActions: def.noActions || undefined, noDefense: def.noDefense || undefined, stuck: def.stuck || undefined,
         turns: def.turns || 1, permanent: def.turns === 0 && !recover ? true : undefined, recover: recover || undefined,
         source: def.stacks ? (by?.id || '') : `condition:${def.name.toLowerCase()}`,
+        perTurn: def.perTurn || undefined, by: def.perTurn && by ? by.id : undefined,
     });
     if (def.turns === 0 && recover) x.untilRecovered = true;
+    if (def.form) x.form = structuredClone(def.form);
+    if (def.endOnDamage) x.endOnDamage = true;
+    if (def.on?.length) x.on = structuredClone(def.on); // its triggers, while it lasts
+    // kept up by the one who put it on: one at a time (an older one it keeps up ends)
+    if (def.concentration && by) {
+        for (const o of st.combatants) for (const y of conditions(o).filter(z => z !== x && z.keptBy === by.id)) { o.conditions = conditions(o).filter(z => z !== y); log(st, `${o.id} is no longer ${y.name} (${by.id} keeps up ${def.name} now)`); }
+        x.keptBy = by.id;
+    }
     const bits = [...Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`), def.noActions && "can't act", def.noDefense && "can't defend", def.stuck && "can't move"].filter(Boolean);
     const how = recover ? `until a ${recover.stat} roll${recover.dc !== null ? ` (DC ${recover.dc})` : ''} at the end of its turn${def.turns ? `, at most ${def.turns} turn${def.turns === 1 ? '' : 's'}` : ''}` : def.turns ? `for ${def.turns} turn${def.turns === 1 ? '' : 's'}` : 'for the rest of the fight';
-    log(st, `${t.id} is ${def.name}${bits.length ? ` (${bits.join(', ')})` : ''} ${how}${def.text ? ` · ${def.text}` : ''}`);
+    const per = def.perTurn ? ` · each turn: ${perTurnText(def.perTurn)}` : '';
+    log(st, `${t.id} is ${def.name}${bits.length ? ` (${bits.join(', ')})` : ''} ${how}${per}${def.text ? ` · ${def.text}` : ''}`);
     return x;
+}
+
+/** A condition roll's mod and DC worked out now: { stat, mod: number, dc: number | null }. */
+const rollOf = (R, vars) => ({ stat: R.stat, mod: Math.round(evalFormula(R.mod, vars) ?? 0), dc: R.dc ? Math.round(evalFormula(R.dc, vars) ?? 0) : null });
+
+/**
+ * A condition roll (conditions[].recover / resist) by `c`: its stat + mod + resist modifiers, against the DC when
+ * there is one (roll-under systems: the DC is a modifier). Resist dice count.
+ */
+function conditionRoll(st, c, R) {
+    const over = packOf(st).test !== 'under';
+    const dc = R.dc === null || R.dc === undefined || R.dc === '' ? null : Number(R.dc);
+    const parts = [{ label: attrName(c, R.stat, packOf(st)), n: attrRoll(st, c, R.stat) }, { label: 'mod', n: Number(R.mod) || 0 }, ...condParts(c, 'resist'), { label: 'DC', n: dc !== null && !over ? dc : 0 }].filter(x => x.n);
+    const value = parts.reduce((n, x) => n + x.n, 0);
+    return check(st, value, { ...(dc !== null && over ? { dc, vs: 'DC' } : {}), extra: diceMod(c, 'resist'), parts });
+}
+
+/** "hp +2, fp -1" (formulas as written). */
+const perTurnText = (per) => Object.entries(per).map(([k, f]) => `${k} ${/^[-+]/.test(String(f).trim()) ? '' : '+'}${f}`).join(', ');
+
+/** Dice written in a per-turn formula ("1d6 + 1") rolled, the rest read as a formula. */
+function perTurnValue(f, vars) {
+    const rolls = [];
+    const src = String(f).replace(/\b(\d+)d(\d+)\b/gi, (_, n, s) => { const d = rollDice(Number(n), Number(s)); rolls.push(...d); return `(${sum(d)})`; });
+    return { n: Math.round(evalFormula(src, vars) ?? 0), rolls };
+}
+
+/**
+ * conditions[].perTurn at the end of its owner's turn: each resource gains (+) or loses (−) what its formula gives.
+ * hp is capped at the maximum when gaining; fp / any other name is the resource of that name. onHp(c, before, x) runs after an HP change.
+ */
+function applyPerTurn(st, c, x, onHp) {
+    const by = x.by ? st.combatants.find(y => y.id === x.by) : null;
+    const vars = { ...pairVars(c, by), MARGIN: 0, INJURY: 0 };
+    for (const [k, f] of Object.entries(x.perTurn || {})) {
+        if (!['ok', 'down'].includes(c.status)) return;
+        const { n, rolls } = perTurnValue(f, vars);
+        if (!n) continue;
+        const how = rolls.length ? ` (${rolls.join(' + ')})` : '';
+        const key = k.toLowerCase();
+        if (key === 'hp') {
+            const before = c.hp;
+            c.hp = n > 0 ? Math.max(c.hp, Math.min(c.maxHp > 0 ? c.maxHp : c.hp + n, c.hp + n)) : c.hp + n;
+            if (c.hp === before) continue;
+            log(st, `${c.id} ${x.name}: ${n > 0 ? `regains ${c.hp - before}` : `loses ${before - c.hp}`} HP${how} · HP ${c.hp}/${c.maxHp}`);
+            onHp?.(c, before, x);
+            continue;
+        }
+        // the first resource (fp / its own name) or another one by name
+        const first = key === 'fp' || key === String(c.fpName || '').toLowerCase();
+        const pl = first ? null : (c.pools || []).find(p => p.name.toLowerCase() === key);
+        if (!first && !pl) continue;
+        const cur = first ? Number(c.fp) || 0 : pl.cur;
+        const max = first ? Number(c.maxFp) || 0 : pl.max;
+        const next = n > 0 ? Math.max(cur, Math.min(max > 0 ? max : cur + n, cur + n)) : Math.max(0, cur + n);
+        if (next === cur) continue;
+        if (first) c.fp = next; else pl.cur = next;
+        log(st, `${c.id} ${x.name}: ${next > cur ? `regains ${next - cur}` : `loses ${cur - next}`} ${first ? c.fpName || 'FP' : pl.name}${how} · ${next}/${max}`);
+    }
 }
 
 const stateMod = (x, stat) => (Number(x.mods?.[stat]) || 0) + (ALL_COVERS.includes(stat) ? Number(x.mods?.all) || 0 : 0);
@@ -151,7 +286,7 @@ export function addCondition(st, c, cond) {
     if (clock) entry.clock = clock.id;
     if (Number(cond.uses) > 0) entry.uses = Math.floor(Number(cond.uses));
     if (cond.untilStart) entry.untilStart = true;
-    for (const k of ['defMod', 'recover', 'stuck', 'noActions', 'holder', 'mods', 'maintain', 'bleed', 'permanent', 'every', 'defenses', 'state', 'noDefense']) if (cond[k] !== undefined && cond[k] !== null) entry[k] = structuredClone(cond[k]);
+    for (const k of ['defMod', 'recover', 'stuck', 'noActions', 'holder', 'mods', 'maintain', 'bleed', 'permanent', 'every', 'defenses', 'state', 'noDefense', 'perTurn', 'by']) if (cond[k] !== undefined && cond[k] !== null) entry[k] = structuredClone(cond[k]);
     if (cond.amount) entry.amount = { n: Number(cond.amount.n) || 0, sides: Number(cond.amount.sides) || 6, add: Number(cond.amount.add) || 0 };
     if (same >= 0) c.conditions[same] = entry; else c.conditions.push(entry);
     return entry;
@@ -199,6 +334,8 @@ export function conditionText(x) {
 export function tickConditions(st, side, ids = null, onDot = null, maintainPays = null) {
     const ended = (id) => { const o = st.combatants.find(y => y.id === id); return ids ? ids.includes(id) : o?.side === side; };
     for (const c of st.combatants) {
+        // rules conditions on by themselves (while) that heal or hurt every turn
+        if (ended(c.id)) for (const x of liveConditions(c).filter(y => y.perTurn)) applyPerTurn(st, c, x, onDot);
         if (!conditions(c).length) continue;
         const own = ended(c.id);
         // conditions on a clock count down with that combatant's turns; the rest with their owner's
@@ -214,6 +351,8 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             log(st, `${c.id} ${x.name}: ${dice.length ? `${dice.join(' + ')}${a.add ? ` ${signed(a.add)}` : ''} = ` : ''}${dmg} damage · ${c.id} HP ${c.hp}/${c.maxHp}`);
             onDot?.(c, before, x);
         }
+        // rules conditions that heal or hurt every turn (conditions[].perTurn)
+        for (const x of c.conditions.filter(y => y.kind === 'state' && y.perTurn && !y.fresh && ticks(y))) applyPerTurn(st, c, x, onDot);
         // bleeding from wounds (rules.bleeding): a roll every few turns, lost HP on a failure
         for (const x of c.conditions.filter(y => y.kind === 'bleedroll' && ticks(y))) {
             if (!['ok', 'down'].includes(c.status)) break;
@@ -238,9 +377,7 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             // a rules condition shaken off by a roll (conditions[].recover), against its DC when it has one
             if (x.kind === 'state' && x.recover?.stat) {
                 const mod = Number(x.recover.mod) || 0;
-                const over = packOf(st).test !== 'under';
-                const dc = x.recover.dc;
-                const r = check(st, attrRoll(st, c, x.recover.stat) + mod + condMod(c, 'resist') + (dc !== null && !over ? dc : 0), dc !== null && over ? { dc, vs: 'DC' } : {});
+                const r = conditionRoll(st, c, x.recover);
                 log(st, `${c.id} tries to shake off ${x.name}: ${attrName(c, x.recover.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}${r.success ? ` · no longer ${x.name}` : ` · still ${x.name}`}`);
                 if (r.success) return false;
                 if (x.untilRecovered) return true;
@@ -248,7 +385,7 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             // a stun that ends on a roll (rules.stun.recover)
             if (x.kind === 'stun' && x.recover?.stat) {
                 const mod = Math.round(evalFormula(x.recover.mod, formulaVars(c)) ?? 0);
-                const r = check(st, attrRoll(st, c, x.recover.stat) + mod);
+                const r = check(st, attrRoll(st, c, x.recover.stat) + mod, { extra: diceMod(c, 'resist') });
                 log(st, `${c.id} tries to shake off the stun: ${attrName(c, x.recover.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}${r.success ? ' · no longer stunned' : ' · still stunned'}`);
                 return !r.success;
             }
@@ -299,7 +436,8 @@ export function attrRoll(st, c, key) {
  */
 export function resists(st, caster, t, w, margin) {
     if (!w.resist || t.id === caster.id || t.side === caster.side) return false;
-    const r = check(st, attrRoll(st, t, w.resist) + condMod(t, 'resist'), { extra: condMod(t, 'dice', w) });
+    const rp = [{ label: attrName(t, w.resist, packOf(st)), n: attrRoll(st, t, w.resist) }, ...condParts(t, 'resist')].filter(x => x.n);
+    const r = check(st, rp.reduce((n, x) => n + x.n, 0), { extra: diceMod(t, 'resist', w), parts: rp });
     const won = r.success && r.margin >= margin;
     log(st, `${t.id} resists with ${attrName(t, w.resist, packOf(st))}: ${describeRoll(r)} → ${won ? 'resisted' : 'fails to resist'}`);
     return won;
@@ -366,7 +504,9 @@ export function applyEffect(st, a, t, w, { revive } = {}) {
             return true;
         }
         case 'none':
-            log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''} · no automatic effect, the narration (or you) decides what happens`);
+            // a rules condition it puts on is its effect (hitConditions logs it); else the narration decides
+            if (w.hb?.condition?.length) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
+            else log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''} · no automatic effect, the narration (or you) decides what happens`);
             return true;
         default:
             return false;
@@ -383,7 +523,8 @@ export function disarm(t) {
     if (!pool.length) return null;
     const w = pool.reduce((b, x) => (!b || x.skill > b.skill ? x : b), null);
     const key = base(w.name).split(/\s+/).filter(x => x.length > 2);
-    const defs = t.defenses.filter(d => /parry|block/i.test(d.name) && key.some(k => d.name.toLowerCase().includes(k)));
+    // its parries: the ones from its item (the sheet's `item`), else named after it
+    const defs = t.defenses.filter(d => (w.item && d.item ? d.item === w.item : /parry|block/i.test(d.name) && key.some(k => d.name.toLowerCase().includes(k))));
     t.weapons = t.weapons.filter(x => x !== w);
     t.defenses = t.defenses.filter(d => !defs.includes(d));
     t.disarmed = [...(t.disarmed || []), { weapon: w, defenses: defs }];
@@ -399,4 +540,23 @@ export function rearm(c, name) {
     c.weapons.push(got.weapon);
     c.defenses.push(...got.defenses);
     return got.weapon.name;
+}
+
+/**
+ * `t` took damage (`injury` > 0): conditions on it that end on damage end, and what it keeps up by concentration needs
+ * the rules' concentration roll ({DAMAGE} = the injury); failed, every one ends.
+ */
+export function onDamaged(st, t, injury) {
+    if (!(injury > 0) || !t) return;
+    const gone = conditions(t).filter(x => x.endOnDamage);
+    if (gone.length) { t.conditions = conditions(t).filter(x => !gone.includes(x)); log(st, `${t.id} is no longer ${gone.map(x => x.name).join(', ')} (hurt)`); }
+    const C = st.rules?.concentration;
+    const kept = st.combatants.flatMap(o => conditions(o).filter(x => x.keptBy === t.id).map(x => [o, x]));
+    if (!C || !kept.length) return;
+    const vars = { ...formulaVars(t), DAMAGE: injury };
+    const R = rollOf(C, vars);
+    const r = conditionRoll(st, t, R);
+    log(st, `${t.id} keeps up ${[...new Set(kept.map(([, x]) => x.name))].join(', ')}? ${attrName(t, R.stat, packOf(st))}${R.mod ? ` ${signed(R.mod)}` : ''} ${describeRoll(r)}`);
+    if (r.success) return;
+    for (const [o, x] of kept) { o.conditions = conditions(o).filter(z => z !== x); log(st, `${o.id} is no longer ${x.name}`); }
 }

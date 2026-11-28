@@ -41,6 +41,43 @@ export const GENERIC_RULES = {
     rangeMods: [{ match: [], table: [{ upTo: 10, mod: 0 }, { upTo: 30, mod: -2 }, { upTo: 100, mod: -4 }, { upTo: 300, mod: -6 }, { upTo: 1000, mod: -8 }], mod: '' }],
     // aiming: +1 per turn spent aiming, up to 3 turns
     aiming: { bonus: '{TURNS}', maxTurns: 3 },
+    // two actions a turn: one main action (attack, cast, use a skill or a potion, aim, a maneuver) and one move action
+    // (move, retreat, ready or switch what is in hand, change posture). A move can be paid with the main action when the
+    // move action is used; never the other way round. Extra actions (haste, {{extra-turn}}) are main actions.
+    economy: {
+        kinds: [{ name: 'main', per: 1 }, { name: 'move', per: 1 }],
+        extra: 'main',
+        costs: {
+            attack: 'main', ability: 'main', skill: 'main', maneuver: 'main', aim: 'main',
+            move_toward: 'move', move_away: 'move', flee: 'move', ready: 'move', reload: 'move', posture: 'move',
+            none: 'free', surrender: 'free',
+        },
+        uses: { move: ['main'] },
+    },
+    // postures, named like NPC Book's character states (a scene's "Leaning", "Walking", "Running" count as Standing);
+    // a fight starts in the character's current one. {MOVE} is the combatant's Move.
+    postures: {
+        default: 'Standing',
+        knockdown: 'Lying down',
+        list: [
+            { name: 'Standing', words: ['stand', 'stand up', 'get up', 'rise', 'leaning', 'walking', 'running'], text: 'normal' },
+            { name: 'Crouching', words: ['crouch', 'crouched', 'duck'], text: 'smaller target at range, slower',
+                mods: { attack: '-1', move: '-floor({MOVE} / 3)' }, against: [{ only: ['ranged'], mods: { attacked: '-1' } }] },
+            { name: 'Kneeling', words: ['kneel', 'knelt'], text: 'steady but slow',
+                mods: { attack: '-1', defense: '-1', move: '-{MOVE} + 1' }, against: [{ only: ['ranged'], mods: { attacked: '-1' } }] },
+            { name: 'Sitting', words: ['sit', 'seated', 'sit down'], text: 'caught off guard',
+                mods: { attack: '-2', defense: '-2', move: '-{MOVE} + 1' } },
+            { name: 'Lying down', words: ['lying down', 'lie down', 'prone', 'drop', 'go prone'], text: 'hard to hit at range, easy up close',
+                mods: { attack: '-4', defense: '-3', move: '-{MOVE} + 1' },
+                against: [{ only: ['ranged'], mods: { attacked: '-2' } }, { only: ['melee'], mods: { attacked: '+2' } }] },
+        ],
+        // every change is a move action
+        moves: [{ from: '*', to: '*', cost: 'move' }],
+    },
+    // what is in hand: a primary hand and an off-hand (the character sheet's Equipment tab sets them, the fight setup
+    // can change them). Only what is in hand attacks and parries (a shield blocks only in hand); switching is a "ready"
+    // (a move action). Unarmed attacks are always ready. offHand: a modifier for attacks from the off-hand, e.g. "-2".
+    held: { weapons: 2, hands: 2, free: ['punch', 'kick', 'bite', 'claw', 'unarmed', 'natural'], offHand: '' },
     escapeDistance: 50,
     defaultRangedRange: 100,
     defaultMove: 5,

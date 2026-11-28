@@ -20,7 +20,7 @@
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { check, describeRoll, packOf, isOver } from './system.js';
 import { log, downThreshold } from './state.js';
-import { attrRoll, attrName, attrValue, condMod } from './effects.js';
+import { attrRoll, attrName, attrValue, condMod, diceMod } from './effects.js';
 import { fireAllyDown } from './resolve.js';
 
 const rolls = (st) => (Array.isArray(st.rules?.hpRolls) ? st.rules.hpRolls : []);
@@ -97,7 +97,7 @@ export function makeHpRoll(st, c, r) {
     // resist modifiers (macro mods.resist, buffs) count on these rolls too, when there is a stat to roll
     const mod = Math.round(formula(r.mod, c, 0)) + (r.stat ? condMod(c, 'resist') : 0);
     const dc = r.dc !== '' && isOver(st) ? Math.round(formula(r.dc, c, packOf(st).checks.normal)) : undefined;
-    const res = check(st, base + mod, { dc });
+    const res = check(st, base + mod, { dc, ...(r.stat ? { extra: diceMod(c, 'resist') } : {}) });
     const by = r.stat ? ` (${attrName(c, r.stat, packOf(st))} ${isOver(st) ? '' : attrValue(c, r.stat)}${mod ? ` ${mod > 0 ? '+' : ''}${mod}` : ''})`.replace(/\s+\)/, ')') : '';
     if (res.crit === 'success' && r.critSuccess && r.critSuccess !== 'none') {
         log(st, `${c.id} ${r.name}${by}: ${describeRoll(res)}`);

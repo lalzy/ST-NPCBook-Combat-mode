@@ -15,6 +15,7 @@ import { dist, opponents, allies } from './geometry.js';
 import { check as rollCheck, describeRoll, packOf, needsText, roleOf } from './system.js';
 import { attrValue, attrName, attrRoll, condMod, isStunned, addCondition, disarm } from './effects.js';
 import { checkOver, attack, runQueue } from './resolve.js';
+import { knockedDown } from './wounds.js';
 
 /** Attribute roles (each sheet names them its own way: ST / Str, DX / Dex…). */
 export const ATTRS = ['strength', 'agility', 'mind', 'health', 'will', 'perception'];
@@ -405,7 +406,7 @@ export function narrativeAction(st, check) {
     switch (check.effect) {
         case 'surrender': t.status = 'surrendered'; log(st, `${t.id} surrenders.`); break;
         case 'bind': t.status = 'bound'; log(st, `${t.id} is tied up and out of the fight.`); break;
-        case 'knockdown': addCondition(st, t, { name: 'knocked down', kind: 'stun', turns: 1, source: a.id }); log(st, `${t.id} is knocked down and loses its next action.`); break;
+        case 'knockdown': addCondition(st, t, { name: 'knocked down', kind: 'stun', turns: 1, source: a.id }); log(st, `${t.id} is knocked down and loses its next action.`); knockedDown(st, t); break;
         case 'disarm': { const w = disarm(t); log(st, w ? `${t.id} drops ${w.name}.` : `${t.id} has no weapon to lose.`); break; }
         case 'kill': t.status = 'dead'; log(st, `${t.id} is dead.`); break;
         case 'distract': addCondition(st, t, { name: 'distracted', kind: 'debuff', stat: 'defense', mod: -2, turns: 1, source: a.id }); log(st, `${t.id} is distracted: -2 to defend this turn.`); break;

@@ -117,8 +117,8 @@ test('debuff lowers defenses, buff raises attacks, self buff adds DR', () => {
     // Bob attacks at 14+2 = 16; goblin blocks 10-3 = 7
     forceDice(6, 5, 4, 3, 3, 2, 1, 1, 1);
     act(st, { actor: 'bob', action: 'attack', target: 'goblin' });
-    assert.ok(st.turnLog.some(l => /bob Broadsword \(swing\) → goblin \(\+2\): 6 \+ 5 \+ 4 = 15 vs 16/.test(l)));
-    assert.ok(st.turnLog.some(l => /= 8 vs 7 · failure/.test(l)));
+    assert.ok(st.turnLog.some(l => /bob Broadsword \(swing\) → goblin \(\+2\): 6 \+ 5 \+ 4 = 15 vs 14 \(Broadsword \(swing\)\) \+ 2 \(Bless\) = 16/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /= 8 vs 10 \(Block \(Shield\)\) - 3 \(Curse\) = 7 · failure/.test(l)), st.turnLog.join('\n'));
     forceDice(3, 3, 3);
     act(st, { actor: 'ansel', action: 'cast', weapon: 'Iron Skin' });
     assert.equal(condMod(byId(st, 'ansel'), 'dr'), 3);

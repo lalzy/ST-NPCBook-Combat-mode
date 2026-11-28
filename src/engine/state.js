@@ -3,12 +3,15 @@ import { evalFormula, formulaVars } from '../core/formula.js';
 import { setupInitiative } from './initiative.js';
 import { applySituations } from './abilityRules.js';
 import { fatigueCheck } from './resolve.js';
+import { defaultPosture, postureText } from './posture.js';
+import { noteLiveConditions } from './effects.js';
+import { startCountdown } from './scenario.js';
 
 /**
  * A new fight. first: who starts when turns go by side. ambush: 'player' | 'enemy' | '' — with a turn order
  * (rules.initiative), the ambushing side gets one turn before the order starts; by side, it simply goes first.
  */
-export function createCombat({ title, scene, combatants, rules, first, ambush = '', bystanders = [], pack = null, situations = null }) {
+export function createCombat({ title, scene, combatants, rules, first, ambush = '', countdowns = [], pack = null, situations = null }) {
     const amb = ambush === 'player' || ambush === 'enemy' ? ambush : '';
     const st = {
         v: 1,
@@ -21,7 +24,8 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         turnIds: null,              // with a turn order: who acts this turn (null = everyone on the acting side)
         init: null,                 // with a turn order: { order, script, pos, ambush }
         combatants,
-        bystanders,                 // [{ name }] present in the scene, not fighting (told to the LLM)
+        countdowns: [],             // [{ id, text, left, effect }] (scenario.js): something happens after N rounds
+        endedBy: '',                // why the fight ended early (a countdown, a trigger), for the LLM to narrate
         transcript: [],             // [{ who: 'narrator'|'engine'|'plan'|'note', text }]
         turnLog: ['Combat begins.'],
         lastResults: [],            // engine lines from the previous turn, sent to the LLM
@@ -38,6 +42,12 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
     setupInitiative(st, amb);
     applySituations(st);
     for (const c of combatants) fatigueCheck(st, c);
+    // rules.postures: who starts in another posture than the default (lying down, sitting…)
+    const dflt = defaultPosture(rules);
+    for (const c of combatants) if (c.posture && c.posture.name !== dflt?.name) st.turnLog.push(`${c.id} starts ${postureText(c)}`);
+    noteLiveConditions(st, true);
+    // countdowns: the rules' own, then the fight's (the LLM's [countdown …] line at setup, or yours)
+    for (const x of [...(rules?.countdowns || []), ...(Array.isArray(countdowns) ? countdowns : [])]) startCountdown(st, x);
     return st;
 }
 

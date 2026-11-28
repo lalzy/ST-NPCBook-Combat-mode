@@ -1,6 +1,8 @@
 import { MODULE, DEFAULT_SETTINGS } from './constants.js';
 import { ctx } from './context.js';
 import { fillRules } from './rules.js';
+import { BUILT_INS } from './builtins.js';
+import { isTemplateStore, newStore, templateRules } from '../ui/rulesTemplates.js';
 
 /** This extension's settings, filled with defaults. */
 export function settings() {
@@ -9,9 +11,20 @@ export function settings() {
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
         if (s[k] === undefined) s[k] = structuredClone(v);
     }
-    // the user's values always win: only keys that are missing get a default
-    s.rules = fillRules(s.rules);
+    // rules: only the active template's id is kept (rulesTemplates). An older install kept a copy of the rules in
+    // `rules`: it becomes a template (a copy of a built-in becomes that built-in again), then the copy goes.
+    if (!isTemplateStore(s.rulesTemplates)) {
+        const old = s.rules && typeof s.rules === 'object' && !Array.isArray(s.rules) ? s.rules : null;
+        s.rulesTemplates = newStore({ activeRules: old, activeName: old?.name && old.name !== BUILT_INS[1].rules.name ? String(old.name) : 'My rules', builtIns: BUILT_INS });
+        ctx().saveSettingsDebounced?.();
+    }
+    if ('rules' in s) { delete s.rules; ctx().saveSettingsDebounced?.(); }
     return s;
+}
+
+/** The rules of the active template, fetched by its id now (a built-in straight from code), missing keys filled in. */
+export function activeRules() {
+    return fillRules(templateRules(settings().rulesTemplates, BUILT_INS));
 }
 
 export function saveSettings() {

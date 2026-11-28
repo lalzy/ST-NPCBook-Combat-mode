@@ -2,6 +2,7 @@
  * Combat mode screen. Owns the open combat, renders it, and turns clicks into engine calls.
  * The main chat is locked while this is open; state is saved to the chat's metadata after every change.
  */
+import { heldBack } from './heldBack.js';
 import { MODULE } from '../core/constants.js';
 import { ctx, chatMeta } from '../core/context.js';
 import { settings } from '../core/settings.js';
@@ -25,6 +26,9 @@ import { rosterView } from './views/roster.js';
 import { turnPanelView } from './views/turnPanel.js';
 import { desktopView, wantsDesktop, arrangeReview, DESK_SCROLLERS } from './views/desktop.js';
 import { esc } from '../core/text.js';
+import { hooks } from '../engine/hooks.js';
+import { addCombatant } from '../engine/scenario.js';
+import { characterNamed, pickJoiner } from './joining.js';
 import { debugOn, newDebugEntry, connectionInfo, clearDebug, debugEntries, lastDebugEntry, entryText, rollLog, rollStats, clearRolls } from '../core/debug.js';
 
 let st = null;
@@ -45,6 +49,7 @@ export function openArena(state) {
     if (root) closeArena({ save: false });
     st = state;
     ui = freshUi();
+    hooks.summon = characterNamed; // summons and countdowns bring characters in from the scene / Bestiary
     root = document.createElement('div');
     root.id = 'gc_overlay';
     root.setAttribute('role', 'dialog');
@@ -242,6 +247,11 @@ async function onClick(e) {
             return;
         }
         case 'end': return endCombat();
+        case 'join': { // "Add combatant": someone joins the running fight
+            const j = await pickJoiner(st);
+            if (j && st) change(s => { addCombatant(s, j.ch, { side: j.side, controller: j.controller, role: j.role, count: j.count }); s.lastResults = s.turnLog.slice(); });
+            return;
+        }
         case 'win-min': case 'win-max': case 'win-normal': // desktop card: minimize / maximize / restore
             win = d.act.slice(4);
             return render();
@@ -352,7 +362,8 @@ async function onClick(e) {
         }
         case 'do': {
             const f = normalizeForm(st, ui.form);
-            change(s => playerAction(s, { actor: f.actor, action: f.action, target: f.target || null, weapon: f.weapon || null, yards: Number(f.yards) || null, mod: Number(f.mod) || 0, location: f.location || null, ...(Number(f.power) > 0 ? { power: Number(f.power) } : {}) }));
+            ui.form = { ...ui.form, posture: '' };
+            change(s => playerAction(s, { actor: f.actor, action: f.action, target: f.target || null, weapon: f.weapon || null, yards: Number(f.yards) || null, mod: Number(f.mod) || 0, location: f.location || null, ...(Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(f.posture ? { posture: f.posture } : {}) }));
             return;
         }
         case 'defend':
@@ -540,6 +551,8 @@ async function endCombat() {
     if (result !== c.POPUP_RESULT.AFFIRMATIVE && result !== 2) return;
     delete chatMeta()[MODULE];
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
+    // what each character holds now goes back to its sheet's Equipment tab
+    heldBack(st);
     // the dead leave NPC Book's scene when this summary is sent (see deaths.js); without a summary nobody does
     if (result === c.POPUP_RESULT.AFFIRMATIVE) holdDeaths(st.combatants); else dropDeaths();
     closeArena({ save: false });

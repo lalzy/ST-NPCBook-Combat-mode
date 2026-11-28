@@ -354,7 +354,8 @@ test('maneuvers: all-out defense gives a second defense, rapid strike makes two 
 
 test('situations: fight-wide modifiers, scoped to matching abilities, and things they block', () => {
     const rules = { situations: [{ name: 'Rain', text: 'water everywhere', mods: { skill: '2' }, only: ['water'] }, { name: 'No mana', blocks: ['spell'] }] };
-    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Water Jet', target: 12, ability: 'spell', attack: true, use: 'utility', fx: 'buff', aim: 'self', stat: 'attack', mod: 1, cost: 0 }] });
+    // "water": an effect written on the ability (its name is never a keyword)
+    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Water Jet', target: 12, ability: 'spell', attack: true, use: 'utility', fx: 'buff', aim: 'self', stat: 'attack', mod: 1, cost: 0 }], macros: [{ name: 'water', args: [], from: 'Water Jet', row: 'ability' }] });
     const st = fight({ rules, a: CASTER });
     const h = by(st, 'hero');
     setSituation(st, 'Rain', true);

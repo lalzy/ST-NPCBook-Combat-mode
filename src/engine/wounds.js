@@ -8,22 +8,34 @@
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { check, describeRoll, packOf } from './system.js';
 import { log, active } from './state.js';
-import { addCondition, attrRoll, attrName, stunTarget, disarm, conditions, condMod, putCondition } from './effects.js';
+import { addCondition, attrRoll, attrName, stunTarget, disarm, conditions, condMod, diceMod, putCondition } from './effects.js';
 import { moveAway, moveToward, dist } from './geometry.js';
-import { attackKeywords } from './homebrew.js';
+import { attackKeywords, formOf } from './homebrew.js';
 import { locationList } from './locations.js';
 import { signed } from '../core/text.js';
+import { handsMode, handsFor, heldName, dropFromHand } from './held.js';
+import { putInPosture, postureText } from './posture.js';
 import { fireAllyDown } from './resolve.js';
 
 const num = (f, vars, d = 0) => { const v = evalFormula(f, vars); return v === null ? d : v; };
 const inLoc = (loc, names) => !names.length || (!!loc && (names.includes(loc.name.toLowerCase()) || (loc.groups || []).some(g => names.includes(g))));
 const typeOk = (w, types) => !types.length || types.includes(String(w?.damage?.type || '').toLowerCase()) || types.some(k => attackKeywords(w).includes(` ${k} `));
 
+/** Knocked down: into the rules' knockdown posture (rules.postures.knockdown), when there is one. */
+export function knockedDown(st, t) {
+    const name = st.rules?.postures?.knockdown;
+    if (!name || t.posture?.name === name) return;
+    if (putInPosture(st.rules, t, name)) log(st, `${t.id} is now ${postureText(t)}`);
+}
+
 /** An outcome of a wound roll or wound effect: stun, knockdown, down or dead. */
 export function woundOutcome(st, t, what, why, turns = 1) {
     switch (what) {
         case 'stun': stunTarget(st, t, turns, why); return;
-        case 'knockdown': stunTarget(st, t, turns, why, 'knocked down'); return;
+        case 'knockdown':
+            stunTarget(st, t, turns, why, 'knocked down');
+            knockedDown(st, t);
+            return;
         case 'down':
             if (t.status !== 'ok') return;
             t.status = 'down';
@@ -46,7 +58,7 @@ export function woundOutcome(st, t, what, why, turns = 1) {
 function woundRoll(st, t, r, vars, why, turns, hit = null) {
     // the one rolling resists its injury: its resist modifiers (macro mods.resist, buffs) count, like on any resist roll
     const mod = Math.round(num(r.mod, vars, 0)) + condMod(t, 'resist', hit);
-    const res = check(st, attrRoll(st, t, r.stat) + mod);
+    const res = check(st, attrRoll(st, t, r.stat) + mod, { extra: diceMod(t, 'resist', hit) });
     let then = res.success ? (r.onSuccess || 'none') : r.onFailure;
     if (!res.success) for (const w of r.worse || []) if (-res.margin >= w.by) { then = w.then; break; }
     log(st, `${t.id} ${why}: ${attrName(t, r.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(res)}${then !== 'none' ? ` → ${then}` : ''}`);
@@ -70,8 +82,9 @@ function woundEffect(st, t, loc, e, what, injury) {
     if (e.drop) {
         // what that hand held is dropped
         if (Array.isArray(t.held) && t.held.length) {
-            const name = t.held.pop();
-            const w = t.weapons.find(x => x.name === name);
+            // counting hands: the off-hand's item (else the primary's)
+            const name = handsMode(st.rules) && t.inHand ? dropFromHand(t, 'off') : t.held.pop();
+            const w = t.weapons.find(x => x.name === name || heldName(x) === name);
             if (w) { t.weapons = t.weapons.filter(x => x !== w); t.disarmed = [...(t.disarmed || []), { weapon: w, defenses: [] }]; }
             log(st, `${t.id} drops ${name}`);
         } else {
@@ -96,7 +109,7 @@ function woundEffect(st, t, loc, e, what, injury) {
  * location's cap (a hit that would do more than the cap still counts in full toward crippling).
  */
 export function locationWound(st, t, loc, injury, w, raw = injury) {
-    if (!loc || !(loc.cripple || loc.sever) || t.homebrew?.noWounds || !(injury > 0)) return;
+    if (!loc || !(loc.cripple || loc.sever) || formOf(t).noWounds || !(injury > 0)) return;
     t.wounds ||= {};
     const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
     s.injury += raw;
@@ -126,6 +139,18 @@ function trimHeld(st, t) {
     const h = handsOf(st, t);
     if (h.total && !h.free) t.handsGone = true;
     if (!h.total || !Array.isArray(t.held)) return;
+    if (handsMode(st.rules) && t.inHand) {
+        // counting hands: what needs more hands than are left
+        const left = Math.min(Number(st.rules.held.hands) || 2, h.free);
+        const need = () => (t.inHand.primary ? handsFor(t, t.inHand.primary) : 0) + (t.inHand.off ? 1 : 0);
+        while ((t.inHand.primary || t.inHand.off) && need() > left) {
+            const name = dropFromHand(t, t.inHand.off && !(left >= 1 && handsFor(t, t.inHand.primary) === 2) ? 'off' : 'primary');
+            const w = t.weapons.find(x => x.name === name || heldName(x) === name);
+            if (w) { t.weapons = t.weapons.filter(x => x !== w); t.disarmed = [...(t.disarmed || []), { weapon: w, defenses: [] }]; }
+            log(st, `${t.id} can't hold ${name} any more and drops it`);
+        }
+        return;
+    }
     const cap = Math.min(Number(st.rules.held?.weapons) || 0, h.free);
     while (st.rules.held?.weapons > 0 && t.held.length > cap) {
         const name = t.held.pop();

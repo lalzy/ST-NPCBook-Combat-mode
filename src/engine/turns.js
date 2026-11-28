@@ -4,7 +4,11 @@
  */
 import { byId, log, active, helpless, downThreshold } from './state.js';
 import { enqueue, runQueue, finishDefense, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep } from './resolve.js';
-import { tickConditions, addCondition, removeCondition, conditionText, startOwnTurn } from './effects.js';
+import { tickConditions, addCondition, removeCondition, conditionText, startOwnTurn, noteLiveConditions } from './effects.js';
+import { putInPosture } from './posture.js';
+import { resetUse } from './economy.js';
+import { runTriggers, resetTriggerUses } from './triggers.js';
+import { tickCountdowns, tickSummons, startCountdown } from './scenario.js';
 import { pool, canAfford, findWeapon } from './lookup.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { applySituations, effectiveWeapon } from './abilityRules.js';
@@ -20,7 +24,10 @@ export function beginTurn(st, list) {
         startOwnTurn(st, c);
         c.defUsed = {};
         c.attacksBy = {};
+        resetTriggerUses(c);
     }
+    // triggers at the start of their turn (rules hooks, macros' and conditions' `on`)
+    for (const c of list) if (st.phase !== 'over') { runTriggers(st, 'turnStart', { subject: c }); runQueue(st); }
 }
 
 /** A user-controlled combatant acts. step = { actor, action, target, weapon, yards, mod } */
@@ -52,7 +59,7 @@ export function runPlan(st) {
     st.review = null;
     st.phase = 'running';
     st.queue = [];
-    for (const c of st.combatants) if (c.controller === 'llm') { c.used = Number(c.owed) || 0; c.owed = 0; }
+    for (const c of st.combatants) if (c.controller === 'llm') { resetUse(st.rules, c, Number(c.owed) || 0); c.owed = 0; }
     beginTurn(st, st.combatants.filter(c => c.controller === 'llm' && inTurn(st, c)));
     for (const s of rv.steps.filter(s => !s.off)) {
         enqueue(st, { t: 'step', step: stripStep(s), source: 'plan' });
@@ -70,7 +77,7 @@ export function startPlayerTurn(st) {
         st.review = null;
     }
     rearmReactions(st);
-    for (const c of st.combatants) { c.acted = false; if (c.controller === 'user') { c.used = Number(c.owed) || 0; c.owed = 0; } else c.used = 0; }
+    for (const c of st.combatants) { c.acted = false; if (c.controller === 'user') { resetUse(st.rules, c, Number(c.owed) || 0); c.owed = 0; } else resetUse(st.rules, c, 0); }
     beginTurn(st, st.combatants.filter(c => c.controller === 'user' && inTurn(st, c)));
     st.phase = 'player';
 }
@@ -86,8 +93,15 @@ export function endTurn(st) {
     const side = fromPlayer ? 'player' : 'enemy';
     const ids = byInitiative(st) && Array.isArray(st.turnIds) ? [...st.turnIds] : null;
     const enders = st.combatants.filter(c => (ids ? ids.includes(c.id) : c.side === side));
+    for (const c of enders) runTriggers(st, 'turnEnd', { subject: c });
     // damage over time (poisoned, bleeding…) and conditions counting down (lasting abilities kept up by paying again)
-    tickConditions(st, side, ids, (c, before) => { afterHpChange(st, c, before); runQueue(st); }, (c, x) => maintainPays(st, x));
+    tickConditions(st, side, ids, (c, before) => {
+        // healed (conditions[].perTurn): back on its feet above the down threshold; else what being hurt does
+        if (c.hp > before) { healedHpRolls(st, c); if (c.status === 'down' && c.hp > downThreshold(st.rules, c)) { c.status = 'ok'; log(st, `${c.id} is back on their feet`); } }
+        else afterHpChange(st, c, before);
+        runQueue(st);
+    }, (c, x) => maintainPays(st, x));
+    noteLiveConditions(st);
     // charged abilities held ready (macro deliver with turns) run out
     for (const c of enders) {
         if (!Array.isArray(c.charges) || !c.charges.length) continue;
@@ -97,6 +111,7 @@ export function endTurn(st) {
     for (const c of enders) if (st.phase !== 'over') turnHpRolls(st, c);
     checkOver(st);
     st.turnNo = (Number(st.turnNo) || 0) + 1;
+    const round = st.round;
     if (st.phase !== 'over') {
         if (ids) advance(st);
         else {
@@ -104,6 +119,8 @@ export function endTurn(st) {
             st.next = fromPlayer ? 'enemy' : 'player';
         }
     }
+    // a round went by: countdowns go down, and the ones at 0 go off
+    if (st.phase !== 'over' && st.round !== round) { tickSummons(st); tickCountdowns(st); checkOver(st); }
     if (st.phase === 'over') return true; // the end-of-turn lines stay on screen with the result
     st.lastResults = st.turnLog.slice();
     if (st.turnLog.length) st.transcript.push({ who: 'engine', text: st.turnLog.join('\n') });
@@ -234,11 +251,15 @@ export function editCombatant(st, id, field, value) {
     } else if (field === 'pos') {
         c.pos = Number(value) || 0;
         log(st, `(edit) ${c.id} position → ${c.pos} yd`);
+    } else if (field === 'posture') {
+        // set by hand: no cost
+        if (putInPosture(st.rules, c, value)) log(st, `(edit) ${c.id} posture → ${c.posture.name}`);
     } else if (field === 'status') {
         c.status = ['ok', 'down', 'dead', 'fled', 'surrendered', 'bound'].includes(value) ? value : c.status;
         log(st, `(edit) ${c.id} status → ${c.status}`);
     }
     if (st.phase === 'over' && c.status === 'ok') st.phase = st.next === 'enemy' ? 'enemyDone' : 'player';
+    noteLiveConditions(st);
     checkOver(st);
 }
 
@@ -260,6 +281,7 @@ export function removeManualCondition(st, id, i) {
 }
 
 function pushTranscript(st, rv) {
+    for (const x of rv.countdowns || []) startCountdown(st, x); // deadlines the LLM's reply set
     if (rv.narration && rv.narration.trim()) st.transcript.push({ who: 'narrator', text: rv.narration.trim() });
     const steps = (rv.steps || []).filter(s => !s.off).map((s, i) => `${i + 1}. ${stepText(s)}`);
     const reacts = (rv.reactions || []).filter(r => !r.off).map(reactionText);
@@ -298,5 +320,5 @@ export function reactionText(r) {
     return `${r.actor} ${trig}${r.target ? ` (${r.target})` : ''} → ${r.action}${r.arg ? ` ${r.arg}` : ''}`;
 }
 
-const stripStep = ({ actor, action, target, weapon, yards, mod, location, power }) => ({ actor, action, target: target || null, weapon: weapon || null, yards: yards || null, mod: mod || 0, location: location || null, ...(Number(power) > 0 ? { power: Number(power) } : {}) });
+const stripStep = ({ actor, action, target, weapon, yards, mod, location, power, posture }) => ({ actor, action, target: target || null, weapon: weapon || null, yards: yards || null, mod: mod || 0, location: location || null, ...(Number(power) > 0 ? { power: Number(power) } : {}), ...(posture ? { posture } : {}) });
 const stripReaction = ({ actor, trigger, value, action, arg, target }) => ({ actor, trigger, value: value ?? null, action, arg: arg || '', target: target || null, fired: false });

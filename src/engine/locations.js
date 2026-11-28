@@ -12,6 +12,7 @@
  *            cap: '' (formula: most injury one hit there can do, e.g. '{HPMAX} / 2') }]
  * }
  */
+import { formOf } from './homebrew.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { rollDice, sum } from './dice.js';
 
@@ -32,7 +33,7 @@ export function parseTotals(text) {
  * Without `t`: rules.hitLocations.
  */
 export function bodyOf(st, t = null) {
-    const name = t?.homebrew?.body;
+    const name = formOf(t).body;
     return (name && st.rules?.bodies?.[name]) || st.rules?.hitLocations || { list: [] };
 }
 /** Are hit locations on (for `t`, or at all when `t` is left out: the main table or any body)? */

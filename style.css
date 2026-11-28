@@ -426,3 +426,14 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 /* stage 3: how it ended | recap */
 .gc-desk .gc-finale { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .gc-desk .gc-finale > :not(label) { grid-column: 1 / -1; }
+
+/* setup: countdowns (something happens after N rounds) */
+.gc-su-countdowns { display: flex; flex-direction: column; gap: 4px; }
+.gc-su-cd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.gc-su-cd > input[data-cdk="text"] { flex: 1 1 12em; min-width: 8em; }
+.gc-su-cd label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.gc-su-cd select { width: auto; }
+/* fight screen: countdowns, add combatant */
+.gc-countdowns { display: flex; flex-wrap: wrap; gap: 6px; font-size: .9em; }
+.gc-countdown { padding: 1px 8px; border-radius: 10px; border: 1px solid var(--SmartThemeBorderColor, #888); }
+.gc-countdown-end { border-color: #c44; }

@@ -1,4 +1,5 @@
 import { active } from './state.js';
+import { formOf } from './homebrew.js';
 
 /** One line of positions, in yards. Distance is the gap between two combatants. */
 export const dist = (a, b) => Math.abs(a.pos - b.pos);
@@ -30,7 +31,8 @@ export function moveAway(c, from, yards) {
 
 export function inReach(c, w, t) {
     const d = dist(c, t);
-    return w.ranged ? d <= (w.range ?? 0) : d <= Math.max(1, w.reach ?? 1);
+    // melee reach: the weapon's, plus what a condition's form adds (rules.conditions[].reach: an enlarged one)
+    return w.ranged ? d <= (w.range ?? 0) : d <= Math.max(1, (w.reach ?? 1) + formOf(c).reach);
 }
 
 export function clampYards(yards, move) {

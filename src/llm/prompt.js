@@ -2,11 +2,15 @@ import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
 import { packOf } from '../engine/system.js';
 import { defenseNumber } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
-import { allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon } from '../engine/lookup.js';
+import { allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
 import { conditions, conditionText, liveConditionTexts, aimOf, fxOf } from '../engine/effects.js';
+import { posturesOn, postureChoices, postureText, costText } from '../engine/posture.js';
 import { locationsOn, locationList } from '../engine/locations.js';
-import { macroSummary } from '../engine/homebrew.js';
+import { macroSummary, formOf } from '../engine/homebrew.js';
+import { economyOf, leftText, costWords, economyCostsText } from '../engine/economy.js';
+import { handsMode, handsFor } from '../engine/held.js';
 import { effectiveWeapon, activeSituations } from '../engine/abilityRules.js';
+import { countdownTexts } from '../engine/scenario.js';
 
 export const DEFAULT_SYSTEM_PROMPT = `You control one side in a turn-based combat. A rules engine does every dice roll and calculation; you only decide what your combatants try to do, and you narrate.
 Reply in exactly this format and nothing else:
@@ -34,10 +38,11 @@ REACTIONS:
 Write every line exactly like this: no square brackets, always "->" between the trigger and what they do.
 You may play combatants on BOTH sides: enemies (marked YOURS) and allies of the player (marked YOURS · ALLY). Play each one in earnest for its own side: allies fight the enemy side with full effort, enemies fight the player's side. Never attack a combatant's own side. Bystanders are present but not fighting: never target them.
 Tactics: give every combatant you play its best useful action each turn. Prefer an attack or offensive ability listed under "can hit now"; casters cast their offensive spells from range instead of waiting. Move closer only when nothing is in reach; "hold" only when nothing useful is possible.
-Write PLAN steps only when your side acts next; they run in the order you list them. Always write REACTIONS: they decide how your combatants respond during the other side's next turn. Use only the ids, actions, weapons, abilities, defenses and triggers listed. Abilities (spells, psionics, powers…) do what their description says (damage, heal, buff, debuff, stun, disarm…); ones with a cost (FP, mana, slots…) need it. A combatant gets one attack, ability or skill use a turn (more when it shows "N actions a turn"); moving is free. Stunned combatants lose their action; a disarmed one can "ready" to pick its weapon up. When an ability has no automatic effect, the engine only reports whether it worked and you narrate the result.`;
+Write PLAN steps only when your side acts next; they run in the order you list them. Always write REACTIONS: they decide how your combatants respond during the other side's next turn. Use only the ids, actions, weapons, abilities, defenses and triggers listed. Abilities (spells, psionics, powers…) do what their description says (damage, heal, buff, debuff, stun, disarm…); ones with a cost (FP, mana, slots…) need it. A combatant gets one attack, ability or skill use a turn (more when it shows "N actions a turn") and moving is free, unless an [Action economy] line says otherwise. Stunned combatants lose their action; a disarmed one can "ready" to pick its weapon up. When an ability has no automatic effect, the engine only reports whether it worked and you narrate the result. When the story sets a new deadline (reinforcements in 3 rounds, the fuse burns down), add one line to NARRATION: [countdown 3: guards arrive | summon Guard 2], [countdown 4: the bomb goes off | end] (the fight ends then) or [countdown 2: the bridge collapses] (you narrate it); the engine counts it down and enforces it.`;
 
 /** The user-turn prompt: situation, last results, allowed vocabulary. */
 export function buildPrompt(st) {
+    const econ = economyOf(st.rules);
     const L = [];
     L.push(`[Scene] ${st.scene || st.title}`);
     const turn = Array.isArray(st.turnIds) ? st.turnIds : null; // turn order: only these act now
@@ -62,25 +67,35 @@ export function buildPrompt(st) {
             : (c.side === 'player' ? (llmAllies ? 'the player acts' : 'opponent') : 'enemy side, played by the player');
         const far = opponents(st, c).map(o => `${o.id} ${dist(c, o)} yd`).join(', ');
         const res = [c.maxFp > 0 ? `${c.fpName || 'FP'} ${c.fp}/${c.maxFp}` : '', ...(c.pools || []).filter(p => p.max > 0).map(p => `${p.name} ${p.cur}/${p.max}`)].filter(Boolean).join(' · ');
-        L.push(`- ${c.id} (${c.name}) · ${mine} · ${c.status} · HP ${c.hp}/${c.maxHp}${res ? ` · ${res}` : ''} · Move ${c.move} · ${armorText(st, c)}${actionsOf(c) > 1 ? ` · ${actionsOf(c)} actions a turn` : ''}`);
+        L.push(`- ${c.id} (${c.name}) · ${mine} · ${c.status} · HP ${c.hp}/${c.maxHp}${res ? ` · ${res}` : ''} · Move ${c.move} · ${armorText(st, c)}${econ.legacy ? (actionsOf(c) > 1 ? ` · ${actionsOf(c)} actions a turn` : '') : ` · actions left: ${leftText(st.rules, c)}`}`);
         const weapons = weaponsOnly(c);
         const abilities = abilitiesOnly(c);
         if (weapons.length) L.push(`  weapons: ${weapons.map(describeWeapon).join('; ')}`);
         if (abilities.length) L.push(`  abilities: ${abilities.map(describeWeapon).join('; ')}`);
         const conds = [...conditions(c).map(conditionText), ...liveConditionTexts(c)];
         if (conds.length) L.push(`  conditions: ${conds.join(', ')}`);
+        if (c.posture) {
+            const ch = c.controller === 'llm' && c.status === 'ok' ? postureChoices(st.rules, c) : [];
+            L.push(`  posture: ${postureText(c)}${ch.length ? ` · can change to ${ch.map(x => `${x.name} (${costText(x.cost, st.rules)})`).join(', ')}` : ''}`);
+        }
         if (macroSummary(c)) L.push(`  home-brew: ${macroSummary(c)}`);
         if ((c.disarmed || []).length) L.push(`  dropped: ${c.disarmed.map(x => x.weapon.name).join(', ')}`);
-        if (heldOn(st.rules)) L.push(`  in hand: ${(c.held || []).join(', ') || 'nothing'} (other weapons need "ready" first, which takes the action)`);
+        if (heldOn(st.rules)) {
+            const inHand = handsMode(st.rules) && c.inHand
+                ? [c.inHand.primary ? `${c.inHand.primary} (${c.handLabels?.primary || 'primary hand'}${handsFor(c, c.inHand.primary) === 2 ? ', two-handed' : ''})` : '', c.inHand.off ? `${c.inHand.off} (${c.handLabels?.off || 'off-hand'})` : ''].filter(Boolean).join(', ')
+                : (c.held || []).join(', ');
+            const quick = weaponsOnly(c).filter(w => w.hb?.ready).map(w => `${w.name} (quick draw: ${costWords(st.rules, w.hb.ready.cost)}${w.hb.ready.roll ? ` after a ${w.hb.ready.roll.stat} roll, failing costs ${costWords(st.rules, w.hb.ready.onFailure)}` : ''})`);
+            L.push(`  in hand: ${inHand || 'nothing'} (only these attack and parry; others need "ready" first, which costs ${econ.legacy ? 'the action' : costWords(st.rules, econ.costs?.ready ?? 'free')}${quick.length ? `; ${quick.join('; ')}` : ''})`);
+        }
         const empty = weaponsOnly(c).filter(w => w.shots).map(w => `${w.name} ${Number(w.loaded) || 0}/${w.shots} loaded${!(Number(w.loaded) > 0) ? ` (ready to reload, ${w.reload} turn${w.reload === 1 ? '' : 's'})` : ''}`);
         if (empty.length) L.push(`  ammo: ${empty.join('; ')}`);
         if (c.charging) L.push(`  casting: ${c.charging.weapon} (${c.charging.done}/${(() => { const w = findWeapon(c, c.charging.weapon); return w ? effectiveWeapon(st, c, w, c.charging.power).castTime : '?'; })()} turns; "cast" again to go on, anything else gives it up)`);
         if ((c.charges || []).length) L.push(`  held ready: ${c.charges.map(x => x.weapon).join(', ')} (use it again to deliver it)`);
         const wounds = Object.entries(c.wounds || {}).filter(([, x]) => x.state).map(([k, x]) => `${k} ${x.state}`);
         if (wounds.length) L.push(`  wounds: ${wounds.join(', ')}`);
-        if (c.homebrew?.phase) L.push(`  phase: ${c.homebrew.phase} (only things that reach this phase affect it${c.homebrew.affects?.length ? `; it affects ${c.homebrew.affects.join(', ')}` : ''})`);
+        if (formOf(c).phase) L.push(`  phase: ${formOf(c).phase} (only things that reach this phase affect it${formOf(c).affects.length ? `; it affects ${formOf(c).affects.join(', ')}` : ''})`);
         if (c.fatigue?.bands?.length) L.push(`  fatigue: ${c.fatigue.bands.join(', ')}`);
-        if (c.homebrew?.body && locationsOn(st, c)) L.push(`  body: ${locationList(st, c).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}`);
+        if (formOf(c).body && locationsOn(st, c)) L.push(`  body: ${locationList(st, c).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}`);
         const used = Object.entries(c.defUsed || {}).filter(([, n]) => n > 0).map(([k]) => k);
         if (used.length && packOf(st).defense.perTurn && Object.keys(packOf(st).defense.perTurn).length) L.push(`  used this turn: ${used.join(', ')}`);
         if (c.defenses.length && !noDefenseRolls(st)) L.push(`  defenses: ${c.defenses.map(d => d.name).join(', ')}`);
@@ -88,8 +103,10 @@ export function buildPrompt(st) {
         if (c.controller === 'llm' && c.status === 'ok') L.push(`  can hit now: ${canHitNow(st, c)}`);
       }
     }
-    if (st.bystanders?.length) L.push(`[Bystanders, present but not fighting] ${st.bystanders.map(b => b.name).join(', ')}`);
+    if (st.countdowns?.length) L.push(`[Countdowns] ${countdownTexts(st).join('; ')}. The engine counts these down at the end of each round and makes them happen; narrate toward them.`);
     L.push(`[Actions] ${allActionIds(st.rules).join(', ')}`);
+    if (!econ.legacy) L.push(`[Action economy] each turn: ${econ.kinds.map(k => `${k.per} ${k.name}`).join(', ')} (extra actions are ${econ.extra || econ.kinds[0].name}). Costs: ${economyCostsText(st.rules)}.${Object.entries(econ.uses || {}).filter(([, v]) => v.length).map(([k, v]) => ` A ${k} cost can be paid with ${v.join(' or ')} when no ${k} is left.`).join('')} Steps that can't be paid are skipped.`);
+    if (posturesOn(st.rules)) L.push(`[Postures] ${st.rules.postures.list.map(p => `${p.name}${p.words.length ? ` (${p.words.join(', ')})` : ''}`).join('; ')}. Change with "${POSTURE_ACTION} <posture>" (e.g. "goblin ${POSTURE_ACTION} ${st.rules.postures.list[0].name}") or the words in brackets; what it costs is shown on each combatant.`);
     const modes = (st.rules.actions || []).filter(a => a.effect === 'maneuver').map(maneuverText);
     if (modes.length) L.push(`[Action modes] ${modes.join('; ')}`);
     const lim = packOf(st).defense.perTurn || {};
@@ -148,7 +165,8 @@ export function buildFinalePrompt(st) {
         const side = c.side === 'enemy' ? 'enemy side' : c.controller === 'user' ? "player's side" : 'ally of the player';
         L.push(`- ${c.name} (${c.id}) · ${side} · ${c.status === 'ok' ? 'standing' : c.status} · HP ${c.hp}/${c.maxHp}`);
     }
-    if (st.bystanders?.length) L.push(`[Bystanders] ${st.bystanders.map(b => b.name).join(', ')}`);
+    if (st.endedBy) L.push(`[How it ended] ${st.endedBy}. Narrate this as what ends the fight.`);
+    if (st.countdowns?.length) L.push(`[Countdowns still running] ${countdownTexts(st).join('; ')}`);
     return L.join('\n');
 }
 

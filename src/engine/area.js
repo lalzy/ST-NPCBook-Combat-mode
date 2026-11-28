@@ -8,7 +8,7 @@
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { check, describeRoll, packOf, lastRollOf } from './system.js';
 import { log, byId } from './state.js';
-import { condMod, resists, applyEffect, fxOf } from './effects.js';
+import { condMod, diceMod, resists, applyEffect, fxOf } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
 import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll } from './resolve.js';
 import { rollDie } from './dice.js';
@@ -36,7 +36,8 @@ function areaDefense(st, c, names, w, att = null) {
     if (!d) return false;
     // opposed packs: against the placement roll, when there was one
     const value = d.value + defenseMod(st, c, d, w);
-    const r = att && packOf(st).defense.model === 'opposed' ? opposedRoll(st, value, att, { extra: condMod(c, 'dice', w) }) : check(st, value, { extra: condMod(c, 'dice', w) });
+    const dd = diceMod(c, 'defense', w);
+    const r = att && packOf(st).defense.model === 'opposed' ? opposedRoll(st, value, att, { extra: dd }) : check(st, value, { extra: dd });
     log(st, `${c.id} ${d.name} against ${w.name}: ${describeRoll(r)}`);
     return r.success;
 }
@@ -56,7 +57,7 @@ export function areaAttack(st, a, t, w, step = {}) {
     if (!(w.ability && (w.hits === 'auto' || dc))) {
         const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (selfCentred || !t ? 0 : rangeMod(st, w, Math.abs(a.pos - t.pos)));
         a.aimed = false; a.aimTurns = 0;
-        const r = check(st, w.skill + bonus, { extra: condMod(a, 'dice', w) });
+        const r = check(st, w.skill + bonus, { extra: diceMod(a, w.ability ? 'skill' : 'attack', w, selfCentred ? null : t) });
         placed = r.margin;
         placedRoll = { total: r.total, margin: r.margin, success: r.success };
         a.lastRoll = lastRollOf(r);

@@ -92,8 +92,9 @@ test('{{immunity cold}}: a cold attack does nothing, other attacks still hurt', 
     assert.equal(t.hp, 24);
 });
 
-test('{{immune fire}} alias, words in the weapon text count, several keywords at once', () => {
-    const st = fight(yeti(['{{immune flaming cold}}']));
+test('{{immune fire}} alias, an effect written on the weapon counts, several keywords at once', () => {
+    // the Mace's own effect "flaming" (sheet: effects field, from = the item): a keyword of its attack
+    const st = fight(yeti(['{{immune flaming cold}}']), HOMEBREW, fighter({ macros: [{ name: 'flaming', arg: '', args: [], from: 'Mace', row: 'item' }] }));
     const a = by(st, 'kara'), t = by(st, 'yeti');
     forceDice(15, 15);
     awaitImport.attack(st, a, t, weapon(a, 'Mace'), 0);
@@ -101,6 +102,16 @@ test('{{immune fire}} alias, words in the weapon text count, several keywords at
     clearForcedDice();
     assert.equal(t.hp, 30);
     assert.equal(st.turnLog.filter(l => /is immune to/.test(l)).length, 2);
+});
+
+test('names and notes words are never keywords: "Mace" with "flaming" in its notes is not flaming', () => {
+    const st = fight(yeti(['{{immune flaming}}']));
+    const a = by(st, 'kara'), t = by(st, 'yeti');
+    forceDice(15);
+    awaitImport.attack(st, a, t, weapon(a, 'Mace'), 0);
+    clearForcedDice();
+    assert.ok(t.hp < 30, st.turnLog.join('\n'));
+    assert.ok(!st.turnLog.some(l => /is immune to/.test(l)));
 });
 
 test('damageTaken: {{resist cold}} halves, {{resist cold 2}} doubles', () => {

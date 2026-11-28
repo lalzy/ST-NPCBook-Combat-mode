@@ -1,6 +1,8 @@
 import { DEFAULT_RULES, EFFECTS } from './constants.js';
 import { formulaError } from './formula.js';
 import { normalizeMacroDefs, pushOf, ATTACK_VARS, parseDamageText } from '../engine/homebrew.js';
+import { costOk } from '../engine/economy.js';
+import { normalizeTrigger, STAGES } from '../engine/triggers.js';
 
 const numOr = (v, d) => (v === null || v === '' || v === undefined || !Number.isFinite(Number(v)) ? d : Number(v));
 
@@ -149,6 +151,7 @@ const COND_VARS = ['MARGIN', 'INJURY'];
  */
 function conditionOf(x) {
     const R = x.recover && typeof x.recover === 'object' && String(x.recover.stat || '').trim() ? x.recover : null;
+    const S = x.resist && typeof x.resist === 'object' && String(x.resist.stat || '').trim() ? x.resist : null;
     const mods = {};
     for (const [k, v] of Object.entries(x.mods && typeof x.mods === 'object' ? x.mods : {})) {
         const key = String(k).trim().toLowerCase();
@@ -162,9 +165,118 @@ function conditionOf(x) {
         noActions: x.noActions === true, noDefense: x.noDefense === true, stuck: x.stuck === true,
         turns: Math.max(0, Math.floor(numOr(x.turns, 1))),
         stacks: x.stacks === true,
-        recover: R ? { stat: String(R.stat).trim(), mod: formulaOr(R.mod, '', true, COND_VARS), dc: formulaOr(R.dc, '', true, COND_VARS) } : null,
+        recover: R ? rollDef(R) : null,
+        // a roll when it is put on: made, and the condition isn't put on (the hit's damage still lands)
+        resist: S ? rollDef(S) : null,
         while: formulaOr(x.while, '', true),
+        // at the end of each of its owner's turns: { hp: formula, fp: formula, <resource name>: formula } (+ gains, − loses)
+        perTurn: perTurnOf(x.perTurn),
+        // a form while it lasts (Ethereal, Enlarged…): phase, immunities, wound multipliers… over the character's own
+        form: formOf(x),
+        // the one who put it on keeps it up: one such condition at a time, and it can be lost when hurt (rules.concentration)
+        concentration: x.concentration === true,
+        // it ends when the one who has it takes damage (asleep…)
+        endOnDamage: x.endOnDamage === true,
+        // triggers (see engine/triggers.js) whoever has it gets while it lasts
+        on: list(x.on).map(t => normalizeTrigger(t)).filter(Boolean),
     };
+}
+
+/** A condition's form fields (all optional): what the character is while it lasts. null when it has none. */
+function formOf(x) {
+    const f = {};
+    const str = (v) => String(v ?? '').trim().toLowerCase();
+    if (str(x.phase)) f.phase = str(x.phase);
+    if (words(x.affects).length) f.affects = words(x.affects);
+    if (words(x.immune).length) f.immune = words(x.immune);
+    if (words(x.immuneExcept).length) f.immuneExcept = words(x.immuneExcept);
+    const dt = list(x.damageTaken).filter(d => str(d.match)).map(d => ({ match: str(d.match), mult: Math.max(0, numOr(d.mult, 1)), from: String(x.name).trim() }));
+    if (dt.length) f.damageTaken = dt;
+    const wm = {};
+    for (const [k, v] of Object.entries(x.woundMult && typeof x.woundMult === 'object' ? x.woundMult : {})) if (str(k) && Number.isFinite(Number(v))) wm[str(k)] = Math.max(0, Number(v));
+    if (Object.keys(wm).length) f.woundMult = wm;
+    if (x.woundMultAt === 'all') f.woundMultAt = 'all';
+    if (str(x.body)) f.body = str(x.body);
+    if (x.noWounds === true) f.noWounds = true;
+    const cap = formulaOr(x.injuryCap, '', true, ['INJURY']);
+    if (cap) f.injuryCap = cap;
+    if (Number.isFinite(Number(x.reach)) && Number(x.reach)) f.reach = Number(x.reach);
+    return Object.keys(f).length ? f : null;
+}
+/** A roll in a condition (recover / resist): { stat, mod, dc } with mod and dc as formulas. */
+const rollDef = (R) => ({ stat: String(R.stat).trim(), mod: formulaOr(R.mod, '', true, COND_VARS), dc: formulaOr(R.dc, '', true, COND_VARS) });
+/** conditions[].perTurn: resource → formula (keys as written, matched case ignored: hp, fp, or a resource's name). */
+function perTurnOf(v) {
+    const out = {};
+    for (const [k, f] of Object.entries(v && typeof v === 'object' && !Array.isArray(v) ? v : {})) {
+        const key = String(k).trim();
+        // dice ("1d6 + 1") are rolled each turn; the rest is a formula
+        const g = String(f ?? '').trim();
+        if (key && g && !formulaError(g.replace(/\b\d+d\d+\b/gi, '1'), COND_VARS)) out[key] = g;
+    }
+    return Object.keys(out).length ? out : null;
+}
+
+/**
+ * What a posture change costs, as an economy cost (see engine/economy.js): 'free' · 'action' / n (of the first kind) ·
+ * a kind of the rules' economy ('move', '2 main') · 'turn' (the whole turn) · 'never' (not allowed; also anything unknown).
+ */
+function postureCostOf(v, kinds) {
+    const s = String(v ?? '').trim().toLowerCase();
+    if (s === '0') return 'free';
+    if (s === 'action') return 1;
+    if (/^\d+$/.test(s) && Number(s) > 0) return Number(s);
+    return costOk(s, kinds) ? s : 'never';
+}
+
+/**
+ * rules.economy: { kinds: [{ name, per }], extra, costs: { effect: cost }, uses: { kind: [kinds] } }. Off (the old
+ * single-action economy) while `kinds` is empty. Names are lower-cased; costs naming an unknown kind become 'never'.
+ */
+function economyRules(E0) {
+    const E = E0 && typeof E0 === 'object' && !Array.isArray(E0) ? E0 : {};
+    const kinds = list(E.kinds).filter(k => /^[a-z][a-z0-9_-]*$/.test(String(k.name || '').trim().toLowerCase()))
+        .map(k => ({ name: String(k.name).trim().toLowerCase(), per: Math.max(0, Math.floor(numOr(k.per, 1))) }))
+        .filter((k, i, a) => a.findIndex(x => x.name === k.name) === i);
+    if (!kinds.length) return { kinds: [], extra: '', costs: {}, uses: {} };
+    const names = kinds.map(k => k.name);
+    const costs = {};
+    for (const [k, v] of Object.entries(E.costs && typeof E.costs === 'object' ? E.costs : {})) {
+        const key = String(k).trim().toLowerCase();
+        const s = String(v ?? '').trim().toLowerCase();
+        if (key) costs[key] = costOk(s, names) ? s : 'never';
+    }
+    const uses = {};
+    for (const [k, v] of Object.entries(E.uses && typeof E.uses === 'object' ? E.uses : {})) {
+        const key = String(k).trim().toLowerCase();
+        if (names.includes(key)) uses[key] = words(v).filter(n => names.includes(n) && n !== key);
+    }
+    const extra = String(E.extra || '').trim().toLowerCase();
+    return { kinds, extra: names.includes(extra) ? extra : names[0], costs, uses };
+}
+/**
+ * rules.postures: { list: [{ name, words, text, mods, against: [{ only, mods }] }], moves: [{ from, to, cost }],
+ * default, knockdown }. Names are the user's; from / to may be "*" (any posture) and are matched to a posture's
+ * name or one of its words, case ignored.
+ */
+function posturesOf(P0, kinds = ['action']) {
+    const P = P0 && typeof P0 === 'object' && !Array.isArray(P0) ? P0 : {};
+    const items = list(P.list).filter(x => String(x.name || '').trim()).map(x => ({
+        name: String(x.name).trim(),
+        words: words(x.words),
+        text: String(x.text || '').trim(),
+        mods: modsMap(x.mods),
+        against: list(x.against).map(a => ({ only: words(a.only), mods: modsMap(a.mods) })).filter(a => Object.keys(a.mods).length),
+    }));
+    const named = (v) => {
+        const n = String(v ?? '').trim().toLowerCase();
+        if (!n || n === '*') return '*';
+        const hit = items.find(x => x.name.toLowerCase() === n) || items.find(x => x.words.includes(n));
+        return hit ? hit.name : null;
+    };
+    const moves = list(P.moves).map(m => ({ from: named(m.from), to: named(m.to), cost: postureCostOf(m.cost, kinds) })).filter(m => m.from && m.to);
+    const pick = (v) => { const n = named(v); return n && n !== '*' ? n : ''; };
+    return { list: items, moves, default: pick(P.default) || items[0]?.name || '', knockdown: pick(P.knockdown) };
 }
 const count = (v, d) => Math.max(1, Math.floor(numOr(v, d)));
 
@@ -265,7 +377,15 @@ export function normalizeRules(r) {
     }));
     out.skipTurnsMax = Math.max(0, Math.floor(numOr(src.skipTurnsMax, 0)));
     const HD = src.held && typeof src.held === 'object' ? src.held : {};
-    out.held = { weapons: Math.max(0, Math.floor(numOr(HD.weapons, 0))), free: (Array.isArray(HD.free) ? HD.free : []).map(x => String(x).toLowerCase().trim()).filter(Boolean) };
+    out.held = {
+        weapons: Math.max(0, Math.floor(numOr(HD.weapons, 0))), free: (Array.isArray(HD.free) ? HD.free : []).map(x => String(x).toLowerCase().trim()).filter(Boolean),
+        // hands: count what is held in hands (a two-handed item takes 2) instead of weapons; 0 = count weapons
+        hands: Math.max(0, Math.floor(numOr(HD.hands, 0))),
+        // a modifier (formula) on attacks with what is held in the off-hand; '' = none
+        offHand: formulaOr(HD.offHand, '', true),
+    };
+    // damage tracks other than HP (macro attack field track) that armor protects: names, lower-cased; [] = none
+    out.armorTracks = words(src.armorTracks);
     out.attacksPerWeapon = Math.max(0, Math.floor(numOr(src.attacksPerWeapon, 0)));
     const SH = src.shock && typeof src.shock === 'object' ? src.shock : {};
     out.shock = {
@@ -285,8 +405,26 @@ export function normalizeRules(r) {
             skill: String(a.skill || ''),
             aliases: (Array.isArray(a.aliases) ? a.aliases : []).map(x => String(x).toLowerCase().trim()).filter(Boolean),
             ...(a.effect === 'maneuver' ? maneuverOf(a) : {}),
+            ...(a.effect === 'posture' ? { posture: String(a.posture || '').trim() } : {}), // the posture it takes ('' = the one named in the step)
+            ...(a.cost !== undefined && String(a.cost).trim() !== '' ? { cost: String(a.cost).trim().toLowerCase() } : {}), // its own cost (economy), instead of its effect's
         }));
     out.conditions = list(src.conditions).filter(x => String(x.name || '').trim()).map(conditionOf);
+    // home-brew callbacks for everyone, and reactions (allowed only at the stages listed; none by default)
+    out.hooks = list(src.hooks).map(t => normalizeTrigger(t)).filter(Boolean);
+    const RX = src.reactions && typeof src.reactions === 'object' && !Array.isArray(src.reactions) ? src.reactions : {};
+    out.reactions = { stages: words(RX.stages).map(x => STAGES.find(s => s.toLowerCase() === x)).filter(Boolean), list: list(RX.list).map(t => normalizeTrigger(t, { reaction: true })).filter(Boolean) };
+    // keeping up a concentration condition when hurt: a roll ({DAMAGE} = the injury), failed = every one it keeps up ends
+    const CC = src.concentration && typeof src.concentration === 'object' && String(src.concentration.stat || '').trim() ? src.concentration : null;
+    out.concentration = CC ? { stat: String(CC.stat).trim(), mod: formulaOr(CC.mod, '', true, ['DAMAGE']), dc: formulaOr(CC.dc, '', true, ['DAMAGE']) } : null;
+    // countdowns every fight starts with: { text, turns, end (the fight ends then), summon, effect (a trigger effect) }
+    out.countdowns = list(src.countdowns).filter(x => Math.floor(Number(x.turns ?? x.left)) > 0).map(x => ({
+        text: String(x.text || x.name || 'Countdown').trim(), turns: Math.floor(Number(x.turns ?? x.left)),
+        ...(x.end === true || x.what === 'end' ? { end: true } : {}),
+        ...(x.summon ? { summon: typeof x.summon === 'string' ? { name: x.summon, count: 1 } : { ...x.summon } } : {}),
+        ...(x.effect && typeof x.effect === 'object' && !Array.isArray(x.effect) ? { effect: { ...x.effect } } : {}),
+    }));
+    out.economy = economyRules(src.economy);
+    out.postures = posturesOf(src.postures, out.economy.kinds.length ? out.economy.kinds.map(k => k.name) : ['action']);
     out.macros = normalizeMacroDefs(src.macros);
     return out;
 }

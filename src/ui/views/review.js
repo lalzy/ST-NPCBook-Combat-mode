@@ -1,6 +1,6 @@
 import { esc } from '../../core/text.js';
 import { DEFENSES, TRIGGER_IDS } from '../../core/constants.js';
-import { allActionIds } from '../../engine/lookup.js';
+import { allActionIds, effectOf } from '../../engine/lookup.js';
 import { options, button, icon, flags } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
 
@@ -23,7 +23,9 @@ export function reviewView(st, ui) {
               <select class="text_pole" data-rv="step" data-uid="${s.uid}" data-f="actor" aria-label="Actor">${options([{ value: '', label: '?' }, ...llm.map(c => c.id)], s.actor)}</select>
               <select class="text_pole" data-rv="step" data-uid="${s.uid}" data-f="action" aria-label="Action">${options(actions.includes(s.action) ? actions : [...actions, s.action], s.action)}</select>
               <select class="text_pole" data-rv="step" data-uid="${s.uid}" data-f="target" aria-label="Target">${options([{ value: '', label: '(nearest)' }, ...all], s.target)}</select>
-              <select class="text_pole" data-rv="step" data-uid="${s.uid}" data-f="weapon" aria-label="Weapon">${options(weapons, s.weapon)}</select>
+              ${effectOf(st.rules, s.action)?.effect === 'posture'
+                ? `<select class="text_pole" data-rv="step" data-uid="${s.uid}" data-f="posture" aria-label="Posture">${options([{ value: '', label: '?' }, ...(st.rules.postures?.list || []).map(p => p.name)], s.posture || '')}</select>`
+                : `<select class="text_pole" data-rv="step" data-uid="${s.uid}" data-f="weapon" aria-label="Weapon">${options(weapons, s.weapon)}</select>`}
               <input class="text_pole gc-yd" type="number" min="0" step="1" data-rv="step" data-uid="${s.uid}" data-f="yards" value="${s.yards ?? ''}" placeholder="yd" aria-label="Yards">
               <button type="button" class="gc-icon-btn" data-act="up" data-kind="step" data-uid="${s.uid}" aria-label="Move up">${icon('arrow-up')}</button>
               <button type="button" class="gc-icon-btn" data-act="down" data-kind="step" data-uid="${s.uid}" aria-label="Move down">${icon('arrow-down')}</button>

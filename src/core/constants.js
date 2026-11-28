@@ -6,7 +6,7 @@ export const MODULE = 'NPC_Book_Combat';
 export const SHEET_ID = 'NPC_Book_character_sheet';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
-export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'none'];
+export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'posture', 'none'];
 
 /**
  * Generic actions shipped with the extension. Plain words, no book data.
@@ -69,7 +69,7 @@ export const DEFAULT_RULES = {
     hitLocations: { random: '', default: '', list: [], armor: 'total', uncovered: 'all' },
     // Weapons in hand: off when `weapons` is 0. weapons: how many can be held at once (others need "ready", an action);
     // free: words for attacks that are always ready (punch, kick…). Parries need the weapon in hand.
-    held: { weapons: 0, free: [] },
+    held: { weapons: 0, free: [], hands: 0, offHand: '' },
     // How many times one weapon (or hand) may attack in a turn. 0 = no limit.
     attacksPerWeapon: 0,
     // Shock: injury gives a penalty to `applies` until the end of the victim's next turn: floor(injury / per), at most `max`. max 0 = off.
@@ -116,6 +116,17 @@ export const DEFAULT_RULES = {
     // [{ name, aliases: [], params: [], defaults: {}, text, actions: formula, actionsTimes: formula,
     //    immune: ['{param}' or word], damageTaken: [{ match, mult: formula }], mods: { attack, defense, damage, skill, resist, move, dr, all } }]
     macros: [],
+    // Postures (off while `list` is empty): [{ name, words: [phrases that mean "take this posture"], mods, against: [{ only, mods }] }],
+    // moves: [{ from, to, cost: 'free' | 'action' | n | 'turn' | 'never' }] ("*" = any; with moves, a change not listed isn't allowed;
+    // with none, every change costs one action), default: the posture fighters start in, knockdown: the one a knockdown puts them in.
+    postures: { list: [], moves: [], default: '', knockdown: '' },
+    // Action economy (off while `kinds` is empty: one action a turn for attacks, abilities, skills and maneuvers; moving is free):
+    // kinds: [{ name, per }] (e.g. main 1, move 1), extra: the kind extra actions are of, costs: { effect: cost } (attack, ability,
+    // skill, maneuver, move_toward, move_away, aim, ready, reload, flee, posture…: 'free' | kind | '<n> <kind>' | 'turn' | 'never'),
+    // uses: { kind: [other kinds that may pay for it] }.
+    armorTracks: [], // damage tracks other than HP that armor protects (none by default)
+    countdowns: [], // countdowns every fight starts with (see RULES.md, Countdowns)
+    economy: { kinds: [], extra: '', costs: {}, uses: {} },
 };
 
 export const DEFAULT_SETTINGS = {
@@ -124,8 +135,7 @@ export const DEFAULT_SETTINGS = {
     autoStartCombat: true,     // start tag found: open the fight setup at once (enemies in the scene pre-ticked)
     startTag: '[COMBAT START]',
     systemPrompt: '',          // '' = built-in prompt
-    rules: GENERIC_RULES,      // new installs start with the Generic (default) rules (src/core/generic.js)
-    rulesTemplates: {},        // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js)
+    rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (Generic) is the default
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
     bestiary: {},              // { [id]: enemy card } (same shape as an NPC Book card)

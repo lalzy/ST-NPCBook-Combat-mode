@@ -12,7 +12,8 @@ This file describes exactly what the code reads (`src/core/rules.js`, `src/core/
 2. **Missing keys are filled from the defaults** in the copy fights use. The box and the template keep exactly what you wrote. Unknown keys are kept but ignored.
 3. `downAtHp`, `deathAtHp` and every `hpRolls[].below / every / mod / dc / wakeHp` are checked when you save. If one doesn't parse, you get a warning and the fight uses the **default** for it (`downAtHp` → `"0"`, `deathAtHp` → `""`, the others → `""`).
 4. Every other formula is not reported. If one doesn't parse, it silently becomes its default: `"1"` for `shock.per` and `bleeding.damage`, `""` (off) for all others: `hitLocations[]` / `bodies` `cap`, `cripple`, `sever`, `onCripple`/`onSever` `mods` and `roll.mod`; `castBreak.mod`; `stun.recover.mod`; `injuryRolls[].minInjury` / `mod`; `bleeding.minInjury` / `mod` / `critDamage`; `knockback[].roll.mod`; `fatigue.min`, `fatigue.effects[].mods` / `roll.mod`; `abilityRules[].cost` / `castTime` / `resistCap`; `rangeMods[].mod`; `aiming.bonus`; `rapidFire.*`; `situations[].mods` / `cost`; maneuver `self` / `target` / `count` / `state.mods`; `damageMargin`; `conditions[]` `mods` / `recover.mod` / `recover.dc` / `while`. Entries that need one are dropped when it is broken: a `knockback` entry without `yards`, a `fatigue.effects` band without `below`, an `abilityRules` `maintain` without `cost`. A broken `critSuccessMax` / `critFailureMin` counts as `null`.
-5. A fight takes a copy of the rules when it starts. Changes apply to **new fights** only.
+5. Only the active template's name (an internal id made from it) is kept in the settings. **Built-in templates are never stored**: they are read from the extension's code, so an update to *Generic (default)* reaches you as soon as you update the extension. Your own templates (a duplicate, an import, a new one) are stored, and the active one is read by its id.
+6. Each fight fetches the active template when it starts and keeps that copy for itself. Changes apply to **new fights** only.
 
 ---
 
@@ -33,6 +34,37 @@ A bare word that isn't a function is an error (`HPMAX` without braces fails). An
 
 ---
 
+## Modifier keys (`mods`)
+
+Maneuvers (`self` / `target`), `conditions`, `postures`, `situations`, `fatigue.effects`, wound effects and `macros` all take `mods`: `{ key: formula }`. They add up. Every place reads the same keys:
+
+| Key | Counts on |
+|---|---|
+| `attack` | its attack rolls |
+| `defense` | its defense rolls (or its passive defense number) |
+| `damage` | the damage it does |
+| `skill` | its ability and skill rolls |
+| `resist` | its saves, resist rolls, condition `recover` / `resist` rolls, wound rolls and low-HP rolls |
+| `move` / `dr` | its Move / its DR |
+| `all` | `attack`, `defense`, `skill` and `resist` (not the rest) |
+| `attacked` | **anyone attacking it**: added to the attacker's roll (`"attacked": "2"` = it is easier to hit, `"-2"` harder) |
+| `dice` | bonus dice (positive) or penalty dice (negative) on **every** roll it makes (see RollDice/RULES.md → bonus and penalty dice) |
+| `dice_attack` · `dice_defense` · `dice_resist` · `dice_skill` | bonus / penalty dice on that kind of roll only (`dice_resist`: the rolls `resist` counts on) |
+| `dice_attacked` | bonus / penalty dice for **anyone attacking it** |
+| `pool_<kind>` | mixed pools only (Roll Dice pack `dice.kinds`): that many more (or fewer) dice of that kind on every roll it makes, e.g. `pool_boost`, `pool_setback`. Each kind has its own count: nothing is packed into one number (see RollDice/RULES.md → Mixed pools) |
+| any other name | one defense by its name (`dodge`, `parry`, `block`… as the game system pack names them): that defense only |
+
+```json
+"conditions": [
+  { "name": "Off balance", "mods": { "dice_defense": "-1" }, "turns": 1 },
+  { "name": "Exposed", "mods": { "dice_attacked": "1", "attacked": "1" }, "turns": 1 },
+  { "name": "Steady", "mods": { "dice_resist": "1" }, "turns": 3 }
+]
+```
+→ *Off balance* rolls one penalty die on its defenses and nothing else; whoever attacks an *Exposed* one gets a bonus die and +1; *Steady* gets a bonus die on its saves and resist rolls only.
+
+---
+
 ## Key reference (with defaults)
 
 ### `name` (text, `"Generic (no book data)"`)
@@ -41,7 +73,8 @@ A bare word that isn't a function is an error (`HPMAX` without braces fails). An
 Your own actions. Each one is `{ id, effect, skill, aliases, …maneuver fields }`.
 
 - `id` is lower-cased, and spaces become `_`. **An id equal to a built-in action does not replace it:** that entry's `effect`, `skill` and maneuver fields are ignored, but its `aliases` still match and run the built-in action. The built-in ids are attack, cast, move, retreat, aim, ready, hold, flee and surrender.
-- `effect` is one of `attack`, `ability`, `skill`, `maneuver`, `move_toward`, `move_away`, `aim`, `ready`, `flee`, `surrender` or `none`. Anything else becomes `none`.
+- `effect` is one of `attack`, `ability`, `skill`, `maneuver`, `move_toward`, `move_away`, `aim`, `ready`, `flee`, `surrender`, `posture` or `none`. Anything else becomes `none`.
+- `effect: "posture"` with `posture` (a name from `postures`): the action takes that posture, at the cost `postures.moves` gives, e.g. `{ "id": "hit_the_dirt", "effect": "posture", "posture": "prone", "aliases": ["hits the dirt"] }`. With no `posture` the step names it. With postures in the rules there is also a built-in `posture` action ("goblin posture prone"); see `postures`.
 - `aliases` are words the LLM's text is matched against, as word prefixes. Your actions are matched **before** the built-in ones.
 - **Names come first.** An action word that is only part of a weapon or ability name in the step ("…Bolt", "…Strike", "Hold…") is not read as an action. A word that is the *whole* name still counts (a custom action whose alias is the ability's name). When the only action words in a step are inside a name, the step uses that name: an ability is cast, a weapon attacks.
 - `effect: "attack"` with `skill`: rolls that skill (found by name) as a melee attack that the target can defend against. **It has no damage**, so the log says to adjust HP by hand. If the sheet doesn't have the skill, the step is skipped.
@@ -50,7 +83,7 @@ Your own actions. Each one is `{ id, effect, skill, aliases, …maneuver fields 
 
 | Field | Meaning |
 |---|---|
-| `self` / `target` | Modifiers on the one doing it / on its target. The keys are `attack`, `defense`, `damage`, `skill`, `resist`, `move`, `dr` and `dice` (bonus dice when positive, penalty dice when negative, on its rolls: see RollDice/RULES.md), each a number or formula (`{MARGIN}` allowed). Any other key is the name of one defense (`dodge`, `parry`, `block`… as the game system pack names them) and changes that defense only, e.g. `"self": { "dodge": 2 }`. `noDefense: true` means no defenses at all. `uses: n` means the modifiers are gone after n rolls. |
+| `self` / `target` | Modifiers on the one doing it / on its target: the keys of *Modifier keys* (`attack`, `defense`, `dice_defense`, `attacked`, a defense name…), each a number or formula (`{MARGIN}` allowed), e.g. `"self": { "dodge": 2 }`. `noDefense: true` means no defenses at all. `uses: n` means the modifiers are gone after n rolls of that kind, e.g. a feint whose penalty lasts for the target's next defense only: `"target": { "defense": "-{MARGIN}", "uses": 1 }`. |
 | `contest` | `{ stat, vs }` (each defaults to `weapon`): a quick contest first. Each side is `weapon` (best ready weapon), `defense` (best usable defense), or a skill or attribute name. The doer must win. `{MARGIN}` is how much it won by. |
 | `then` | `"attack"`: the doer also attacks as part of the same action. |
 | `turns` | 0 (default): until the doer's next turn starts. n: through n of the doer's own turns. Effects on the target count the doer's turns too. |
@@ -148,8 +181,53 @@ For `stat`, `speed` and `move` read the sheet's speed and move roles. Any other 
 ### `bodies` (object, `{}`)
 More hit-location tables, by name: `{ "quadruped": { random, default, list, armor, uncovered } }`, each like `hitLocations`. A combatant uses one when one of its macros has `body` (see macros), e.g. a trait `{{body quadruped}}` on a Bestiary card or NPC sheet. Others use `hitLocations`. Aiming, random rolls, armor and wounds all follow the target's own table.
 
-### `held` (`{ weapons, free }`, `{ "weapons": 0, "free": [] }`)
-`weapons` > 0 turns on hands. Each combatant starts holding its best `weapons` inventory weapons. Using another weapon readies it instead of attacking, which takes the action and puts away the oldest. A parry needs its weapon in hand. Attacks whose name contains a `free` word are always ready. Abilities are always ready.
+### `held` (`{ weapons, free, hands, offHand }`, `{ "weapons": 0, "free": [], "hands": 0, "offHand": "" }`)
+What is in hand. **Only what is in hand attacks and parries.** Attacks whose name contains a `free` word (punch, kick…) are always ready, and so are abilities.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `weapons` | `0` | More than 0 turns this on. Without `hands`: how many weapons can be held at once. |
+| `hands` | `0` | More than 0: count **hands** instead, a primary hand and an off-hand. An item takes the hands its character sheet says (item `hands`: 1 or 2, 1 when not set); a two-handed one fills both. A defense that comes from an item (a parry with a sword, a shield's block) needs that item in hand. |
+| `free` | `[]` | Words of attacks that are always ready. |
+| `offHand` | `""` | Formula: a modifier on attacks made with what is in the off-hand (`"-2"`; `""` = none). Those attacks also have the keyword `off-hand`, so a macro with `"only": ["off-hand"]` can cancel it (ambidexterity). |
+
+- **What it starts holding**: what the fight setup says (each card's *Stats*: one dropdown per hand), which starts as the character sheet's Equipment tab (NPC Book - Character Sheet `held`: which item is in which hand). When the sheet says nothing, its best weapons (counting hands: a one-handed shield it blocks with goes in the off-hand).
+- **Switching**: using a weapon that isn't in hand readies it first. Readying costs what `economy.costs.ready` says (reloading: `economy.costs.reload`, else the same), or with no `economy` the action itself (it replaces the attack). A one-handed item goes into an empty hand, else replaces the primary; a two-handed one puts both away. When readying didn't use the attack's own action (a move action, a free quick draw), the attack goes on if it can still be paid.
+- **Quick draw / quick reload**: the macro attack fields `ready` and `reload` (see *macros*) change what readying or reloading that weapon costs, after a roll. A failed roll costs its `onFailure` (default the whole turn) and nothing is readied.
+- A crippled hand (hit locations with `holds`) drops what it held; counting hands, the off-hand's item goes first.
+- **When the fight ends**, what each character holds goes back to its sheet's Equipment tab (through the sheet's `window.NPCBookSheet.setHeld`; only with `hands`).
+
+```json
+"held": { "weapons": 2, "hands": 2, "free": ["punch", "kick"], "offHand": "-4" }
+```
+→ A character with shortsword (primary) and shield (off-hand) attacks and parries with the shortsword and blocks with the shield. Its dagger is not in hand: no parry with it, and attacking with it readies it first (putting the shortsword away). A dagger in the off-hand attacks at -4.
+
+### `economy` (`{ kinds, extra, costs, uses }`, off while `kinds` is empty)
+What a combatant can do each turn, and what each action costs. Every name and number is yours.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `kinds` | `[]` | `[{ name, per }]`: the kinds of action and how many of each a turn (`[{ "name": "main", "per": 1 }, { "name": "move", "per": 1 }]`). Names are lower-cased. |
+| `extra` | the first kind | Extra actions (haste, `{{extra-turn}}`, macro `actions`, a maneuver's `self.actions`, one owed from last turn) are of this kind. |
+| `costs` | `{}` | What each action effect costs: keys are effects (`attack`, `ability`, `skill`, `maneuver`, `aim`, `move_toward`, `move_away`, `flee`, `ready`, `reload`, `posture`, `none`, `surrender`) or a rules action's own `cost`. A cost: `"free"` · a kind's name (`"move"` = one of it) · `"<n> <kind>"` (`"2 main"`) · `"turn"` (the whole turn: only as its first action, and it uses everything) · `"never"` (not allowed; also a cost naming a kind that doesn't exist). Not listed = free. |
+| `uses` | `{}` | `{ kind: [other kinds] }`: a cost of that kind may be paid with the others once it has run out (`{ "move": ["main"] }`: a main action spent on moving). |
+
+- A rules action (`actions[]`) can have its own `cost`, which wins over `costs`.
+- A posture change costs what `postures.moves` says; with no `moves`, `costs.posture` (else one action).
+- The LLM's plan is held to what is left (the review flags steps that can't be paid); your own characters are only counted. Reactions and chained steps don't pay.
+- The LLM sees `[Action economy]`: the kinds, every action's cost, and each combatant's *actions left*.
+- **Without `economy`** the old way stays: one action a turn for attacks, abilities, skills and maneuvers (readying too with `held`); moving and the rest are free.
+
+```json
+"economy": {
+  "kinds": [ { "name": "main", "per": 1 }, { "name": "move", "per": 1 } ],
+  "extra": "main",
+  "costs": { "attack": "main", "ability": "main", "skill": "main", "maneuver": "main", "aim": "main",
+             "move_toward": "move", "move_away": "move", "flee": "move", "ready": "move", "reload": "move", "posture": "move" },
+  "uses": { "move": ["main"] }
+}
+```
+→ Each turn: one main action (attack, cast, drink a potion, aim) and one move action (move, retreat, draw or switch a weapon, change posture). Moving twice is allowed (the second uses the main action); attacking twice is not.
 
 ### `attacksPerWeapon` (number, `0`)
 How many attacks each weapon can make per turn. 0 means no limit.
@@ -215,28 +293,173 @@ Things true for the whole fight (rain, darkness, a mana level): `[{ name, text, 
 - `cost`: formula on {COST}: the cost of matching (`only`) abilities.
 
 ### `conditions` (list, `[]`)
-Named states of your own: being held fast, asleep, prone, shaken, wounded… An attack puts one on with the macro attack field `condition`, an injury roll with `injuryRolls[].condition`, or it is on by itself with `while`.
+Named states of your own: being held fast, asleep, shaken, wounded, regenerating… An attack puts one on with the macro attack field `condition`, an injury roll with `injuryRolls[].condition`, or it is on by itself with `while`. (How someone stands, crouches or lies is a posture: see `postures`.)
 
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | required | Shown in the log and to the LLM. Matched case-insensitively. |
 | `text` | `""` | Shown in the log when it is put on. |
-| `mods` | `{}` | Modifiers on the one who has it, keys as in maneuvers (`attack`, `defense`, `damage`, `skill`, `resist`, `move`, `dr`, `dice`, `all`, or a defense name). Formulas, worked out when it is put on (with `while`: all the time). |
+| `mods` | `{}` | Modifiers on the one who has it, the keys of *Modifier keys* (`attack`, `dice_attack`, `attacked`, `dice_attacked`, `all`, a defense name…). Formulas, worked out when it is put on (with `while`: all the time). |
 | `noActions` / `noDefense` / `stuck` | `false` | It can't act · can't defend · can't move away (or flee). |
 | `turns` | `1` | How many of its own turns it lasts. `0`: until it is shaken off with `recover`, or for the rest of the fight when there is no `recover`. With both `turns` and `recover`, whichever comes first ends it. |
 | `stacks` | `false` | `false`: putting it on again refreshes it, whoever does it. `true`: one per source (each counts). |
-| `recover` | none | `{ stat, mod, dc }`: at the end of each of its turns it rolls `stat` + `mod` (+ its `resist` modifiers), and it ends on a success. `dc` (formula) is the number to reach in roll-over packs; in roll-under packs it is added to the roll as a modifier. With no `dc`, the pack's normal difficulty. |
-| `while` | `""` | A formula on the one who has it: the condition is on by itself whenever the formula is not 0, and its `mods` follow the formula as values change (e.g. a penalty that grows with lost HP). It is never put on or taken off, so `turns`, `stacks` and `recover` don't apply. |
+| `recover` | none | `{ stat, mod, dc }`: at the end of each of its turns it rolls `stat` + `mod` (+ its `resist` modifiers and resist dice), and it ends on a success. `dc` (formula) is the number to reach in roll-over packs; in roll-under packs it is added to the roll as a modifier. With no `dc`, the pack's normal difficulty. |
+| `resist` | none | `{ stat, mod, dc }`, read like `recover`: a roll **when it is put on**. Made: it isn't put on (the log says so). The hit's damage or other effect still happens; only this condition is kept off. Use it for "a save against the condition, not the damage". |
+| `perTurn` | none | `{ hp: formula, fp: formula, <resource name>: formula }`: at the end of each of its owner's turns, each one gains (positive) or loses (negative) that much. HP and resources never go above their maximum when gaining. Dice are allowed and rolled each turn (`"1d6 + 1"`, `"-1d6"`). `fp` (or the first resource's own name) is the first resource; any other name is a resource of that name. Healed above the down threshold, a downed one is back on its feet. With `while` it works every turn the formula is true ("regenerates while badly hurt"). Like damage over time, it skips the first turn end when it was put on during its owner's own turn. |
+| **form fields** | none | What the one who has it **is** while it lasts, over its own sheet (a timed change of form: Ethereal, Enlarged, Shrunk, Stone skin…): `phase`, `affects`, `immune`, `immuneExcept`, `damageTaken`, `woundMult`, `woundMultAt`, `body`, `noWounds`, `injuryCap`, and `reach` (yards added to its melee reach). Each reads like the macro field of the same name (see `macros`). When the condition ends, so does the form. |
+| `concentration` | `false` | `true`: kept up by the one who put it on. One such condition at a time per caster (putting a new one on ends the older one, wherever it is), and it can be lost when the caster is hurt (the rules' `concentration` roll). |
+| `endOnDamage` | `false` | `true`: it ends as soon as the one who has it takes damage (asleep, charmed…). |
+| `on` | `[]` | Triggers (see *Triggers*) that the one who has it gets while it lasts: "while stone-skinned, damage is halved". |
+| `while` | `""` | A formula on the one who has it: the condition is on by itself whenever the formula is not 0, and its `mods` follow the formula as values change (e.g. a penalty that grows with lost HP). It is never put on or taken off, so `turns`, `stacks`, `recover` and `resist` don't apply. The log says when it starts and stops applying ("bo is now Reeling: -2 all", "bo is no longer Reeling"), checked after every action, at the end of a turn and after an edit by hand. |
 
-Formula variables: `{HP}`, `{A_x}`… are the one who has it; the one who put it on is `{T_HP}`, `{T_x}`… (`{T_WILL}` for its attribute `Will`). Also `{MARGIN}` (what the attack won by), `{INJURY}` (injury rolls) and the roll variables `{S_x}` / `{L_x}` of the attack roll. These are worked out once, when the condition is put on, so a `dc` of `"10 + {T_WILL}"` keeps the DC of whoever put it on.
+Formula variables: `{HP}`, `{A_x}`… are the one who has it; the one who put it on is `{T_HP}`, `{T_x}`… (`{T_WILL}` for its attribute `Will`). Also `{MARGIN}` (what the attack won by), `{INJURY}` (injury rolls) and the roll variables `{S_x}` / `{L_x}` of the attack roll. `mods`, `recover` and `resist` are worked out once, when the condition is put on, so a `dc` of `"10 + {T_WILL}"` keeps the DC of whoever put it on. `perTurn` is worked out each turn (its `{T_x}` are the one who put it on, as it is then).
+
+An ability that only puts a condition on is written with `fx: none` and the macro attack field `condition`; the log then shows the condition (not "no automatic effect"). Its own save is either the ability's `dc` + `resist` on the sheet (made: nothing happens) or the condition's `resist` (made: only the condition is kept off).
 
 ```json
 "conditions": [
   { "name": "Held fast", "mods": { "defense": "-3" }, "stuck": true, "noActions": true, "turns": 0, "recover": { "stat": "Will", "dc": "10 + {T_WILL}" } },
   { "name": "Reeling", "mods": { "all": "-2" }, "turns": 2 },
-  { "name": "Hurt", "while": "{HP} < {HPMAX}", "mods": { "all": "-floor(({HPMAX} - {HP}) / 3)" } }
+  { "name": "Hurt", "while": "{HP} < {HPMAX}", "mods": { "all": "-floor(({HPMAX} - {HP}) / 3)" } },
+  { "name": "Dazed", "mods": { "dice_attack": "-1" }, "turns": 2, "resist": { "stat": "Will", "dc": "10 + {T_WILL}" } },
+  { "name": "Mending", "turns": 3, "perTurn": { "hp": "2" } },
+  { "name": "Smoldering", "turns": 3, "perTurn": { "hp": "-1d6" } },
+  { "name": "Knitting", "while": "{HP} < {HPMAX} / 2", "perTurn": { "hp": "1" } }
 ]
 ```
+Timed forms, concentration and conditions with triggers (the names and numbers are only examples):
+```json
+"conditions": [
+  { "name": "Ethereal", "turns": 10, "phase": "ethereal", "affects": ["ethereal"], "concentration": true, "text": "out of phase with the material world" },
+  { "name": "Enlarged", "turns": 10, "reach": 1, "mods": { "damage": "1d4", "attacked": "1" }, "concentration": true },
+  { "name": "Shrunk", "turns": 10, "woundMult": { "crush": 2 }, "woundMultAt": "all", "mods": { "attacked": "-2" } },
+  { "name": "Asleep", "turns": 0, "noActions": true, "noDefense": true, "endOnDamage": true },
+  { "name": "Stone skin", "turns": 5, "on": [{ "at": "damage", "effect": { "damage": "floor({DAMAGE} / 2)" } }] }
+]
+```
+→ A spell with the attack field `condition: "Ethereal"` (and `hits: auto`, `aim: self`) makes its caster ethereal for 10 turns: nothing material touches it and it touches nothing material; it ends early if the caster loses concentration. *Enlarged* reaches one yard further, does +1d4 and is easier to hit. A *Shrunk* one takes double crushing injury everywhere. *Asleep* ends when hurt. *Stone skin* halves every hit's damage before armor.
+
+→ *Dazed*: a Will roll against 10 + the Will of whoever dazes it; made, it isn't dazed (the hit's damage still counts). *Mending* heals 2 HP at the end of each of its turns for 3 turns, *Smoldering* burns 1d6 each turn, and *Knitting* heals 1 HP a turn while it is under half HP.
+
+### `concentration` (`{ stat, mod, dc }`, off while `stat` is empty)
+The roll a combatant makes when it is hurt while it keeps up `concentration` conditions. `mod` and `dc` are formulas with `{DAMAGE}` (the injury it just took). Failed: every condition it keeps up ends.
+```json
+"concentration": { "stat": "Con", "dc": "max(10, floor({DAMAGE} / 2))" }
+```
+→ Hurt for 14 while keeping up *Enlarged* on an ally: a Con roll against 10; failed, the ally is back to normal size.
+
+### `armorTracks` (list, `[]`)
+Damage tracks other than HP (the macro attack field `track`: Sanity, Stress, Strain…) that armor protects. By default none: armor only stops HP damage.
+```json
+"armorTracks": ["strain"]
+```
+→ Armor counts against damage to *Strain*, but not to *Sanity*.
+
+### `countdowns` (list, `[]`)
+Something that happens after a number of rounds, every fight: `{ text, turns, end, summon, effect }`. At the end of each round every countdown goes down by one; at 0 it happens and the `countdown` stage of the triggers runs. `end: true`: the fight ends then, whatever else is going on, and the LLM narrates why. `summon: { name, count }`: that many of that character join the fight (a Bestiary or library card, or a character in the scene, by name). `effect`: any trigger effect (see *Triggers*). `text` alone: it only happens in the story (the LLM is told and narrates it).
+
+The fight's own countdowns are set at the fight setup (*Countdowns*, where you can change or remove them), and the story LLM sets them too: before the start tag it writes `[countdown 5: the hostage is shot | end]`, `[countdown 3: guards arrive | summon Guard 2]` or `[countdown 2: the alarm sounds]`, one per line. During the fight the combat LLM can add one the same way in its NARRATION, and a trigger with the effect `countdown` starts one. The LLM sees every countdown and how many rounds are left (`[Countdowns]`).
+```json
+"countdowns": [{ "text": "the tide comes in", "turns": 6, "effect": { "condition": "Waist-deep" } }]
+```
+→ After six rounds everyone standing is *Waist-deep* (a countdown's `conditionOn`: `player` or `enemy` for one side only). A bank hostage scene: the story LLM ends its message with `[countdown 5: the hostage is shot | end]` and the start tag; after five rounds the fight is over, and the closing narration is told why.
+
+### `hooks` (list, `[]`) and `reactions` (`{ stages, list }`, none by default): triggers
+**Triggers** are home-brew callbacks at the decision points of a fight. They let a ruleset change or break any rule there (defend with another stat, strike back on a good defense, halve damage, counter a spell, spend symbols, end the fight) without any change to the engine. They come from four places:
+- `hooks`: for everyone, always (rule-wide home-brew).
+- `reactions.list`: for everyone, as reactions.
+- a macro's `on` (see `macros`): for the character the macro is on (a trait, an item or an ability, from its Effects field or notes).
+- a condition's `on`: for whoever has that condition right now.
+
+A trigger with `reaction: true` is a **reaction**: it only works at the stages listed in `reactions.stages` (none by default, so a ruleset without reactions has none), never while stunned or down, and it pays its `cost` (with `economy`: `"1 reaction"`). Any stage can be made a reaction stage.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | `""` | Shown in the log ("ogre reacts: Shield"). |
+| `at` | required | The stage (table below). |
+| `who` | `self` | Whose event it answers: `self` (it happens to the one with the trigger) · `other` (the other one in it: the attacker of a hit, the target of an attack) · `ally` · `enemy` · `any`. |
+| `only` | `[]` | Keywords the attack or ability must have (as macro `only`). At `condition`: condition names. |
+| `if` | `""` | Formula: only when it is not 0. The stage's variables, the owner's (`{HP}`, `{A_x}`…), the other one's (`{T_x}`) and the last roll's (`{S_x}`, `{L_x}`). |
+| `reaction` | `false` | A reaction (see above). |
+| `cost` | `""` | An `economy` cost; it must be payable, then it is paid. |
+| `pay` | `{}` | `{ resource: formula }`: resources spent (spell slots, strain, a Fate point…); it needs them. |
+| `perTurn` / `perFight` | `0` | At most that many uses (0 = no limit); `perTurn` counts again from its owner's turn start. |
+| `roll` | none | `{ stat, mod, dc }`: a roll first; failed, it is used up and its effect doesn't happen. |
+| `effect` | `{}` | What it does (effect keys below). |
+| `text` | `""` | Logged when it fires (the LLM reads the log). |
+
+| Stage | When | Variables | What `mod` / `cancel` do there |
+|---|---|---|---|
+| `turnStart` / `turnEnd` | its owner's turn starts / ends | | |
+| `declare` | an attack or ability is chosen, before anything is paid | | `mod`: + to its roll · `cancel`: it doesn't happen |
+| `cast` | an ability is used and paid for | | `cancel`: countered (the cost stays spent) |
+| `roll` | an attack roll is made | `{ROLL}` `{MARGIN}` `{SUCCESS}` `{S_x}` | `mod`: + to the roll (a spent luck point, spent advantage) · `cancel`: it fails |
+| `hit` | an attack would hit (before any defense roll); subject = the one hit | `{ROLL}` `{MARGIN}` | `mod`: raises its defense against this attack (below 0 it misses) · `cancel`: a miss |
+| `defense` | before the defense roll; subject = the defender | `{MARGIN}` | `mod`: + to the defense roll · `cancel`: stopped · `defendWith` |
+| `defended` | a defense stopped the attack | `{MARGIN}` | `strike` |
+| `damage` | damage is rolled, before armor; subject = the one hit | `{DAMAGE}` | `mod`: + to the damage · `damage`, `armor` · `cancel`: none lands |
+| `damaged` | damage landed | `{DAMAGE}` `{INJURY}` | |
+| `condition` | a condition is about to be put on; subject = who gets it | `{MARGIN}` | `cancel`: it isn't |
+| `move` | it moves toward or away | `{YARDS}` | `cancel`: it doesn't move |
+| `down` | it goes down or dies | `{HP}` `{DEAD}` | |
+| `countdown` | a countdown goes off (everyone's triggers answer) | | |
+
+**Effect keys** (all optional): `mod` (formula) · `cancel` (`true`) · `damage` (formula: the damage becomes this) · `armor` (formula: the armor against this hit) · `defendWith` (`{ stat, mod }`: defend with this roll instead) · `strike` (`true`: a blow back at the other one with the owner's best ready weapon, no roll) · `condition` (a rules condition name, or a list) and `conditionOn` (`self` · `other`) · `endCondition` (a name: it ends on the owner, or wherever the owner keeps it up) · `pools` (`{ resource: formula }`: + gains, − loses) · `hp` (formula) · `countdown` (`{ text, turns, end, summon, effect }`: starts one) · `summon` (`{ name, count, turns, side }`: `count` and `turns` are formulas; `turns` 0 = to the end; `side`: `own` (default) or `enemy`) · `endFight` (text: the fight ends now) · `text` (logged).
+
+```json
+"reactions": {
+  "stages": ["hit", "cast"],
+  "list": [{ "name": "Counter", "at": "cast", "who": "enemy", "reaction": true, "cost": "1 reaction", "pay": { "Spell slots": "1" }, "roll": { "stat": "Arcana", "dc": "15" }, "effect": { "cancel": true }, "text": "counters the spell" }]
+},
+"hooks": [
+  { "name": "Will defense", "at": "defense", "who": "self", "only": ["mental"], "effect": { "defendWith": { "stat": "Will" } } },
+  { "name": "Riposte", "at": "defended", "who": "self", "if": "{MARGIN} >= 3", "effect": { "strike": true } },
+  { "name": "Spend advantage", "at": "roll", "who": "self", "if": "{S_ADVANTAGE} >= 2", "effect": { "mod": "1" } }
+],
+"macros": [
+  { "name": "shield-spell", "text": "+5 defense when hit, as a reaction", "on": [{ "name": "Shield", "at": "hit", "reaction": true, "cost": "1 reaction", "perTurn": 1, "if": "{MARGIN} < 5", "effect": { "mod": "5" } }] },
+  { "name": "ritual", "params": ["turns"], "text": "a ritual: done after {turns} rounds", "on": [{ "name": "Ritual", "at": "cast", "who": "self", "effect": { "countdown": { "text": "the ritual is done", "turns": "{TURNS}", "effect": { "summon": { "name": "Bound spirit" } } } } }] }
+]
+```
+→ An ability with *shield-spell* in its Effects field: when its owner would be hit by less than 5, it spends its reaction and the attack misses. Any spell caster may spend a spell slot and an Arcana roll to counter an enemy's ability. Anyone hit by a `mental` attack defends with Will instead of a skill. A defense made by 3 or more strikes back. Two advantage symbols left on an attack roll give +1. An ability with `ritual 3` takes three rounds after it is used, then a bound spirit joins its caster's side.
+
+### `postures` (`{ list, moves, default, knockdown }`, off while `list` is empty)
+How a combatant stands, crouches, sits, lies… Every name, modifier and cost is yours; the engine only reads them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `list` | `[]` | `[{ name, words, text, mods, against }]`. `name`: shown everywhere, matched case-insensitively. `words`: phrases in a plan that mean "take this posture" (`["crouch", "kneel"]`); the first word may take an ending, so `"get up"` also reads "gets up". `mods`: modifiers while in it (*Modifier keys*), formulas on the one in it, read live. `against`: `[{ only, mods }]`, modifiers that count only for attacks whose keywords match `only`, e.g. `{ "only": ["ranged"], "mods": { "attacked": "-2" } }` = harder to hit with ranged attacks. On defense and `attacked` keys the keywords are the attacker's weapon or ability. |
+| `moves` | `[]` | `[{ from, to, cost }]`: what changing posture costs. `from` / `to` are posture names or words, or `"*"` (any). `cost`: `"free"` (no action), `"action"` or a number (that many actions), `"turn"` (the whole turn: only as its first action, and it uses all of them), `"never"` (not allowed; also any cost the engine doesn't know). With `economy`, also a kind (`"move"`, `"2 main"`). The most exact entry wins: `from` + `to`, then `"*"` → `to`, then `from` → `"*"`, then `"*"` → `"*"`. **With `moves`, a change that no entry covers isn't allowed. With no `moves` at all, every change costs `economy.costs.posture` (else one action).** |
+| `default` | the first in `list` | The posture fighters start in. |
+| `knockdown` | `""` | A posture name: a knockdown (wound outcome `knockdown`, a failed knockback roll, the free-form *knock down*) also puts the target in it. |
+
+- **Starting posture**: the one picked in the fight setup (each card's *Stats*), which starts as the character's live posture in NPC Book's scene (the posture on its scene card, e.g. *Lying down* or *Sitting*; sent by NPC Book - Character Sheet as `posture`, matched to a name or word here, case ignored), else `default`. Name your postures like NPC Book's states (or give them those words) so they match. Anyone not starting in the default is named at the top of the log ("ash starts Prone (-4 attack)").
+- **Changing**: the LLM writes `posture <name>` or one of the words ("goblin gets up", "orc drops prone"); you pick *posture* and the posture on your turn. Costs come from `moves`, from the posture it is in at that moment. The LLM's plan is held to the actions left (the review flags it); your own characters are only counted. A stunned one can't change posture. Reactions don't pay.
+- The roster's posture dropdown sets it by hand, with no cost.
+- The LLM sees each combatant's posture, and for its own combatants what each change costs now.
+
+```json
+"postures": {
+  "list": [
+    { "name": "Standing", "words": ["stand up", "get up", "rise"] },
+    { "name": "Crouching", "words": ["crouch", "kneel"], "mods": { "move": "-{MOVE} / 2" }, "against": [ { "only": ["ranged"], "mods": { "attacked": "-2" } } ] },
+    { "name": "Sitting", "words": ["sit", "sit down"], "mods": { "defense": "-2", "move": "-{MOVE}" } },
+    { "name": "Prone", "words": ["go prone", "drop prone", "lie down", "lying down", "hit the dirt"], "mods": { "attack": "-4", "defense": "-3", "move": "1 - {MOVE}" },
+      "against": [ { "only": ["melee"], "mods": { "dice_attacked": "1" } }, { "only": ["ranged"], "mods": { "dice_attacked": "-1" } } ] }
+  ],
+  "moves": [
+    { "from": "*", "to": "Prone", "cost": "free" },
+    { "from": "Standing", "to": "Crouching", "cost": "free" },
+    { "from": "Crouching", "to": "Standing", "cost": "free" },
+    { "from": "Prone", "to": "Crouching", "cost": "action" },
+    { "from": "Prone", "to": "Standing", "cost": "turn" },
+    { "from": "*", "to": "*", "cost": "action" }
+  ],
+  "default": "Standing",
+  "knockdown": "Prone"
+}
+```
+→ Dropping prone is free from anything; crouching and standing up from a crouch are free; from prone, a crouch takes one action and standing up the whole turn; every other change (sitting down, getting up from sitting…) takes one action. A character whose sheet says *Lying down* (`"lying down"` is one of Prone's words) starts the fight Prone.
 
 ### `skipTurnsMax` (number, `0`)
 More than 0: during your turn, while someone is concentrating on a cast over several turns, **Let time pass** moves up to this many turns on at once: only casts go on (and conditions, bleeding and low-HP rolls), nobody else acts, and it stops as soon as a cast goes off. A cast of 3600 turns can be started and finished in two clicks.
@@ -262,7 +485,7 @@ Definitions come from two places. On the same name, the later one wins:
 | `actionsTimes` | `""` | Formula: actions a turn are multiplied by this (rounded down, at least 1). Several multiply together. |
 | `immune` | `[]` | Keywords (`"{keyword}"` or a fixed word, `"*"` for everything). A hit from the other side whose keywords contain one has no effect at all: no damage, and no ability effect (stun, poison…). |
 | `damageTaken` | `[]` | `[{ "match": "{keyword}", "mult": formula }]`: injury from a matching hit from the other side is multiplied by `mult` (`0.5` resistance, `2` weakness, `0` none). Applied after armor and the wound multiplier; a hit that gets through still does at least 1 unless `mult` is 0. |
-| `mods` | `{}` | Always-on modifiers, each a formula: `attack`, `defense`, `damage`, `skill`, `resist`, `move`, `dr`, `dice` (bonus or penalty dice on its rolls), and `all` (attack, defense, skill and resist). They add up with conditions. `damage` may hold dice, `"1d6"`, `"{N}d6 + 2"`: they are rolled with every damage roll (doubled / maxed on a critical like the rest; dice can only be added). Any other key is the name of one defense, `"block": "{N}"`, and changes only that defense. |
+| `mods` | `{}` | Always-on modifiers, each a formula, the keys of *Modifier keys* (`attack`, `dice_attack`, `attacked`, `dice_attacked`, `all`…). They add up with conditions. `damage` may hold dice, `"1d6"`, `"{N}d6 + 2"`: they are rolled with every damage roll (doubled / maxed on a critical like the rest; dice can only be added). Any other key is the name of one defense, `"block": "{N}"`, and changes only that defense. |
 
 | `only` | `[]` | Keywords: `mods` (and dice in `mods.damage`) only count for attacks and abilities whose keywords match, e.g. `["spell"]` for a bonus to spells only. For attack, skill and damage it is the user's own attack; for defense, resist and dr it is the incoming attack (`"only": ["spell"], "mods": { "resist": "{N}" }` resists spells better). Also chooses which attacks get the attack fields below. |
 | `immuneExcept` | `[]` | Keywords of attacks that get through this combatant's `immune` anyway. |
@@ -273,9 +496,12 @@ Definitions come from two places. On the same name, the later one wins:
 | `woundMultAt` | `"base"` | `base`: a location's own multiplier still wins · `all`: `woundMult` wins at every location too. |
 | `injuryCap` | `""` | Formula (params and combatant variables, no `{INJURY}`): the most injury one hit can do to it. |
 | `noWounds` | `false` | `true`: no crippling or severing at its locations. |
+| `on` | `[]` | Triggers (see *Triggers*) the character gets, wherever the macro is written: "a reaction when hit", "on a made defense, strike back", "a ritual done in N rounds". Params are filled in (`{TURNS}` in formulas, `{name}` in text fields). |
 | `pools` | `{}` | `{ resource name: formula }`: added to that resource (now and its maximum) when the fight starts (a blessing or ritual done before the fight). `"FP"` or the first resource's name for FP. |
 
-**Attack fields** (written directly in the definition, or inside an `attack` object). These apply to the attack or ability the macro is written on (the same item or ability, matched by name), or, with `only`, to the combatant's attacks whose keywords match. NPC Book - Character Sheet reads macros in trait, item and ability text (name, stat and effect fields).
+**Where a macro is written decides what it applies to.** NPC Book - Character Sheet sends a macro for each entry in a row's **Effects** field and each `{{…}}` in its **notes**, and says which row it is on (`row`): a trait or an item (the character as a whole, and that item's attacks), an ability, or one attack of an item. **A name never does anything**: an item called "Sword of Haste" or a trait called "Extra Attack" has no effect unless its Effects field (or a `{{…}}` in its notes) says so. Effects are optional: a spell such as *Wish* can have none and only notes, which the LLM reads and narrates. A macro written on an ability or one attack **only works on that row**: its `mods` count for that ability or attack only, and it never changes the character as a whole (a `phase` written on a spell doesn't make its caster ethereal: use a condition for that).
+
+**Attack fields** (written directly in the definition, or inside an `attack` object). These apply to the attack or ability the macro is written on (the same item or ability), or, with `only`, to the combatant's attacks whose keywords match.
 
 | Field | Meaning |
 |---|---|
@@ -293,10 +519,12 @@ Definitions come from two places. On the same name, the later one wins:
 | `asDefense` | `{ against, perTurn, action }` (or `true`): the ability can be used as a defense when attacked (`against`: `melee`, `ranged`; `[]` = both), at most `perTurn` times between its turns, paying its cost; `action: true` uses up one of its actions on its next turn. |
 | `reaches` | phases this attack reaches (`["insubstantial"]`). |
 | `resistCap` | as in `abilityRules`, for this ability. |
+| `ready` | `{ cost, roll, onFailure }`: quick draw (fast-draw). Readying this weapon costs `cost` (an `economy` cost; default `"free"`) instead of the usual. `roll`: `{ stat, mod }` (a skill or attribute name, and a formula), rolled first; failing it costs `onFailure` (default `"turn"`: what is left of the turn) and the weapon is not readied. No `roll`: always works. |
+| `reload` | `{ cost, roll, onFailure }`: quick reload (fast-reload), the same for reloading: a made roll loads it fully at once. |
 
-Formulas use the combat formula language above, with the params plus `{HPMAX}` `{HP}` `{FPMAX}` `{FP}` (values when the fight starts). A param written as something that isn't a number is its default's number in formulas, else 0. **Name fields take the param's text instead:** `deliver.skill`, `deliver.use`, `track`, `condition`, every `defenses`, `match`, `against` and `resource` list, `area.center` / `hits` / `defended`, `push.dir` / `who` / `onFailure` / `when` and `push.roll.stat`. So `{ "deliver": { "skill": "{skill}" } }` with `{{thrown Hurl}}` delivers with the skill named Hurl. A broken formula is reported when you Save, and that field is off. In attack fields the params are filled in first, so give params names that aren't one of the variables a field uses (`{YARDS}`, `{N}`…): a param named `yards` would replace the distance.
+Formulas use the combat formula language above, with the params plus `{HPMAX}` `{HP}` `{FPMAX}` `{FP}` (values when the fight starts). A param written as something that isn't a number is its default's number in formulas, else 0. **Name fields take the param's text instead:** `deliver.skill`, `deliver.use`, `track`, `condition`, every `defenses`, `match`, `against` and `resource` list, `area.center` / `hits` / `defended`, `push.dir` / `who` / `onFailure` / `when`, `push.roll.stat`, and `ready` / `reload` `cost`, `onFailure` and `roll.stat`. So `{ "deliver": { "skill": "{skill}" } }` with `{{thrown Hurl}}` delivers with the skill named Hurl. A broken formula is reported when you Save, and that field is off. In attack fields the params are filled in first, so give params names that aren't one of the variables a field uses (`{YARDS}`, `{N}`…): a param named `yards` would replace the distance.
 
-**An attack's keywords** are the words of its name, the sheet's text for it (the weapon's *stat* text, e.g. `flaming`), its damage type (`3d6 cold`), and for abilities its kind (`spell`…) and effect (`poison`, `stun`…). A keyword matches whole words, case ignored, and can be several words (`"cold iron"`).
+**An attack's keywords** are: the effects written on it, its item or its ability (each macro's name and its arguments: Effects `fire-damage` and `flaming` give the keywords `fire-damage` and `flaming`), its damage types (`3d6 cold`, and extra damage dice types), how it reaches (`ranged` or `melee`; for abilities their use: `ranged`, `melee` or `utility`), `off-hand` and `unarmed`, and for abilities their kind (`spell`…) and effect (`poison`, `stun`…). **Its name and the plain words of its notes are not keywords**: a "Longsword of Fire" is not fire unless an effect says so. In `only` lists a whole name also matches (`"only": ["dagger"]` for an attack named Dagger). A keyword matches whole words, case ignored, and can be several words (`"cold iron"`).
 
 **More arguments than params** applies the macro once per group, so with one param `{{immunity cold fire}}` is immune to both.
 
@@ -325,24 +553,41 @@ Some attack-field examples (the numbers are only examples):
   { "name": "talent", "params": ["n"], "only": ["spell"], "mods": { "skill": "{N}" } }
 ]
 ```
+An item's attack that does extra fire damage, on the item's Effects field (the sheet) and in the rules:
+```json
+{ "name": "fire-damage", "params": ["dice"], "defaults": { "dice": "1d6" }, "text": "+{dice} fire", "mods": { "damage": "{dice}" } }
+```
+→ *Longsword* with the Effects `fire-damage 1d6`: its attacks do +1d6 and have the keyword `fire-damage` (a `{{resist fire-damage}}` creature halves it). *Longsword of Fire* with no Effects: an ordinary longsword.
+
 → An item "Bomb" with `{{blast 3}}` hits everyone within 3 yd of where it lands. `{{shrapnel 5}}` adds fragments that each land at a random location. `{{charged 3}}` on an ability lets it spend up to 3 more for 3 more dice. `{{thrown Throwing}}` makes an ability a cast-then-throw. `{{ghost}}` on a trait puts a creature out of reach of solid attacks (and solid targets out of its reach); `{{blessed}}` on a weapon lets that weapon hit it. `{{talent 2}}` adds 2 to spells only.
+
+Quick draw, written once and used per weapon:
+
+```json
+{ "name": "quick-ready", "params": ["weapon"], "only": ["{weapon}"],
+  "ready": { "cost": "free", "roll": { "stat": "Fast-Draw ({weapon})", "mod": "0" }, "onFailure": "turn" } }
+```
+→ A trait *Quick-Draw (Dagger)* with `{{quick-ready Dagger}}`, and `{{extra-attack}}` (`"actions": "1"`). Holding a shortsword and a shield, the dagger not in hand: attack with the shortsword (action 1), then attack with the dagger: the Fast-Draw (Dagger) roll is made, so the dagger is readied for free and the second attack is made with it. Failed: the dagger stays put and the rest of the turn is lost.
 
 ---
 
 ## Fixed in the code (not in the pack)
 
-- **One attack, ability, skill or maneuver use per turn, for LLM-controlled combatants**: further steps in its plan are skipped (readying a weapon also counts when `held.weapons` is on). Your own characters aren't stopped; the turn panel only notes that they already acted. Moving is free. Extra actions come from `{{extra-turn}}` / `{{extra-turn:N}}` in a trait or item, from *haste* abilities, from your own `macros` (`actions`, `actionsTimes`), or from a maneuver's `self.actions`.
+- **Without `economy`: one attack, ability, skill or maneuver use per turn, for LLM-controlled combatants**: further steps in its plan are skipped (readying a weapon also counts when `held.weapons` is on; a posture change counts what `postures.moves` says). Your own characters aren't stopped; the turn panel only notes that they already acted. Moving is free. With `economy`, what it says. Extra actions come from `{{extra-turn}}` / `{{extra-turn:N}}` in a trait or item, from *haste* abilities, from your own `macros` (`actions`, `actionsTimes`), or from a maneuver's `self.actions`.
 - **Stun** loses the stunned one's actions; its defense modifier and how it ends come from `stun`. **"all"** buffs and debuffs cover attack, defense, skill and resist (not `dice`, `damage`, `dr` or `move`).
 - **Which weapon or ability a step means**, case ignored: the exact name, else a name written whole in the step (the longest one wins), else a name that holds what the step wrote (the shortest one wins), else a name sharing the most words with it. The order on the sheet only breaks ties. So "Rolling Ember" and "Ember" on one sheet are never mixed up, and writing "with Rolling" finds Rolling Ember.
-- **How a defense is rolled** comes from the Roll Dice pack's `defense.model`: `active` (against its own value), `passive` (no roll, the attack must reach a number) or `opposed` (compared with the attack's roll; see RollDice/RULES.md → Opposed defense). Bonus and penalty dice (`dice` modifiers) are rolled on attacks, defenses, ability rolls, saves, resist rolls and area placement rolls.
+- **How a defense is rolled** comes from the Roll Dice pack's `defense.model`: `active` (against its own value), `passive` (no roll, the attack must reach a number) or `opposed` (compared with the attack's roll; see RollDice/RULES.md → Opposed defense). Bonus and penalty dice are rolled on attacks, defenses, ability and skill rolls, saves, resist rolls, condition `recover` / `resist` rolls, wound rolls, low-HP rolls with a stat, and area placement rolls: `dice` on all of them, `dice_<kind>` on its kind (see *Modifier keys*), and the target's `dice_attacked` on attacks.
+- **The roll math in the log lists every modifier by name**: the attack's or defense's own value, then each posture, condition, situation, effect, fatigue band, aim, range, rapid fire, the target's `attacked` modifiers and a step's `mod`, and the passive defense number with its own modifiers: `6 + 1 + 1 = 8 vs 10 (Punch) + 1 (Blessed) - 4 (lying down) = 7 · failure by 1`.
 - **Positions** are one line in yards (cinematic): distance is the gap between two combatants, with no front, back or sides.
-- Reaction triggers: `if_attacked`, `if_retreats`, `if_approached`, `if_ally_down`, `if_hp_below <n>`.
+- The LLM's pre-planned reactions (in its REACTIONS): `if_attacked`, `if_retreats`, `if_approached`, `if_ally_down`, `if_hp_below <n>`. Rules reactions (spells and abilities used in reply to an event) are *Triggers*, which the ruleset defines.
+- **Combatants can join a running fight**: by a summon (trigger effect `summon`, a countdown's `summon`) or by hand (*Add combatant* on the fight screen). They get a unique id (`wolf`, `wolf#2`) and act after the one who brought them in (with a turn order), or at the end of the order. A summon with `turns` leaves when its time is up.
+- **Characters that don't fight are not in the fight**: the setup's *Not fighting* lane leaves them out entirely (combat doesn't know about them). The story LLM still has them in the main chat.
 - Free-form actions use the pack's roles: `strength`, `agility`, `mind`, `health`, `will` and `perception`. These only find your attributes if the Roll Dice pack lists your sheet keys under `stats`. If they don't, a skill with that exact name is used, else the role rolls against 10.
 - Shots and reload come from the weapon's text: `shots 1(2)`. Reach and range also come from the text: `Reach 1`, `Range 150/200`.
 
 ## What it reads from a sheet (via Roll Dice)
 
-Combat reads `combat` entries (attacks, damage entries with `n/sides/add/type/mult/more`, and defenses named like the pack's defense names), `rollables`, `hp`, `fp`, `move`, `speed`, `dr`, `ac`, `attrs`, `resources`, `macros` (the `{{…}}` found in traits and items) and `macroDefs` (the sheet rules' macro definitions). Damage entries are linked to attacks by name. If something is missing, the fight setup uses the defaults above.
+Combat reads `combat` entries (attacks, damage entries with `n/sides/add/type/mult/more`, and defenses named like the pack's defense names), `rollables`, `hp`, `fp`, `move`, `speed`, `dr`, `ac`, `attrs`, `resources`, `macros` (the `{{…}}` found in traits and items), `macroDefs` (the sheet rules' macro definitions), `posture` (its live posture in NPC Book's scene: the fight starts in it, see `postures`), `held` (`{ primary, off }`: what its Equipment tab has in each hand), `hands` (`{ primary, off }`: what the hands are called) and `holdable` (`[{ name, hands }]`: what it could hold, and how many hands each takes). Attacks and defenses bring their `item`; defenses their kind (`def`: `parry`, `block`, `dodge`); unarmed attacks `unarmed: true`. Each macro says where it is written: `from` (the trait, item, ability or attack name) and `row` (`trait` · `item` · `ability` · `attack`). For mixed dice pools a row can bring its own dice counts (`pool: { "ability": 2, "proficiency": 1 }`) and variables for the pack's count formulas (`poolVars: { "SKILL": 2 }`). Damage entries are linked to attacks by name. If something is missing, the fight setup uses the defaults above.
 
 **Inventory items (character sheet item blocks).** Item attacks bring their `item`, `use`, `range` / `reach` and `hits` (`auto` = always hits, no roll or defense). Modifier blocks are already in the numbers the sheet sends. Worn armor comes in `armor` with its slots (`covers`); a piece on `all` (or with no slots) counts everywhere. Combat Mode spends what items use up itself, during the fight:
 
@@ -354,7 +599,7 @@ Ammo and charges show in the roster next to FP, and the end-of-combat summary sa
 
 ## Built-in templates
 
-- **Generic (default)** (`src/core/generic.js`): the default for new installs. It goes with the character sheet's *Generic (default)* rules and Roll Dice's *Generic (default)* pack: down at 0 HP, dead at `-{HPMAX}`, turn order by Speed, hit locations on 1d10 named like the sheet's armor slots (head, shoulders, torso, arms, hands, legs, feet; armor counts where it is worn), a Will roll at minus the injury to keep casting when hurt, stun at -2 defense ended by a Body roll, a Body roll against being stunned by one hit of more than half HP, range penalties, and +1 per turn of aiming (up to 3). Generic numbers, not from any published game; duplicate it to change them.
+- **Generic (default)** (`src/core/generic.js`): the default for new installs. It goes with the character sheet's *Generic (default)* rules and Roll Dice's *Generic (default)* pack: down at 0 HP, dead at `-{HPMAX}`, turn order by Speed, hit locations on 1d10 named like the sheet's armor slots (head, shoulders, torso, arms, hands, legs, feet; armor counts where it is worn), a Will roll at minus the injury to keep casting when hurt, stun at -2 defense ended by a Body roll, a Body roll against being stunned by one hit of more than half HP, range penalties, +1 per turn of aiming (up to 3), **two actions a turn** (one main: attack, cast, a potion, aim; one move: move, retreat, ready or switch a weapon, change posture; a second move may use the main action), **postures** named like NPC Book's states (Standing, Crouching, Kneeling, Sitting, Lying down; Leaning, Walking and Running count as Standing; every change is a move action; a knockdown is Lying down), and **hands** (a primary hand and an off-hand from the sheet's Equipment tab; only what is in hand attacks and parries; unarmed attacks always work). Generic numbers, not from any published game; duplicate it to change them.
 - **None (no rules)**: the engine defaults listed above (the old *Generic (no book data)* template).
 
 ---
@@ -377,6 +622,11 @@ Here is a small pack:
 
 ## On the fight screen
 
+- **Countdowns**: shown under the header ("the hostage is shot · 3"; red when it ends the fight). At the fight setup they are listed under *Countdowns*: change the text, the rounds, what happens (it happens · the fight ends · someone joins, by name and count), add or remove one. What the story LLM wrote is filled in; the rules' own are added at the start.
+- **Add combatant**: someone joins now (a summon, reinforcements): pick a character from the scene, the Bestiary or the NPC library, its side and how many.
+- **Actions left** (with `economy`): the turn panel shows what is left this turn ("1 main, 0 move"), and *In hand* what each hand holds.
+- **In hand** (with `held`): the fight setup has one dropdown per hand in each card's *Stats* (two-handed items empty the off-hand).
+- **Posture** (with `postures`): pick the *posture* action, then the posture (each with what it costs from the current one). The roster shows a posture dropdown on every combatant to set it by hand. The fight setup has a *Posture* field in each card's *Stats*.
 - **Power**: shown for an ability with `scale`; the extra energy steps to spend, with the cost and cast time it comes to.
 - **Aim at**: the target's own hit locations.
 - **Let time pass** (with `skipTurnsMax`): while someone casts over several turns.

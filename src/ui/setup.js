@@ -1,22 +1,23 @@
 import { ctx } from '../core/context.js';
-import { settings, saveSettings } from '../core/settings.js';
+import { settings, saveSettings, activeRules } from '../core/settings.js';
 import { esc } from '../core/text.js';
 import { getCharacters } from '../bridge/rolldice.js';
 import { readStats, readSheet, buildCombatant, assignIds, npcId } from '../engine/combatants.js';
 import { packFor } from '../engine/system.js';
 import { normalizeRules } from '../core/rules.js';
 import { createCombat } from '../engine/state.js';
+import { startPosture } from '../engine/posture.js';
 import { getCard } from '../bestiary/store.js';
 import { enemyFlag, looksLikeEnemy } from '../bestiary/claim.js';
 import { options, icon } from './html.js';
 import { openArena } from './arena.js';
 
-/** The four sides in the setup. party + ally fight together (team 'player'); enemy is team 'enemy'; neutral = bystander. */
+/** The four lanes in the setup. party + ally fight together (team 'player'); enemy is team 'enemy'; neutral = not in the fight (left out of combat). */
 export const SIDES = [
     { id: 'party', name: 'Your party', short: 'Party', sub: 'You act for them' },
     { id: 'ally', name: 'Allies', short: 'Ally', sub: 'Fight on your side' },
     { id: 'enemy', name: 'Enemies', short: 'Enemy', sub: 'The LLM plans for them' },
-    { id: 'neutral', name: 'Bystanders', short: 'Bystander', sub: 'Present, not fighting' },
+    { id: 'neutral', name: 'Not fighting', short: 'Out', sub: 'Left out of the fight' },
 ];
 const SHORT = Object.fromEntries(SIDES.map(s => [s.id, s.short]));
 /** Phones: no dragging cards between lanes (it fights the scrolling); the side buttons on each card do it. */
@@ -68,7 +69,8 @@ export function setupChecks(model) {
     else { ok = false; lines.push({ level: 'bad', text: 'No enemies: there is nothing to fight' }); }
     const allies = by('ally').length;
     if (allies) lines.push({ level: 'ok', text: `${allies} all${allies === 1 ? 'y' : 'ies'}, played by ${model.allyCtl === 'user' ? 'you' : 'the LLM'}` });
-    if (by('neutral').length) lines.push({ level: 'ok', text: `Bystanders (the LLM is told they're present): ${by('neutral').map(r => r.ch.name).join(', ')}` });
+    const cds = (model.countdowns || []).filter(x => Number(x.turns) > 0);
+    if (cds.length) lines.push({ level: 'ok', text: `Countdowns: ${cds.map(x => `${x.text || 'Countdown'} in ${x.turns}${x.end ? ' (ends the fight)' : x.summon?.name ? ` (${x.summon.count || 1} × ${x.summon.name})` : ''}`).join('; ')}` });
     for (const r of by('enemy').filter(r => r.side === r.guess && r.weak)) lines.push({ level: 'warn', text: `${r.ch.name} is an enemy only by guess (${r.why}). Check it.` });
     const changed = model.rows.filter(r => r.side !== r.guess).length;
     if (changed) lines.push({ level: 'note', text: `${changed} side(s) changed by you${model.rows.some(r => r.remember && r.side !== r.guess) ? ', some will be remembered' : ''}.` });
@@ -93,16 +95,33 @@ function cardHtml(r, i) {
             ? `<span class="gc-su-tag gc-su-tag-changed">changed</span> <span class="gc-muted">guess was ${SHORT[r.guess]}</span> <button type="button" class="gc-su-link" data-undo="${i}">use guess</button>`
             : `<span class="gc-su-tag">${r.why === REMEMBERED ? 'remembered' : 'LLM guess'}</span> <span class="gc-muted">${esc(r.why)}</span>`}</div>
         <div class="gc-su-checks">
-          <label class="checkbox_label"><input type="checkbox" data-i="${i}" data-k="include"${r.include ? ' checked' : ''} aria-label="Include ${esc(r.ch.name)}"> In this fight</label>
+          ${r.side === 'neutral' ? '' : `<label class="checkbox_label"><input type="checkbox" data-i="${i}" data-k="include"${r.include ? ' checked' : ''} aria-label="Include ${esc(r.ch.name)}"> In this fight</label>`}
           ${changed ? `<label class="checkbox_label"><input type="checkbox" data-i="${i}" data-k="remember"${r.remember ? ' checked' : ''}> Remember this side</label>` : ''}
         </div>
         <details class="gc-details"${r.open ? ' open' : ''} data-more="${i}">
-          <summary>Stats · count ${esc(r.count)} · start ${esc(r.pos)} yd · HP ${esc(r.hp)}</summary>
+          <summary>Stats · count ${esc(r.count)} · start ${esc(r.pos)} yd · HP ${esc(r.hp)}${r.posture ? ` · ${esc(r.posture)}` : ''}</summary>
           <div class="gc-su-stats">
             ${num('count', 'Count', 'min="1" max="20"')}${num('pos', 'Start (yd)')}${num('hp', 'HP')}${num('fp', 'FP')}${num('move', 'Move')}${num('dr', 'DR')}
+            ${r.postures?.length ? `<label>Posture<select class="text_pole" data-i="${i}" data-k="posture">${options(r.postures, r.posture)}</select></label>` : ''}
+            ${r.holdable?.length ? `<label>${esc(r.hands.primary)}<select class="text_pole" data-i="${i}" data-k="primary">${options([{ value: '', label: '(empty)' }, ...r.holdable.map(x => ({ value: x.name, label: `${x.name}${x.hands === 2 ? ' (two-handed)' : ''}` }))], r.held.primary)}</select></label>
+            <label>${esc(r.hands.off)}<select class="text_pole" data-i="${i}" data-k="off"${r.twoHanded ? ' disabled' : ''}>${options([{ value: '', label: r.twoHanded ? '(two-handed in use)' : '(empty)' }, ...r.holdable.filter(x => x.hands !== 2 && x.name !== r.held.primary).map(x => ({ value: x.name, label: x.name }))], r.twoHanded ? '' : r.held.off)}</select></label>` : ''}
           </div>
         </details>
       </div>`;
+}
+
+/**
+ * What a setup row can hold (rules.held on): the sheet's holdable items, else its weapons; what it holds at the start
+ * (as the fight would pick it) and what its hands are called.
+ */
+function heldRow(rules, ch, sheet, pack) {
+    if (!(Number(rules.held?.weapons) > 0)) return { holdable: [] };
+    const own = Array.isArray(ch.holdable) ? ch.holdable.filter(x => x && String(x.name || '').trim()).map(x => ({ name: String(x.name).trim(), hands: Number(x.hands) === 2 ? 2 : 1 })) : [];
+    const list = own.length ? own : [...new Set(sheet.weapons.filter(w => !w.ability).map(w => w.item || w.name))].map(name => ({ name, hands: 1 }));
+    const c = buildCombatant(ch, { name: ch.name, side: 'player', controller: 'user' }, rules, pack);
+    const held = c.inHand ? { primary: c.inHand.primary || '', off: c.inHand.off || '' } : { primary: c.held?.[0] || '', off: c.held?.[1] || '' };
+    const hands = { primary: String(ch.hands?.primary || '').trim() || 'Primary hand', off: String(ch.hands?.off || '').trim() || 'Off-hand' };
+    return { holdable: list, held, hands, twoHanded: list.find(x => x.name === held.primary)?.hands === 2 };
 }
 
 function lanesHtml(model) {
@@ -112,7 +131,7 @@ function lanesHtml(model) {
         const sub = s.id === 'ally' ? `Fight on your side · ${model.allyCtl === 'user' ? 'you act for them' : 'the LLM plans for them'}` : s.sub;
         return `
           <section class="gc-su-lane gc-su-${s.id}" data-lane="${s.id}" aria-label="${s.name}">
-            <div><b>${s.name}</b> <span class="gc-muted gc-small">${inFight} ${s.id === 'neutral' ? 'present' : 'in fight'}</span></div>
+            <div><b>${s.name}</b> <span class="gc-muted gc-small">${s.id === 'neutral' ? list.length : inFight} ${s.id === 'neutral' ? 'left out' : 'in fight'}</span></div>
             <div class="gc-muted gc-small">${sub}</div>
             ${list.map(([r, i]) => cardHtml(r, i)).join('') || '<div class="gc-su-empty gc-muted gc-small">Drop a character here or use its side switch</div>'}
           </section>`;
@@ -125,7 +144,7 @@ function checksHtml(model) {
 }
 
 /** "Set up the fight" dialog. On confirm, combat mode opens. */
-export async function openSetup({ scene = '', include = null } = {}) {
+export async function openSetup({ scene = '', include = null, countdowns = [] } = {}) {
     const c = ctx();
     let chars;
     try { chars = getCharacters(); } catch (e) { toastr.error(e.message, 'Combat Mode'); return; }
@@ -133,7 +152,7 @@ export async function openSetup({ scene = '', include = null } = {}) {
         toastr.warning('No characters found. Add some in your sheet extension (e.g. NPC Book) first.', 'Combat Mode');
         return;
     }
-    const rules = normalizeRules(settings().rules); // a working copy; the saved rules are never rewritten
+    const rules = normalizeRules(activeRules()); // the active template, fetched by its id now (a fight keeps its own copy)
     let pack;
     try { pack = packFor(rules); } catch (e) { toastr.error(e.message, 'Combat Mode'); return; }
     const rows = chars.map(ch => {
@@ -143,9 +162,15 @@ export async function openSetup({ scene = '', include = null } = {}) {
             ch, sheet: readSheet(ch, rules, pack), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
             include: g.side === 'party' || g.side === 'enemy' || !!include?.(ch), count: 1, pos: DEFAULT_POS[g.side], // enemies in the scene fight unless you untick them
             hp: stats.hp, fp: stats.fp, move: stats.move, dr: stats.dr,
+            // rules.postures: the character's own (its sheet's posture, e.g. lying down) or the default; changeable here
+            posture: startPosture(rules, ch.posture)?.name || '', postures: (rules.postures?.list || []).map(p => p.name),
+            // rules.held: what it starts holding (the sheet's Equipment tab, else its best weapons); changeable here
+            ...heldRow(rules, ch, readSheet(ch, rules, pack), pack),
         };
     });
-    const model = { scene, first: 'player', ambush: '', allyCtl: 'llm', rows, situations: (rules.situations || []).filter(x => x.on).map(x => x.name) };
+    const model = { scene, first: 'player', ambush: '', allyCtl: 'llm', rows, situations: (rules.situations || []).filter(x => x.on).map(x => x.name),
+        // the fight's countdowns: the LLM's [countdown …] lines (the rules' own are added at the start too); all changeable here
+        countdowns: (Array.isArray(countdowns) ? countdowns : []).map(x => ({ text: x.text || '', turns: Number(x.turns) || 1, end: !!x.end, summon: x.summon ? { name: x.summon.name || '', count: Number(x.summon.count) || 1 } : null })) };
     const ordered = rules.initiative?.mode && rules.initiative.mode !== 'side';
 
     const html = `
@@ -168,6 +193,10 @@ export async function openSetup({ scene = '', include = null } = {}) {
             ${(rules.situations || []).length ? `<fieldset class="gc-block gc-su-situations"><legend>Situations <small class="gc-muted">(from the rules; can be changed during the fight)</small></legend>
               ${rules.situations.map((x, i) => `<label class="checkbox_label" title="${esc(x.text)}"><input type="checkbox" data-situation="${i}"${x.on ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}
             </fieldset>` : ''}
+            <fieldset class="gc-block gc-su-countdowns"><legend>Countdowns <small class="gc-muted">(something happens after N rounds; enforced by the engine${(rules.countdowns || []).length ? `; the rules add ${rules.countdowns.length} more` : ''})</small></legend>
+              <div id="gc_cds"></div>
+              <div class="menu_button" id="gc_cd_add">Add countdown</div>
+            </fieldset>
             <label class="gc-block gc-su-mb">Allies are played by
               <select id="gc_allyctl" class="text_pole">${options([{ value: 'llm', label: 'The LLM (it plans for them too)' }, { value: 'user', label: 'Me (I act for them on my turn)' }], 'llm')}</select>
             </label>
@@ -221,7 +250,7 @@ export async function openSetup({ scene = '', include = null } = {}) {
     };
     const render = () => {
         lanes.innerHTML = lanesHtml(model);
-        // desktop: each lane is as wide as its cards need (style.css .gc-su-desk), so one ally or bystander takes one narrow column
+        // desktop: each lane is as wide as its cards need (style.css .gc-su-desk), so one ally takes one narrow column
         const n = SIDES.map(s => model.rows.filter(r => r.side === s.id).length);
         lanes.style.setProperty('--gc-su-cols', n.map(k => (k ? `minmax(270px, ${k}fr)` : 'minmax(170px, .6fr)')).join(' '));
         showChecks();
@@ -237,6 +266,36 @@ export async function openSetup({ scene = '', include = null } = {}) {
     };
 
     dlg.querySelector('#gc_scene')?.addEventListener('input', (e) => { model.scene = e.target.value; });
+    // countdowns: text, rounds, what happens (nothing but the text / the fight ends / someone joins)
+    const cdBox = dlg.querySelector('#gc_cds');
+    const drawCds = () => {
+        if (!cdBox) return;
+        cdBox.innerHTML = model.countdowns.map((x, i) => `
+          <div class="gc-su-cd" data-cd="${i}">
+            <input class="text_pole" data-cdk="text" placeholder="e.g. the hostage is shot" value="${esc(x.text)}" aria-label="What happens">
+            <label>in <input class="text_pole" type="number" min="1" step="1" data-cdk="turns" value="${esc(x.turns)}" style="width:4em"> rounds</label>
+            <select class="text_pole" data-cdk="what">${options([{ value: '', label: 'it happens (narrated)' }, { value: 'end', label: 'the fight ends' }, { value: 'summon', label: 'someone joins' }], x.end ? 'end' : x.summon ? 'summon' : '')}</select>
+            ${x.summon ? `<input class="text_pole" data-cdk="sname" placeholder="Bestiary name" value="${esc(x.summon.name)}" aria-label="Who joins"> × <input class="text_pole" type="number" min="1" max="20" data-cdk="scount" value="${esc(x.summon.count)}" style="width:3.5em" aria-label="How many">` : ''}
+            <button type="button" class="menu_button" data-cddel="${i}" title="Remove">${icon('xmark')}</button>
+          </div>`).join('') || '<div class="gc-muted gc-small">None</div>';
+    };
+    drawCds();
+    dlg.querySelector('#gc_cd_add')?.addEventListener('click', () => { model.countdowns.push({ text: '', turns: 3, end: false, summon: null }); drawCds(); showChecks(); });
+    cdBox?.addEventListener('click', (e) => { const b = e.target.closest('[data-cddel]'); if (b) { model.countdowns.splice(Number(b.dataset.cddel), 1); drawCds(); showChecks(); } });
+    const onCd = (e) => {
+        const el = e.target; const k = el?.dataset?.cdk; const row = el?.closest?.('[data-cd]');
+        if (!k || !row) return;
+        const x = model.countdowns[Number(row.dataset.cd)];
+        if (!x) return;
+        if (k === 'text') x.text = el.value;
+        else if (k === 'turns') x.turns = Math.max(1, Math.floor(Number(el.value)) || 1);
+        else if (k === 'sname') x.summon.name = el.value;
+        else if (k === 'scount') x.summon.count = Math.max(1, Math.min(20, Math.floor(Number(el.value)) || 1));
+        else if (k === 'what') { x.end = el.value === 'end'; x.summon = el.value === 'summon' ? (x.summon || { name: '', count: 1 }) : null; drawCds(); }
+        showChecks();
+    };
+    cdBox?.addEventListener('change', onCd);
+    cdBox?.addEventListener('input', (e) => { if (e.target?.dataset?.cdk === 'text' || e.target?.dataset?.cdk === 'sname') onCd(e); });
     const ambushDk = dlg.querySelector('#gc_ambush_dk');
     dlg.querySelector('#gc_first')?.addEventListener('change', (e) => { model.first = e.target.value; if (ambushDk) ambushDk.value = model.first === 'enemy' ? 'enemy' : ''; });
     dlg.querySelector('#gc_ambush')?.addEventListener('change', (e) => { model.ambush = e.target.value; if (ambushDk) ambushDk.value = model.ambush; });
@@ -279,6 +338,13 @@ export async function openSetup({ scene = '', include = null } = {}) {
         if (k === 'include' || k === 'remember') {
             r[k] = el.checked;
             return k === 'include' ? render() : showChecks();
+        }
+        if (k === 'posture') { r.posture = el.value; return; }
+        if (k === 'primary' || k === 'off') {
+            r.held = { ...r.held, [k]: el.value };
+            if (k === 'primary') { const two = r.holdable.find(x => x.name === el.value)?.hands === 2; r.twoHanded = two; if (two || r.held.off === el.value) r.held.off = ''; }
+            if (e.type === 'change') { r.open = true; render(); }
+            return;
         }
         r[k] = k === 'count' ? Math.max(1, Math.min(20, Math.floor(Number(el.value)) || 1)) : Number(el.value);
         if (e.type === 'change') { r.open = true; render(); }
@@ -387,10 +453,11 @@ export async function openSetup({ scene = '', include = null } = {}) {
         side: r.side === 'enemy' ? 'enemy' : 'player',
         role: r.side,
         controller: r.side === 'party' || (r.side === 'ally' && model.allyCtl === 'user') ? 'user' : 'llm',
-        pos: r.pos || 0, hp: r.hp, fp: r.fp, move: r.move, dr: r.dr,
+        pos: r.pos || 0, hp: r.hp, fp: r.fp, move: r.move, dr: r.dr, posture: r.posture || '',
+        ...(r.holdable?.length ? { held: { ...r.held, set: true } } : {}),
     })));
     const combatants = entries.map(e => buildCombatant(e.ch, e, rules, pack));
-    const bystanders = picked.filter(r => r.side === 'neutral').map(r => ({ name: String(r.ch.name).replace(/ \(you\)$/, '') }));
+    const fightCds = model.countdowns.filter(x => Number(x.turns) > 0).map(x => ({ text: String(x.text || '').trim() || 'Countdown', turns: x.turns, ...(x.end ? { end: true } : {}), ...(x.summon?.name?.trim() ? { summon: { name: x.summon.name.trim(), count: x.summon.count || 1 } } : {}) }));
     const title = (model.scene.trim().split(/[.\n]/)[0] || 'Combat').slice(0, 60);
-    openArena(createCombat({ title, scene: model.scene.trim(), combatants, bystanders, rules: structuredClone(rules), pack, first: model.first, ambush: ordered ? model.ambush : '', situations: model.situations }));
+    openArena(createCombat({ title, scene: model.scene.trim(), combatants, countdowns: fightCds, rules: structuredClone(rules), pack, first: model.first, ambush: ordered ? model.ambush : '', situations: model.situations }));
 }

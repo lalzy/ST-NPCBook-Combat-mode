@@ -5,14 +5,19 @@ import { openSetup } from './setup.js';
 import { isOpen, openArena } from './arena.js';
 import { getCard } from '../bestiary/store.js';
 import { npcId } from '../engine/combatants.js';
+import { parseCountdowns, CD_RX } from '../engine/scenario.js';
+
+export { parseCountdowns };
 
 const TITLE = 'Combat Mode';
 const escRx = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Instruction in the main chat prompt so the LLM starts combat mode itself when a fight breaks out. */
 export function tagInstruction(tag) {
-    return `[Combat mode: fights are played out on a separate combat screen, not in this chat. When a fight breaks out in your reply (someone attacks or is attacked, an ambush springs, hostile creatures charge, or ${ctx().name1 || 'the user'} starts violence), stop at the moment the fighting begins and end the reply with ${tag} on its own line. Do not write ${tag} for threats, standoffs or arguments that have not turned violent, nor while a fight is already running.]`;
+    return `[Combat mode: fights are played out on a separate combat screen, not in this chat. When a fight breaks out in your reply (someone attacks or is attacked, an ambush springs, hostile creatures charge, or ${ctx().name1 || 'the user'} starts violence), stop at the moment the fighting begins and end the reply with ${tag} on its own line. Do not write ${tag} for threats, standoffs or arguments that have not turned violent, nor while a fight is already running. If the scene sets a time limit or a deadline (a hostage is shot in 5 rounds, guards arrive in 3), write it on its own line just before ${tag}, one line each: [countdown 5: the hostage is shot | end] (end = the fight ends then, whatever else happens) or [countdown 3: guards arrive | summon Guard 2] (2 Guards join the fight then) or [countdown 4: the roof caves in] (it just happens: you narrate it). The combat screen counts them down round by round and enforces them.]`;
 }
+
+// countdown lines: parseCountdowns / CD_RX live in the engine (the LLM can also write them during the fight)
 
 export function updateTagInstruction() {
     const c = ctx();
@@ -42,6 +47,7 @@ export function sceneText(text, tag) {
     const p = tagPattern(tag);
     let out = String(text ?? '');
     if (p) out = out.replace(new RegExp(p, 'gi'), '');
+    out = out.replace(CD_RX, '');
     return out.replace(/<npcs>[\s\S]*?<\/npcs>/gi, '').trim().slice(-600);
 }
 
@@ -72,11 +78,11 @@ function afterNpcBook(idx, maxMs = 120000) {
 let pending = false;
 
 /** Start combat for a story message: resume a saved fight, or open the setup with the scene's enemies ticked. */
-export async function startFromStory(scene = '') {
+export async function startFromStory(scene = '', countdowns = []) {
     if (isOpen()) return;
     const saved = chatMeta()?.[MODULE];
     if (saved?.combatants) { openArena(saved); return; }
-    await openSetup({ scene, include: isEnemyCharacter });
+    await openSetup({ scene, include: isEnemyCharacter, countdowns });
 }
 
 /** When an LLM message contains the start tag, start combat mode (or offer it, with auto-start off). */
@@ -88,10 +94,11 @@ export function watchForStartTag() {
         const msg = ctx().chat?.[id];
         if (!msg || msg.is_user || msg.is_system || !hasStartTag(msg.mes, s.startTag)) return;
         const scene = sceneText(msg.mes, s.startTag);
+        const countdowns = parseCountdowns(msg.mes);
         if (!s.autoStartCombat) {
             toastr.info('The story calls for combat. Click to set it up.', TITLE, {
                 timeOut: 0, extendedTimeOut: 0, closeButton: true,
-                onclick: () => startFromStory(scene),
+                onclick: () => startFromStory(scene, countdowns),
             });
             return;
         }
@@ -100,7 +107,7 @@ export function watchForStartTag() {
             await afterNpcBook(id);
             if (ctx().chat?.[id] !== msg) return; // the chat changed meanwhile
             toastr.info('A fight broke out: combat mode.', TITLE);
-            await startFromStory(scene);
+            await startFromStory(scene, countdowns);
         } catch (e) {
             console.error('[Combat Mode] auto start failed', e);
         } finally {

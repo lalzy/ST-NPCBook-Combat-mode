@@ -1,6 +1,5 @@
-import { mountRulesTemplates, isTemplateStore, newStore } from './rulesTemplates.js';
-import { DEFAULT_RULES } from '../core/constants.js';
-import { GENERIC_RULES } from '../core/generic.js';
+import { mountRulesTemplates } from './rulesTemplates.js';
+import { BUILT_INS } from '../core/builtins.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeRules, fillRules } from '../core/rules.js';
 import { formulaError } from '../core/formula.js';
@@ -12,18 +11,8 @@ import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system, diceLabel } from '../engine/system.js';
 import { ctx } from '../core/context.js';
 
-// Generic (default) goes with the character sheet's and Roll Dice's Generic (default)
-const BUILT_INS = [{ id: 'builtin:generic-default', name: 'Generic (default)', rules: GENERIC_RULES }, { id: 'builtin:none', name: 'None (no rules)', rules: DEFAULT_RULES }];
-
-/** Rules templates in the shared shape (made on first use). */
-function templateStore() {
-    const s = settings();
-    if (!isTemplateStore(s.rulesTemplates)) {
-        s.rulesTemplates = newStore({ activeRules: s.rules, activeName: s.rules?.name && s.rules.name !== DEFAULT_RULES.name ? String(s.rules.name) : 'My rules', builtIns: BUILT_INS.map(b => ({ ...b, rules: fillRules(b.rules) })) });
-        saveSettings();
-    }
-    return s.rulesTemplates;
-}
+/** Rules templates in the shared shape (settings() makes them; built-ins are never stored). */
+const templateStore = () => settings().rulesTemplates;
 
 /** Formulas a fight can't read, as text lines. */
 function rulesProblems(obj) {
@@ -121,10 +110,9 @@ export function mountSettingsPanel() {
         save: saveSettings,
         validate: rulesProblems,
         apply: (obj) => {
-            const saved = fillRules(obj); // exactly what you wrote, plus any missing keys
-            settings().rules = saved;
+            // the store already has the active id; new fights read the rules by it (activeRules)
             saveSettings();
-            const r = normalizeRules(saved);
+            const r = normalizeRules(fillRules(obj));
             return `${r.actions.length} custom action(s), ${r.macros.length} home-brew macro(s). New fights use it; a running fight keeps its own copy.`;
         },
         exportName: 'combat-rules',

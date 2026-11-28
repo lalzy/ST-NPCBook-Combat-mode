@@ -5,17 +5,25 @@ import { fxOf, aimOf, canDefend } from './effects.js';
 import { packOf } from './system.js';
 import { signed } from '../core/text.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
+import { posturesOn } from './posture.js';
+import { attackKeywords } from './homebrew.js';
 
 /** Effect for an action id: built-in first, then the rules pack. */
 export function effectOf(rules, id) {
     if (BUILTIN_ACTIONS[id]) return { effect: BUILTIN_ACTIONS[id].effect, skill: '' };
+    // changing posture (rules.postures): the posture is named in the step
+    if (id === POSTURE_ACTION && posturesOn(rules) && !(rules.actions || []).some(x => x.id === id)) return { effect: 'posture', skill: '', posture: '' };
     const a = (rules.actions || []).find(x => x.id === id);
     return a ? { ...a, effect: a.effect, skill: a.skill } : null;
 }
 
 export function allActionIds(rules) {
-    return [...Object.keys(BUILTIN_ACTIONS), ...(rules.actions || []).map(a => a.id).filter(id => !BUILTIN_ACTIONS[id])];
+    const own = (rules.actions || []).map(a => a.id).filter(id => !BUILTIN_ACTIONS[id]);
+    return [...Object.keys(BUILTIN_ACTIONS), ...(posturesOn(rules) && !own.includes(POSTURE_ACTION) ? [POSTURE_ACTION] : []), ...own];
 }
+
+/** The action id for changing posture (only there when the rules have postures). */
+export const POSTURE_ACTION = 'posture';
 
 const tokens = (s) => norm(s).split(' ').filter(t => t.length > 2);
 
@@ -123,13 +131,18 @@ export const heldOn = (rules) => Number(rules?.held?.weapons) > 0;
 /** Is weapon `w` ready to use? Abilities, attacks named in held.free (punch, kick…) and held weapons are. */
 export function isReady(rules, c, w) {
     if (!w || w.ability) return true;
-    const n = norm(w.name);
-    const free = (rules.held?.free || []).some(f => n.split(' ').includes(norm(f)) || n.startsWith(norm(f)));
+    const free = isReadyFree(rules, w);
     // every hand crippled or gone (hit locations that hold things): only attacks named in held.free still work
     if (c?.handsGone && !free) return false;
     if (!heldOn(rules)) return true;
     if (free) return true;
-    return (c.held || []).some(h => sameWeapon(h, w.name));
+    return (c.held || []).some(h => sameWeapon(h, w.name) || (!!w.item && norm(h) === norm(w.item)));
+}
+
+/** Counting hands (held.hands > 0): a defense that comes from an item (a parry, a shield's block) needs that item in hand. */
+export function defenseInHand(rules, c, d) {
+    if (!heldOn(rules) || !(Number(rules.held?.hands) > 0) || !d?.item || d.ability) return true;
+    return (c.held || []).some(h => norm(h) === norm(d.item));
 }
 
 /** The weapons a combatant starts with in hand: its best `held.weapons` inventory weapons. */
@@ -140,7 +153,8 @@ export function startHeld(rules, c) {
     for (const w of inv) if (out.length < rules.held.weapons && !out.some(h => sameWeapon(h, w.name))) out.push(w.name);
     return out;
 }
-const isReadyFree = (rules, w) => (rules.held.free || []).some(f => norm(w.name).split(' ').includes(norm(f)));
+/** Always ready: an unarmed attack (the sheet says so), or one whose keywords (its effects) match a held.free word. */
+const isReadyFree = (rules, w) => !!w?.unarmed || (rules.held?.free || []).some(f => attackKeywords(w).includes(` ${norm(f)} `));
 
 /** The weapon a defense entry uses ("Parry (Axe)" → the Axe), when that is one of `c`'s weapons. */
 export function defenseWeapon(c, d) {
@@ -151,6 +165,7 @@ export function defenseWeapon(c, d) {
 
 /** Which of the pack's defense names a defense entry is ("Parry (Axe)" → "parry"). */
 export function defenseKind(pack, d) {
+    if (d?.def) return norm(d.def); // the sheet says which one it is
     const n = norm(d?.name || '');
     return (pack?.defense?.names || DEFENSES).find(k => n.split(' ').includes(norm(k)) || n.startsWith(norm(k))) || n;
 }
@@ -174,7 +189,7 @@ export function againMod(pack, c, d) {
 export function usableDefenses(st, c, w) {
     if (!canDefend(c)) return [];
     const pack = packOf(st);
-    return allowedDefenses(c, w, pack).filter(d => againMod(pack, c, d) !== null && (() => { const dw = defenseWeapon(c, d); return !dw || isReady(st.rules, c, dw); })());
+    return allowedDefenses(c, w, pack).filter(d => againMod(pack, c, d) !== null && defenseInHand(st.rules, c, d) && (() => { const dw = defenseWeapon(c, d); return !dw || isReady(st.rules, c, dw); })());
 }
 
 /**
@@ -214,7 +229,7 @@ export function pickAbility(st, c, t) {
 /** "block", "block shield", "parry broadsword" → the defender's matching defense entry. */
 export function findDefense(c, action, arg) {
     const kind = DEFENSES.includes(action) ? action : null;
-    const pool = kind && kind !== 'none' ? c.defenses.filter(d => norm(d.name).includes(kind)) : c.defenses;
+    const pool = kind && kind !== 'none' ? c.defenses.filter(d => (d.def ? norm(d.def) === kind : norm(d.name).includes(kind))) : c.defenses;
     if (!pool.length) return null;
     if (arg) {
         const hit = fuzzy(pool, arg);
@@ -234,7 +249,7 @@ export function allowedDefenses(c, w, pack = null) {
     const abil = c.defenses.filter(d => d.ability && (!d.against?.length || d.against.includes(w?.ranged ? 'ranged' : 'melee')));
     const plain = c.defenses.filter(d => !d.ability);
     if (!list) return [...plain, ...abil];
-    return [...plain.filter(d => list.some(n => norm(d.name).split(' ').includes(norm(n)) || norm(d.name).startsWith(norm(n)))), ...abil];
+    return [...plain.filter(d => list.some(n => (d.def ? norm(d.def) === norm(n) : norm(d.name).split(' ').includes(norm(n)) || norm(d.name).startsWith(norm(n))))), ...abil];
 }
 
 /** The best defense, of all (or of `list`). */

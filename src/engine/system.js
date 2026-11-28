@@ -95,9 +95,24 @@ export function check(st, value, opts = {}) {
     const s = needSystem();
     // extra: bonus dice (+n, the best ones count) or penalty dice (−n, the worst count); in a pool, dice added or taken away
     const extra = Math.trunc(Number(opts.extra) || 0);
-    const r = s.test(p, value, { dc: opts.dc, roll: rollDie, ...(extra ? { extra } : {}) });
+    // mixed pools (pack dice.kinds): a modifier per die kind, the pack's variables, counts given outright (see effects.poolOpts)
+    const more = {};
+    for (const k of ['kinds', 'vars', 'pool']) if (opts[k] && typeof opts[k] === 'object' && Object.keys(opts[k]).length) more[k] = opts[k];
+    const r = s.test(p, value, { dc: opts.dc, roll: rollDie, ...(extra ? { extra } : {}), ...more });
     if (extra) r.extraDice = extra;
     if (r.test === 'over') r.vsLabel = opts.vs || p.labels.target;
+    // the shown math: what the value (and a fixed target number) is made of, every modifier by name (Roll Dice describe)
+    const partsOf = (list, total) => {
+        const L = (Array.isArray(list) ? list : []).filter(x => x && Number(x.n)).map(x => ({ label: String(x.label || ''), n: Number(x.n) }));
+        if (!L.length) return null;
+        const rest = Number(total) - L.reduce((n, x) => n + x.n, 0);
+        if (rest) L.push({ label: 'other', n: rest }); // never hide a difference: the parts always add up to what was rolled
+        return L.length > 1 ? L : null;
+    };
+    const vp = partsOf(opts.parts, value);
+    if (vp) r.parts = vp;
+    const dp = Number.isFinite(Number(opts.dc)) ? partsOf(opts.dcParts, opts.dc) : null;
+    if (dp) r.dcParts = dp;
     try { r.chance = s.chance(p, value, opts.dc); } catch { /* debug only */ }
     try { hooks.roll?.(r); } catch { /* debug only */ }
     return r;

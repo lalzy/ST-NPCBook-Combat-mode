@@ -2,6 +2,7 @@ import { esc } from '../../core/text.js';
 import { options, icon } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';
 import { conditions, conditionText, effDr, effMove, STATS } from '../../engine/effects.js';
+import { postureText } from '../../engine/posture.js';
 
 const STATUSES = ['ok', 'down', 'dead', 'fled', 'surrendered', 'bound'];
 
@@ -22,7 +23,7 @@ export function rosterView(st) {
               ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')} <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="fp" value="${c.fp}"></label><span class="gc-muted">/ ${c.maxFp}</span>` : ''}
               ${(c.pools || []).filter(p => p.max > 0).map(p => `<span class="gc-muted">${esc(p.name)} ${p.cur}/${p.max}</span>`).join('')}
               <label>Pos <input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="pos" value="${c.pos}"></label>
-              <select class="text_pole" data-roster="${esc(c.id)}" data-f="status" aria-label="Status of ${esc(c.id)}">${options(STATUSES, c.status)}</select>
+              <select class="text_pole" data-roster="${esc(c.id)}" data-f="status" aria-label="Status of ${esc(c.id)}">${options(STATUSES, c.status)}</select>${c.posture ? `<select class="text_pole" data-roster="${esc(c.id)}" data-f="posture" aria-label="Posture of ${esc(c.id)}" title="${esc(postureText(c))}">${options((st.rules.postures?.list || []).map(x => x.name), c.posture.name)}</select>` : ''}
             </div>
             <div class="gc-muted gc-small">${Number.isFinite(c.initiative) ? `Initiative ${c.initiative} · ` : ''}${hpRollText(c)}${near ? `${dist(c, near)} yd to ${esc(near.id)} · ` : ''}Move ${effMove(c)} · DR ${effDr(c)}${(c.disarmed || []).length ? ` · dropped: ${esc(c.disarmed.map(x => x.weapon.name).join(', '))}` : ''}${(c.held || []).length ? ` · in hand: ${esc(c.held.join(', '))}` : ''}${c.charging ? ` · casting ${esc(c.charging.weapon)} (${c.charging.done})` : ''}${Object.values(c.defUsed || {}).some(n => n > 0) ? ` · defended: ${esc(Object.entries(c.defUsed).filter(([, n]) => n > 0).map(([k, n]) => `${k}${n > 1 ? ` ×${n}` : ''}`).join(', '))}` : ''}</div>
             ${conditionsBox(c)}

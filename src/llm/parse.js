@@ -8,8 +8,10 @@
 import { locationIn } from '../engine/locations.js';
 import { BUILTIN_ACTIONS, TRIGGERS } from '../core/constants.js';
 import { rx } from '../core/text.js';
-import { findWeapon } from '../engine/lookup.js';
+import { findWeapon, effectOf, POSTURE_ACTION } from '../engine/lookup.js';
+import { posturesOn } from '../engine/posture.js';
 import { aimOf } from '../engine/effects.js';
+import { parseCountdowns, CD_RX } from '../engine/scenario.js';
 
 const NOT_WEAPONS = new Set(['turn', 'way', 'ground', 'position', 'place', 'head', 'eyes', 'friend', 'ally', 'comrade', 'partner', 'target', 'foe', 'enemy', 'best', 'last', 'chance', 'move', 'side', 'back', 'feet', 'footing', 'breath']);
 const BULLET = /^\s*(?:[-*•]|\d+[.)]|\d+\s+(?=[a-z]))\s*/i;
@@ -30,7 +32,13 @@ function actionVocab(rules) {
     const list = [];
     for (const a of rules.actions || []) list.push({ id: a.id, words: [a.id, a.id.replace(/_/g, ' '), ...a.aliases] });
     for (const [id, a] of Object.entries(BUILTIN_ACTIONS)) list.push({ id, words: [id, ...a.aliases] });
-    return list.map(x => ({ id: x.id, words: [...new Set(x.words.map(w => w.toLowerCase()))] }));
+    // postures (rules.postures): each posture's words ("crouch", "get up"…) are a posture change to it
+    if (posturesOn(rules)) {
+        const own = (rules.actions || []).some(a => a.id === POSTURE_ACTION);
+        if (!own) list.push({ id: POSTURE_ACTION, words: [POSTURE_ACTION, 'change posture'] });
+        for (const p of rules.postures.list) if (p.words.length) list.push({ id: POSTURE_ACTION, posture: p.name, words: p.words });
+    }
+    return list.map(x => ({ id: x.id, ...(x.posture ? { posture: x.posture } : {}), words: [...new Set(x.words.map(w => w.toLowerCase()))] }));
 }
 
 /** All action words in lowercase text, earliest first; at the same spot the longer phrase wins. */
@@ -38,9 +46,10 @@ function findActions(lc, vocab) {
     const hits = [];
     for (const v of vocab) {
         for (const w of v.words) {
-            const re = new RegExp(`(?<![a-z])${rx(w)}`, 'g');
+            // posture words: the first word may take an ending ("gets up", "drops prone", "kneeling")
+            const re = new RegExp(`(?<![a-z])${v.id === POSTURE_ACTION ? w.split(/\s+/).map(rx).join('[a-z]*\\s+') : rx(w)}`, 'g');
             let m;
-            while ((m = re.exec(lc))) hits.push({ id: v.id, index: m.index, len: w.length });
+            while ((m = re.exec(lc))) hits.push({ id: v.id, index: m.index, len: m[0].length, ...(v.posture ? { posture: v.posture } : {}) });
         }
     }
     hits.sort((a, b) => a.index - b.index || b.len - a.len);
@@ -169,6 +178,9 @@ function clauses(sentence) {
 
 // ── plan steps ─────────────────────────────────────────────────────────
 
+/** Words that join a second action on in one clause. */
+const JOIN_RX = /,|;|\b(?:and|or|then|while|before|after|also)\b/;
+
 function parseStep(clause, env, prevActor, structured) {
     const lc = clause.toLowerCase();
     // action words inside a combatant's name don't count ("healer#1", "hexer")
@@ -177,7 +189,16 @@ function parseStep(clause, env, prevActor, structured) {
     if (!acts.length) return [];
     // one clause may hold several actions: "shoots at Bob and moves closer"
     const cuts = [acts[0]];
-    for (const a of acts.slice(1)) if (a.id !== cuts[cuts.length - 1].id) cuts.push(a);
+    for (const a of acts.slice(1)) {
+        const last = cuts[cuts.length - 1];
+        // "posture crouching": the posture word names the posture of the change before it
+        if (a.id === last.id && a.posture && !last.posture) { cuts[cuts.length - 1] = { ...last, posture: a.posture }; continue; }
+        // a second action only when the text joins it on ("… and moves closer", "…, then retreats"): an action word
+        // in what follows the first one ("with Trip Attack", "with the Sword of Attack") is part of a name, not an action
+        const between = lc.slice(last.index + last.len, a.index);
+        if (!JOIN_RX.test(between)) continue;
+        if (a.id !== last.id || (a.posture && a.posture !== last.posture)) cuts.push(a);
+    }
     const steps = [];
     let actor = prevActor;
     cuts.forEach((act, i) => {
@@ -225,7 +246,17 @@ function parsePiece(piece, lc, act, env, prevActor, structured) {
         target = aimOf(ab) === 'self' ? null : (mates.find(m => m.index > act.index) || mates[0])?.id || null;
     }
     const ym = /(\d+(?:\.\d+)?)\s*(?:yd|yds|yards?)\b/i.exec(piece);
-    return { actor, action: act.id, target, weapon, yards: ym ? Number(ym[1]) : null, raw: piece.trim() };
+    // a posture change: the posture its words named, else a posture name written in the step ("posture prone")
+    const posture = env.effect(act.id) === 'posture' ? act.posture || postureInText(env.postures, lc) : null;
+    if (posture) weapon = null;
+    return { actor, action: act.id, target, weapon, yards: ym ? Number(ym[1]) : null, raw: piece.trim(), ...(posture ? { posture } : {}) };
+}
+
+/** The posture named in lowercase text (its name, else one of its words), longest first. */
+function postureInText(list, lc) {
+    const hits = [];
+    for (const p of list || []) for (const w of [p.name, ...p.words]) if (nameRx(w).test(lc)) hits.push({ p, len: w.length });
+    return hits.sort((a, b) => b.len - a.len)[0]?.p.name || null;
 }
 
 // ── reactions ──────────────────────────────────────────────────────────
@@ -361,11 +392,15 @@ export function parseReply(text, st) {
         llmSide,
         defaultActor: llmSide.length === 1 ? llmSide[0].id : null,
         prefixActor: null,
-        effect: (id) => (BUILTIN_ACTIONS[id]?.effect || (st.rules.actions || []).find(a => a.id === id)?.effect || null),
+        effect: (id) => (BUILTIN_ACTIONS[id]?.effect || effectOf(st.rules, id)?.effect || null),
+        postures: st.rules.postures?.list || [],
     };
     const out = { narration: '', steps: [], reactions: [], unparsed: [], raw, next: st.next };
     // {{user}} (an unfilled macro) means the player; written as "user" so it isn't read as a {…} reaction block
-    const work = raw.replace(/\{\{\s*user\s*\}\}/gi, 'user');
+    // [countdown N: text | end | summon Name N]: a deadline the story sets now (started when the reply is accepted)
+    const cds = parseCountdowns(raw);
+    if (cds.length) out.countdowns = cds;
+    const work = raw.replace(CD_RX, '').replace(/\{\{\s*user\s*\}\}/gi, 'user');
     const sec = splitSections(work);
     out.format = sec ? 'sections' : 'prose'; // debug: NARRATION/PLAN/REACTIONS headers found, or loose prose
 

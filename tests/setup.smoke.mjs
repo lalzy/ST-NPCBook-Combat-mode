@@ -1,4 +1,4 @@
-// Fight setup smoke test: sides, LLM guesses, overrides, memory, allies and bystanders. node tests/setup.smoke.mjs (needs jsdom)
+// Fight setup smoke test: sides, LLM guesses, overrides, memory, allies, characters left out and countdowns. node tests/setup.smoke.mjs (needs jsdom)
 import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement });
@@ -40,27 +40,28 @@ const { closeArena } = await import(`${G}/src/ui/arena.js`);
 const lane = (dlg, side) => dlg.querySelector(`[data-lane="${side}"]`).textContent;
 
 // ── first fight
-let p = openSetup({ scene: 'Goblins on the road', include: (ch) => ch.key !== 'npcbook:tobb' });
+let p = openSetup({ scene: 'Goblins on the road', include: (ch) => ch.key !== 'npcbook:tobb', countdowns: [{ text: 'the guards arrive', turns: 3, end: true }] });
 await tick(1);
 let dlg = popups.at(-1).dlg;
 ok(/Bob/.test(lane(dlg, 'party')), 'Bob in party (persona)');
 ok(/Mira/.test(lane(dlg, 'enemy')) && /guessed from raider/.test(lane(dlg, 'enemy')), 'Mira guessed enemy from role, with the reason');
 ok(/Goblin/.test(lane(dlg, 'enemy')) && /marked it "enemy"/.test(lane(dlg, 'enemy')), 'goblins enemy from the LLM flag');
-ok(/Tobb/.test(lane(dlg, 'neutral')), 'Tobb a bystander (enemy: false)');
+ok(/Tobb/.test(lane(dlg, 'neutral')), 'Tobb left out of the fight (enemy: false)');
 ok(/Mira is an enemy only by guess/.test(dlg.querySelector('#gc_checks').textContent), 'weak guess flagged in checks');
 
 click(dlg.querySelector('[data-side="ally"][data-i="1"]'));
 ok(/Mira/.test(lane(dlg, 'ally')) && /changed/.test(lane(dlg, 'ally')), 'Mira moved to allies, marked changed');
 const rem = dlg.querySelector('[data-k="remember"][data-i="1"]'); rem.checked = true; ev(rem, 'change');
-const tobb = dlg.querySelector('[data-k="include"][data-i="4"]'); tobb.checked = true; ev(tobb, 'change');
-ok(/Bystanders \(the LLM is told/.test(dlg.querySelector('#gc_checks').textContent), 'bystander listed in checks');
+ok(!dlg.querySelector('[data-k="include"][data-i="4"]'), 'a character left out has no "In this fight" box');
+ok(/Countdowns: the guards arrive in 3 \(ends the fight\)/.test(dlg.querySelector('#gc_checks').textContent), 'the LLM\'s countdown listed in checks');
 popups.at(-1).close(); await p; await tick(40);
 
 const st = meta.NPC_Book_Combat;
 ok(st && st.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join() === 'bob:player:party:user,mira:player:ally:llm,goblin#1:enemy:enemy:llm,goblin#2:enemy:enemy:llm', 'combatants: ' + st?.combatants.map(c => `${c.id}:${c.side}:${c.role}:${c.controller}`).join());
-ok(st.bystanders.map(b => b.name).join() === 'Tobb', 'bystander stored');
+ok(!('bystanders' in st) && !st.combatants.some(c => c.name === 'Tobb'), 'a character left out is not in the fight at all');
+ok(st.countdowns.length === 1 && st.countdowns[0].left === 3 && st.countdowns[0].effect.endFight, 'countdown started: ' + JSON.stringify(st.countdowns));
 ok(context.extensionSettings.NPC_Book_Combat.sideMemory['npcbook:mira'] === 'ally', 'Mira\'s side remembered');
-ok(/mira \(Mira\) · YOURS · ALLY of the player/.test(prompts[0]) && /\[Bystanders, present but not fighting\] Tobb/.test(prompts[0]), 'prompt marks the ally and the bystander');
+ok(/mira \(Mira\) · YOURS · ALLY of the player/.test(prompts[0]) && !/Tobb/.test(prompts[0]) && /\[Countdowns\] the guards arrive in 3 rounds \(the fight ends then\)/.test(prompts[0]), 'prompt marks the ally and the countdown, and leaves Tobb out');
 ok(/\[Player's side\][^\n]*\n- bob \(Bob\) · the player acts/.test(prompts[0]), 'party listed under the player\'s side');
 
 // ally told to attack the party is blocked, with a fix

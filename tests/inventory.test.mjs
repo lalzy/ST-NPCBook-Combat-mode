@@ -8,7 +8,7 @@ import { GENERIC_RULES as SHEET_GENERIC } from '../../NPC-Book-character-sheet/s
 import { rollablesFor } from '../../NPC-Book-character-sheet/src/integrations/rollDice/rollables.js';
 import { systemApi } from '../../RollDice/src/system/index.js';
 import { GENERIC_RULES } from '../src/core/generic.js';
-import { DEFAULT_SETTINGS } from '../src/core/constants.js';
+import { BUILT_INS } from '../src/core/builtins.js';
 import { normalizeRules, fillRules } from '../src/core/rules.js';
 import { buildCombatant, assignIds, itemPools } from '../src/engine/combatants.js';
 import { createCombat } from '../src/engine/state.js';
@@ -73,7 +73,7 @@ function fight({ a = archer(), dist = 20 } = {}) {
 }
 
 test('Generic (default) combat rules: the default for new installs, and they read without problems', () => {
-    assert.equal(DEFAULT_SETTINGS.rules, GENERIC_RULES);
+    assert.equal(BUILT_INS[0].rules, GENERIC_RULES); // the first built-in: the default, read from code
     const r = normalizeRules(fillRules(GENERIC_RULES));
     assert.equal(r.name, 'Generic (default)');
     assert.equal(r.deathAtHp, '-{HPMAX}');

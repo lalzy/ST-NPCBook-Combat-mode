@@ -15,6 +15,8 @@ import { inTurn } from '../../engine/turns.js';
 import { normalizeForm } from '../views/player.js';
 import { transcriptView } from '../views/transcript.js';
 import { turnPanelView } from '../views/turnPanel.js';
+import { postureText } from '../../engine/posture.js';
+import { countdownsHtml } from '../views/header.js';
 
 const STATUSES = ['ok', 'down', 'dead', 'fled', 'surrendered', 'bound'];
 const STAGES = [
@@ -43,8 +45,10 @@ function headerDesk(st) {
           ${STAGES.map(([id, label]) => `<span class="gc-stage${id === cur ? ' gc-stage-on' : ''}">${esc(label)}</span>`).join('<span class="gc-muted">›</span>')}
           ${st.phase === 'over' ? '<span class="gc-stage gc-stage-on">Combat over</span>' : ''}
         </nav>
+        ${countdownsHtml(st)}
         <span class="gc-grow"></span>
         <span class="gc-pill" title="The main chat is locked while combat is open">${icon('lock')} Chat locked</span>
+        ${button('join', `${icon('user-plus')} Add combatant`, { disabled: st.phase === 'over', title: 'Someone joins the fight (a summon, reinforcements)' })}
         ${button('undo', `${icon('rotate-left')} Undo`, { disabled: !st.history?.length, title: 'Undo the last change' })}
         ${button('end', `${icon('door-open')} End combat`)}
       </header>`;
@@ -96,7 +100,7 @@ function unitCard(st, c, pick) {
           <label>HP<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="hp" value="${c.hp}"></label>
           ${c.maxFp > 0 ? `<label title="max ${c.maxFp}">${esc(c.fpName || 'FP')}<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="fp" value="${c.fp}"></label>` : ''}
           <label>Pos<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="pos" value="${c.pos}"></label>
-          <select class="text_pole" data-roster="${id}" data-f="status" aria-label="Status of ${id}">${options(STATUSES, c.status)}</select>
+          <select class="text_pole" data-roster="${id}" data-f="status" aria-label="Status of ${id}">${options(STATUSES, c.status)}</select>${c.posture ? `<select class="text_pole" data-roster="${id}" data-f="posture" aria-label="Posture of ${id}" title="${esc(postureText(c))}">${options((st.rules.postures?.list || []).map(x => x.name), c.posture.name)}</select>` : ''}
         </div>
         <div class="gc-dk-info">${info}</div>
         ${chips ? `<div class="gc-conds">${chips}</div>` : ''}
