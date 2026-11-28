@@ -15,8 +15,9 @@ import { editCombatant } from '../src/engine/turns.js';
 import { forceDice, clearForcedDice } from '../src/engine/dice.js';
 import { hooks } from '../src/engine/hooks.js';
 import { normalizePack } from '../../RollDice/src/system/packs.js';
+import { GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';
 
-const D20 = normalizePack({ id: 'd20-v3', base: 'generic-d20', defense: { model: 'passive' } });
+const D20 = normalizePack({ id: 'd20-v3', base: GENERIC_D20, defense: { model: 'passive' } });
 const sheet = (name, combat = [], over = {}) => ({ key: `npcbook:${name.toLowerCase()}`, name, hp: 30, fp: 20, move: 6, dr: 0, attrs: { Str: 10, Dex: 10, Will: 10 }, combat, ...over });
 const withMacros = (ch, ...m) => ({ ...ch, macros: m.map(([name, args, from]) => ({ name, args, from: from || 'Trait' })) });
 const BLADE = [{ group: 'Attack', name: 'Blade', target: 5 }, { group: 'Damage', kind: 'damage', name: 'Blade', n: 0, add: 3, type: 'cut' }];

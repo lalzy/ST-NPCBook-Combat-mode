@@ -12,12 +12,12 @@ const FN = {
 const varKey = (k) => String(k).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
 
 /**
- * Variables a rule formula can use for a combatant: {HPMAX} {HP} {FPMAX} {FP} {MOVE} {DR}, and each sheet
+ * Variables a rule formula can use for a combatant: {HPMAX} {HP} {FPMAX} {FP} {MOVE} {DR} {AC} (the sheet's armor class), and each sheet
  * attribute as {A_<key>} ({A_ST}, {A_HT}…). Formulas about two combatants also get the other one's under T_
  * ({T_HP}, {T_ST}…) from pairVars.
  */
 export const formulaVars = (c) => {
-    const v = { HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0, MOVE: Number(c?.move) || 0, DR: Number(c?.dr) || 0 };
+    const v = { HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0, MOVE: Number(c?.move) || 0, DR: Number(c?.dr) || 0, AC: Number(c?.ac) || 0 };
     for (const [k, n] of Object.entries(c?.attrs || {})) if (Number.isFinite(Number(n))) v[`A_${varKey(k)}`] = Number(n);
     return v;
 };

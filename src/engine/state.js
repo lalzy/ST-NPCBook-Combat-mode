@@ -34,7 +34,7 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         reactions: [],              // active reactions for the current player turn
         review: null,               // parsed LLM reply awaiting the user's check
         rules,
-        pack,                       // the game system pack this fight plays by (Roll Dice); null = Classic 3d6
+        pack,                       // the game system pack this fight plays by (Roll Dice); null = an old fight (see packOf)
         history: [],
         // fight-wide situations that are on (rules.situations names); null = the rules' own "on" flags
         situations: Array.isArray(situations) ? situations : (rules?.situations || []).filter(x => x.on).map(x => x.name),

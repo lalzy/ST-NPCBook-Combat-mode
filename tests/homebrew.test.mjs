@@ -13,7 +13,7 @@ import { buildPrompt } from '../src/llm/prompt.js';
 import { normalizeMacroDefs, macroArgs } from '../src/engine/homebrew.js';
 import { macrosIn } from '../../NPC-Book-character-sheet/src/engine/macros.js';
 
-const D20 = normalizePack({ id: 'd20-hb', base: 'generic-d20' });
+const D20 = normalizePack({ id: 'd20-hb', base: GENERIC_D20 });
 
 const HOMEBREW = {
     macros: [
@@ -128,7 +128,7 @@ test('mods: always-on modifiers ({{tough 2}}: +2 DR, +1 defense)', () => {
     const st = fight(yeti(['{{tough 2}}']));
     const t = by(st, 'yeti');
     assert.equal(defenseNumber(st, t), 11);
-    const pack = normalizePack({ id: 'd6-hb', base: 'classic-3d6' });
+    const pack = normalizePack({ id: 'd6-hb', base: CLASSIC_3D6 });
     const st2 = (() => {
         const r = normalizeRules(HOMEBREW);
         const e = assignIds([{ name: 'Kara', ch: fighter(), side: 'player', controller: 'user', pos: 0 }, { name: 'Yeti', ch: yeti(['{{tough 2}}']), side: 'enemy', controller: 'llm', pos: 1 }]);
@@ -164,3 +164,4 @@ test('bad definitions are dropped or reported', () => {
 
 // resolve.attack is exported; imported here so the tests read in order
 import * as awaitImport from '../src/engine/resolve.js';
+import { CLASSIC_3D6, GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';

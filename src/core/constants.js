@@ -1,4 +1,3 @@
-import { GENERIC_RULES } from './generic.js';
 
 // This extension's key in SillyTavern's settings, chat metadata and message data (matches the folder name).
 export const MODULE = 'NPC_Book_Combat';
@@ -112,7 +111,7 @@ export const DEFAULT_RULES = {
     defaultRangedRange: 100,
     defaultMove: 5,
     defaultHp: 10,
-    // Home-brew macros: what a {{keyword}} in a sheet's trait or item text does (see src/engine/homebrew.js and RULES.md).
+    // Effects written in the rules (old templates). The effects library (Settings → Effects library) replaces this: effects there win.
     // [{ name, aliases: [], params: [], defaults: {}, text, actions: formula, actionsTimes: formula,
     //    immune: ['{param}' or word], damageTaken: [{ match, mult: formula }], mods: { attack, defense, damage, skill, resist, move, dr, all } }]
     macros: [],
@@ -127,6 +126,10 @@ export const DEFAULT_RULES = {
     armorTracks: [], // damage tracks other than HP that armor protects (none by default)
     countdowns: [], // countdowns every fight starts with (see RULES.md, Countdowns)
     economy: { kinds: [], extra: '', costs: {}, uses: {} },
+    // The player's action form (see engine/forms.js): { <action id or effect>: { fields, optional, labels } }. `fields`
+    // are always shown; `optional` ones sit behind [+], off until added. Fields: target, weapon, yards, location (aim at),
+    // power, mod, posture. Keys left out use the engine's defaults; an action's own `form` wins over this.
+    actionForms: {},
 };
 
 export const DEFAULT_SETTINGS = {
@@ -135,10 +138,12 @@ export const DEFAULT_SETTINGS = {
     autoStartCombat: true,     // start tag found: open the fight setup at once (enemies in the scene pre-ticked)
     startTag: '[COMBAT START]',
     systemPrompt: '',          // '' = built-in prompt
-    rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (Generic) is the default
+    rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (None) is the default
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
     bestiary: {},              // { [id]: enemy card } (same shape as an NPC Book card)
     sideMemory: {},            // { [character key or name]: 'party'|'ally'|'enemy'|'neutral' } sides you fixed in the fight setup
+    effects: [],               // the effects library: [effect definition] (src/effects/library.js); abilities and items pick from it
+    effectsMigrated: false,    // effects once written into rules templates (macros) were moved into the library
     debug: false,              // show LLM debug panels (request, raw reply, errors, parse) in the combat screen
 };

@@ -2,6 +2,7 @@ import { DEFAULT_RULES, EFFECTS } from './constants.js';
 import { formulaError } from './formula.js';
 import { normalizeMacroDefs, pushOf, ATTACK_VARS, parseDamageText } from '../engine/homebrew.js';
 import { costOk } from '../engine/economy.js';
+import { normalizeForm, normalizeActionForms } from '../engine/forms.js';
 import { normalizeTrigger, STAGES } from '../engine/triggers.js';
 
 const numOr = (v, d) => (v === null || v === '' || v === undefined || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -36,12 +37,12 @@ function retreatOf(v) {
 }
 
 /** A threshold formula; numbers become text. Broken formulas fall back to the default. extra: more variable names it may use. */
-function formulaOr(v, d, emptyOk, extra = []) {
+function formulaOr(v, d, emptyOk, extra = [], dice = false) {
     if (v === undefined) return d;
     if (v === null) return emptyOk ? '' : d;
     const s = String(v).trim();
     if (s === '') return emptyOk ? '' : d;
-    return formulaError(s, extra) ? d : s;
+    return formulaError(dice ? s.replace(/\b\d+d\d+\b/gi, '1') : s, extra) ? d : s;
 }
 
 const MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr', 'dice'];
@@ -156,7 +157,8 @@ function conditionOf(x) {
     for (const [k, v] of Object.entries(x.mods && typeof x.mods === 'object' ? x.mods : {})) {
         const key = String(k).trim().toLowerCase();
         if (!/^[a-z][a-z0-9_-]*$/.test(key)) continue;
-        const f = formulaOr(v, '', true, COND_VARS); if (f) mods[key] = f;
+        // dice allowed ("1d6"): rolled when the condition is put on
+        const f = formulaOr(v, '', true, COND_VARS, true); if (f) mods[key] = f;
     }
     return {
         name: String(x.name).trim(),
@@ -363,6 +365,8 @@ export function normalizeRules(r) {
         match: words(x.match),
         table: list(x.table).filter(r => Number.isFinite(Number(r.upTo)) && Number.isFinite(Number(r.mod))).map(r => ({ upTo: Number(r.upTo), mod: Number(r.mod) })).sort((a, b) => a.upTo - b.upTo),
         mod: formulaOr(x.mod, '', true, ['YARDS']),
+        // to: "pool_<kind>" / "var_<name>": the modifier goes to that pool kind or dice variable, not to the roll
+        to: /^(pool|var)_[a-z0-9_]+$/.test(String(x.to || '').trim().toLowerCase()) ? String(x.to).trim().toLowerCase() : '',
     })).filter(x => x.table.length || x.mod);
     const AI = src.aiming && typeof src.aiming === 'object' ? src.aiming : {};
     out.aiming = { bonus: formulaOr(AI.bonus, '', true, ['ACC', 'TURNS']), maxTurns: Math.max(1, Math.floor(numOr(AI.maxTurns, 1))) };
@@ -407,12 +411,18 @@ export function normalizeRules(r) {
             ...(a.effect === 'maneuver' ? maneuverOf(a) : {}),
             ...(a.effect === 'posture' ? { posture: String(a.posture || '').trim() } : {}), // the posture it takes ('' = the one named in the step)
             ...(a.cost !== undefined && String(a.cost).trim() !== '' ? { cost: String(a.cost).trim().toLowerCase() } : {}), // its own cost (economy), instead of its effect's
+            ...(normalizeForm(a.form) ? { form: normalizeForm(a.form) } : {}), // its own form fields, instead of rules.actionForms
         }));
+    // which fields the player's action form shows for each action / effect, and the optional ones behind [+]
+    out.actionForms = normalizeActionForms(src.actionForms);
     out.conditions = list(src.conditions).filter(x => String(x.name || '').trim()).map(conditionOf);
     // home-brew callbacks for everyone, and reactions (allowed only at the stages listed; none by default)
     out.hooks = list(src.hooks).map(t => normalizeTrigger(t)).filter(Boolean);
     const RX = src.reactions && typeof src.reactions === 'object' && !Array.isArray(src.reactions) ? src.reactions : {};
-    out.reactions = { stages: words(RX.stages).map(x => STAGES.find(s => s.toLowerCase() === x)).filter(Boolean), list: list(RX.list).map(t => normalizeTrigger(t, { reaction: true })).filter(Boolean) };
+    out.reactions = { stages: words(RX.stages).map(x => STAGES.find(s => s.toLowerCase() === x)).filter(Boolean), list: list(RX.list).map(t => normalizeTrigger(t, { reaction: true })).filter(Boolean), ask: RX.ask === true };
+    // what a roll's left-over symbols buy (the pack's spend option names), and when: [{ name, at, effect, text }]
+    out.spend = list(src.spend).map(x => (x && typeof x === 'object' && String(x.name || '').trim() && STAGES.includes(String(x.at || '').trim())
+        ? { name: String(x.name).trim(), at: String(x.at).trim(), effect: x.effect && typeof x.effect === 'object' ? structuredClone(x.effect) : {}, text: String(x.text || '').trim() } : null)).filter(Boolean);
     // keeping up a concentration condition when hurt: a roll ({DAMAGE} = the injury), failed = every one it keeps up ends
     const CC = src.concentration && typeof src.concentration === 'object' && String(src.concentration.stat || '').trim() ? src.concentration : null;
     out.concentration = CC ? { stat: String(CC.stat).trim(), mod: formulaOr(CC.mod, '', true, ['DAMAGE']), dc: formulaOr(CC.dc, '', true, ['DAMAGE']) } : null;

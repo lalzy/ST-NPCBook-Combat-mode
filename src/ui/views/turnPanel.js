@@ -3,6 +3,7 @@ import { button, icon } from '../html.js';
 import { playerView, situationsBox } from './player.js';
 import { reviewView } from './review.js';
 import { defendView } from './defend.js';
+import { choosing } from '../../engine/choices.js';
 import { debugView } from './debug.js';
 
 function resultsBlock(st) {
@@ -57,7 +58,8 @@ function helplessBlock(st) {
 
 export function turnPanelView(st, ui) {
     let body;
-    if (st.pending) body = defendView(st, ui) + resultsBlock(st);
+    if (choosing(st)) body = `<h3 class="gc-warn-text">${esc(st.pending.owner)}: your choice</h3><p class="gc-muted gc-small">The step waits for it.</p>` + resultsBlock(st);
+    else if (st.pending) body = defendView(st, ui) + resultsBlock(st);
     else switch (st.phase) {
         case 'thinking':
             body = `

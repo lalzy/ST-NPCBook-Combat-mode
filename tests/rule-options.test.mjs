@@ -16,8 +16,10 @@ import { playerAction, startPlayerTurn, setReview } from '../src/engine/turns.js
 import { parseReply } from '../src/llm/parse.js';
 import { validateReview } from '../src/engine/validate.js';
 import { SHEET_ID } from '../src/core/constants.js';
+import { CLASSIC_3D6 } from '../../RollDice/tests/fixtures/packs.mjs';
+import { testSystem } from './setup-system.mjs';
 
-const pack = normalizePack({ id: 'd6-opt', base: 'classic-3d6', defense: { retreat: true } });
+const pack = normalizePack({ id: 'd6-opt', base: CLASSIC_3D6, defense: { retreat: true } });
 const by = (st, id) => st.combatants.find(c => c.id === id);
 const def = (c, name) => c.defenses.find(d => d.name.startsWith(name));
 
@@ -70,7 +72,7 @@ test('retreat: per defense ({ dodge: 3, parry: 1, block: 1 })', () => {
     finishDefense(st, 'Parry (Sword)', { retreat: true });
     clearForcedDice();
     assert.equal(k.hp, 12, st.turnLog.join('\n'));
-    assert.equal(retreatBonus(fight({ rules: { retreatBonus: { dodge: 3 } }, p: normalizePack({ id: 'x', base: 'classic-3d6' }) }), def(k, 'Dodge')), 0, 'off when the pack has no retreat');
+    assert.equal(retreatBonus(fight({ rules: { retreatBonus: { dodge: 3 } }, p: normalizePack({ id: 'x', base: CLASSIC_3D6 }) }), def(k, 'Dodge')), 0, 'off when the pack has no retreat');
 });
 
 test('macro mods: a key named after a defense modifies that defense only (shield bonus on Block)', () => {
@@ -115,7 +117,7 @@ test('macro mods.damage takes dice: {{flame}} adds 1d6 to every damage roll', ()
 });
 
 test('critical ranges move with skill: critSuccessMax / critFailureMin as {SKILL} formulas', () => {
-    setSystem({ ...systemApi(), get: () => normalizePack({ id: 'c', base: 'classic-3d6', crit: { mode: 'total', success: '3-4', failure: '18' } }) });
+    setSystem({ ...systemApi(), get: () => normalizePack({ id: 'c', base: CLASSIC_3D6, crit: { mode: 'total', success: '3-4', failure: '18' } }) });
     const rules = normalizeRules({ critSuccessMax: '4 + min(2, max(0, {SKILL} - 14))', critFailureMin: 'min(17 + min(1, max(0, {SKILL} - 15)), {SKILL} + 10)' });
     const p = packFor(rules, 'c');
     assert.equal(read(p, [5], 14).crit, null);
@@ -127,5 +129,5 @@ test('critical ranges move with skill: critSuccessMax / critFailureMin as {SKILL
     const fixed = packFor(normalizeRules({ critSuccessMax: 5 }), 'c');
     assert.equal(fixed.crit.success, '3-5');
     assert.equal(normalizeRules({ critSuccessMax: 'nonsense(' }).critSuccessMax, null);
-    setSystem(systemApi());
+    setSystem(testSystem);
 });

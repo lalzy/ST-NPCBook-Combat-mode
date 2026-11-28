@@ -4,10 +4,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setRules, compute, combatActions, totalDR, armorList, role } from '../../NPC-Book-character-sheet/src/engine/index.js';
-import { GENERIC_RULES as SHEET_GENERIC } from '../../NPC-Book-character-sheet/src/rules/generic.js';
+import { GENERIC_RULES as SHEET_GENERIC } from '../../NPC-Book-character-sheet/tests/fixtures/generic-rules.mjs';
 import { rollablesFor } from '../../NPC-Book-character-sheet/src/integrations/rollDice/rollables.js';
-import { systemApi } from '../../RollDice/src/system/index.js';
-import { GENERIC_RULES } from '../src/core/generic.js';
+import { normalizePack } from '../../RollDice/src/system/packs.js';
+import { GENERIC } from '../../RollDice/tests/fixtures/packs.mjs';
+import { GENERIC_RULES } from './fixtures/generic-rules.mjs';
 import { BUILT_INS } from '../src/core/builtins.js';
 import { normalizeRules, fillRules } from '../src/core/rules.js';
 import { buildCombatant, assignIds, itemPools } from '../src/engine/combatants.js';
@@ -21,7 +22,7 @@ import { buildSummary } from '../src/ui/summary.js';
 import { locationArmor, findLocation } from '../src/engine/locations.js';
 
 setRules(SHEET_GENERIC);
-const PACK = systemApi().get('generic-default');
+const PACK = normalizePack(structuredClone(GENERIC));
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 
 /** What the sheet's Roll Dice source sends for a sheet (integrations/rollDice/source.js entryFor, without SillyTavern). */
@@ -72,8 +73,8 @@ function fight({ a = archer(), dist = 20 } = {}) {
     return st;
 }
 
-test('Generic (default) combat rules: the default for new installs, and they read without problems', () => {
-    assert.equal(BUILT_INS[0].rules, GENERIC_RULES); // the first built-in: the default, read from code
+test('only None ships; the old Generic rules (a test fixture now) still read without problems', () => {
+    assert.deepEqual(BUILT_INS.map(b => b.id), ['builtin:none']);
     const r = normalizeRules(fillRules(GENERIC_RULES));
     assert.equal(r.name, 'Generic (default)');
     assert.equal(r.deathAtHp, '-{HPMAX}');

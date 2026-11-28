@@ -1,4 +1,5 @@
 import { ctx } from '../core/context.js';
+import { SHEET_ID } from '../core/constants.js';
 import { settings, saveSettings, activeRules } from '../core/settings.js';
 import { esc } from '../core/text.js';
 import { getCharacters } from '../bridge/rolldice.js';
@@ -56,6 +57,15 @@ export function guessSide(ch) {
     return { side: 'enemy', why: 'no information, assumed enemy', weak: true };
 }
 
+/**
+ * True when the character's card got a new sheet after it joined this chat: the chat keeps its own copy (NPC Book API 15),
+ * so the fight would use the old one until the card is synced.
+ */
+export function sheetChanged(ch) {
+    const id = npcId(ch);
+    try { return !!id && (window.NPCBook?.templateChanges?.(id) || []).includes(`ext:${SHEET_ID}`); } catch { return false; }
+}
+
 /** Problems that block the start (ok: false), and lines to show. */
 export function setupChecks(model) {
     const inc = model.rows.filter(r => r.include);
@@ -72,6 +82,7 @@ export function setupChecks(model) {
     const cds = (model.countdowns || []).filter(x => Number(x.turns) > 0);
     if (cds.length) lines.push({ level: 'ok', text: `Countdowns: ${cds.map(x => `${x.text || 'Countdown'} in ${x.turns}${x.end ? ' (ends the fight)' : x.summon?.name ? ` (${x.summon.count || 1} × ${x.summon.name})` : ''}`).join('; ')}` });
     for (const r of by('enemy').filter(r => r.side === r.guess && r.weak)) lines.push({ level: 'warn', text: `${r.ch.name} is an enemy only by guess (${r.why}). Check it.` });
+    for (const r of inc.filter(r => r.stale)) lines.push({ level: 'warn', text: `${r.ch.name}'s card has a newer sheet than this chat's copy. Click its Sync button in NPC Book's scene bar first, or the fight uses the old sheet.` });
     const changed = model.rows.filter(r => r.side !== r.guess).length;
     if (changed) lines.push({ level: 'note', text: `${changed} side(s) changed by you${model.rows.some(r => r.remember && r.side !== r.guess) ? ', some will be remembered' : ''}.` });
     return { ok, lines };
@@ -159,7 +170,7 @@ export async function openSetup({ scene = '', include = null, countdowns = [] } 
         const g = guessSide(ch);
         const stats = readStats(ch, rules);
         return {
-            ch, sheet: readSheet(ch, rules, pack), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
+            ch, sheet: readSheet(ch, rules, pack), stale: sheetChanged(ch), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
             include: g.side === 'party' || g.side === 'enemy' || !!include?.(ch), count: 1, pos: DEFAULT_POS[g.side], // enemies in the scene fight unless you untick them
             hp: stats.hp, fp: stats.fp, move: stats.move, dr: stats.dr,
             // rules.postures: the character's own (its sheet's posture, e.g. lying down) or the default; changeable here
@@ -243,9 +254,11 @@ export async function openSetup({ scene = '', include = null, countdowns = [] } 
         // desktop footer: one line; the "enemy only by guess" warnings are counted (each card shows its own guess)
         const ic = { ok: 'check', bad: 'xmark', warn: 'triangle-exclamation', note: 'pen' };
         const lines = setupChecks(model).lines;
-        const warns = lines.filter(l => l.level === 'warn');
+        const warns = lines.filter(l => l.level === 'warn' && / only by guess /.test(l.text));
+        const staleWarns = lines.filter(l => l.level === 'warn' && !/ only by guess /.test(l.text));
         const short = lines.filter(l => l.level !== 'warn').map(l => `<span class="gc-su-check gc-su-check-${l.level}">${icon(ic[l.level])} ${esc(l.text)}</span>`).join('')
-            + (warns.length ? `<span class="gc-su-check gc-su-check-warn" title="${esc(warns.map(w => w.text).join('\n'))}">${icon('triangle-exclamation')} ${warns.length} enem${warns.length === 1 ? 'y' : 'ies'} only by guess: check ${warns.length === 1 ? 'it' : 'them'}</span>` : '');
+            + (warns.length ? `<span class="gc-su-check gc-su-check-warn" title="${esc(warns.map(w => w.text).join('\n'))}">${icon('triangle-exclamation')} ${warns.length} enem${warns.length === 1 ? 'y' : 'ies'} only by guess: check ${warns.length === 1 ? 'it' : 'them'}</span>` : '')
+            + staleWarns.map(w => `<span class="gc-su-check gc-su-check-warn">${icon('triangle-exclamation')} ${esc(w.text)}</span>`).join('');
         dlg.querySelectorAll('[data-checks]').forEach(el => { el.innerHTML = short; });
     };
     const render = () => {

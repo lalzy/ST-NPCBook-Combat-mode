@@ -41,11 +41,24 @@ function formulaOf(v, params, where, bad) {
 }
 
 /** One definition, cleaned; null when it has no usable name. `bad` (optional) collects formula problems. */
+/** Built-in formula variables a macro param may not be named after, by the field that has them (case ignored). */
+export const RESERVED_VARS = {
+    scale: ['N', 'LEVEL', 'COST', 'CAST'],
+    area: ['YARDS', 'RADIUS', 'MARGIN'], frag: ['YARDS', 'MARGIN'], push: ['MARGIN', 'DAMAGE', 'INJURY'], damageMargin: ['MARGIN', 'N', 'LEVEL'],
+    on: ['MARGIN', 'DAMAGE', 'INJURY', 'ROLL', 'SUCCESS', 'YARDS', 'DEAD', 'DEFENSE', 'LEVEL', 'COST'],
+};
+
 export function normalizeMacroDef(d, bad = null) {
     if (!d || typeof d !== 'object') return null;
     const name = str(d.name).toLowerCase().replace(/^\{\{|\}\}$/g, '').trim();
     if (!MACRO_NAME_RX.test(name)) return null;
     const params = arr(d.params).map(str).filter(p => PARAM_RX.test(p));
+    // a param named like a built-in variable ({N}, {LEVEL}, {DAMAGE}…) would silently read the built-in: refused
+    const A = d.attack && typeof d.attack === 'object' ? d.attack : {};
+    const has = (k) => d[k] !== undefined || A[k] !== undefined;
+    const reserved = Object.entries(RESERVED_VARS).filter(([k]) => has(k)).flatMap(([, v]) => v);
+    const clash = params.filter(p => reserved.includes(p.toUpperCase()));
+    if (clash.length) { if (bad) bad.push(`macros "${name}": param${clash.length > 1 ? 's' : ''} ${clash.map(p => `"${p}"`).join(', ')} ${clash.length > 1 ? 'are' : 'is'} the name of a built-in variable ({${clash[0].toUpperCase()}}); rename ${clash.length > 1 ? 'them' : 'it'} (e.g. "${clash[0]}_value") · this macro is off`); return null; }
     const defaults = {};
     const D = d.defaults && typeof d.defaults === 'object' ? d.defaults : {};
     for (const p of params) {
@@ -304,7 +317,7 @@ export function macroEffects(macros, table, vars = {}) {
             // written on an ability or one attack (the sheet's `row`): it is that attack's, never the whole character's
             // (a {{phase}} in a spell's notes doesn't make its caster insubstantial; a condition the spell puts on does)
             // triggers: the character's, wherever the macro is written (a reaction spell on an ability is still its own)
-            for (const t of def.on || []) fx.triggers.push({ ...substFields(t, values, def), src: str(m?.from) || def.name });
+            for (const t of def.on || []) fx.triggers.push({ ...substFields(t, values, def), src: str(m?.from) || def.name, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { row: str(m.from) } : {}) });
             if (ROW_ONLY.includes(m?.row)) {
                 if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name, self: str(m.from) });
                 if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: substFields(def.attack, values, def), self: true });

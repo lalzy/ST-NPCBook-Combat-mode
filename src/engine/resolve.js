@@ -9,7 +9,7 @@ import { rollDice, sum } from './dice.js';
 import { check, describeRoll, packOf, statMod, rollVars, lastRollOf } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
 import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, costsOf, shortOf, canAfford, pool } from './lookup.js';
+import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, costsOf, shortOf, canAfford, pool } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf, maintainOf } from './abilityRules.js';
@@ -22,6 +22,7 @@ import { fxOf, aimOf, defendable, isStunned, condMod, effDr, effMove, resists, a
 import { actHpRolls, hitHpRolls, healedHpRolls, downedHpRolls } from './dying.js';
 import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf } from './homebrew.js';
 import { runTriggers } from './triggers.js';
+import { runUnit, resume, choosing } from './choices.js';
 import { onDamaged } from './effects.js';
 
 /**
@@ -47,12 +48,37 @@ function enqueueNow(st, tasks) { st.queue.unshift(...tasks); }
 export function runQueue(st) {
     while (st.queue.length && !st.pending && st.phase !== 'over') {
         const task = st.queue.shift();
-        if (task.t === 'step') execStep(st, task.step, task.source || 'plan');
-        else if (task.t === 'reaction') execReaction(st, task);
+        // a task is a unit a player's choice can pause and run again (choices.js)
+        runUnit(st, { t: 'task', task }, () => runTask(st, task));
         noteLiveConditions(st);
         checkOver(st);
     }
     noteLiveConditions(st);
+}
+
+function runTask(st, task) {
+    if (task.t === 'step') execStep(st, task.step, task.source || 'plan');
+    else if (task.t === 'reaction') execReaction(st, task);
+    else if (task.t === 'trigger') { const c = byId(st, task.subject); if (c) runTriggers(st, task.stage, { subject: c }); }
+}
+
+/** Run a paused unit again (a queue task, or the answer to a defense). */
+export function runUnitAgain(st, unit) {
+    if (unit?.t === 'task') runUnit(st, unit, () => runTask(st, unit.task));
+    else if (unit?.t === 'defend') runUnit(st, unit, () => finishDefense(st, unit.name, unit.opts));
+}
+
+/** The user answers a pending defense: a unit a player's choice later in the attack can pause. */
+export function answerDefense(st, name, opts = {}) {
+    if (st.pending?.type !== 'defend') return;
+    const unit = { t: 'defend', name: name || null, opts: { ...opts } };
+    runUnit(st, unit, () => finishDefense(st, unit.name, unit.opts));
+}
+
+/** The user answers a reaction or spend question: the paused unit runs again from its start, with the same dice. */
+export function answerChoice(st, value) {
+    if (!choosing(st)) return;
+    resume(st, value, runUnitAgain);
 }
 
 export function checkOver(st) {
@@ -91,6 +117,8 @@ export function execStep(st, step, source) {
         if (!r.ok) { log(st, `${actor.id} has ${noneLeftText(st.rules, actor, cost)} · step skipped`); return; }
         paid = r.paid;
     }
+    // a step that can't be done (no target, out of reach, nothing to use…) gives back what it paid
+    const skip = (text) => { refund(actor, paid); log(st, `${text} · step skipped`); };
     // low-HP rolls made when acting (doing nothing needs none)
     if (eff.effect !== 'none' && source !== 'chain' && !actHpRolls(st, actor)) { checkOver(st); return; }
     // casting over several turns: "cast" with nothing named goes on with it; any other action gives it up
@@ -104,14 +132,14 @@ export function execStep(st, step, source) {
             let w;
             if (eff.skill) {
                 const sk = findSkill(actor, eff.skill);
-                if (!sk) { log(st, `${actor.id}: no "${eff.skill}" skill on sheet · step skipped`); return; }
+                if (!sk) { skip(`${actor.id}: no "${eff.skill}" skill on sheet`); return; }
                 w = { name: step.action, skill: sk.value, ranged: false, reach: 1, range: null, damage: null };
             } else if (step.weapon) {
                 w = findWeapon(actor, step.weapon);
             } else {
                 w = eff.effect === 'ability' ? pickAbility(st, actor, target) : pickWeapon(actor, target);
             }
-            if (!w) { log(st, `${actor.id}: no ${eff.effect === 'ability' ? 'ability' : 'weapon'} "${step.weapon || '?'}" on sheet · step skipped`); return; }
+            if (!w) { skip(`${actor.id}: no ${eff.effect === 'ability' ? 'ability' : 'weapon'} "${step.weapon || '?'}" on sheet`); return; }
             // a weapon not in hand: this action readies it instead
             if (!isReady(st.rules, actor, w)) {
                 if (!canHoldMore(st, actor, w)) { refund(actor, paid); log(st, `${actor.id} ${w.name}: no working hand to use it with · step skipped`); return; }
@@ -124,10 +152,10 @@ export function execStep(st, step, source) {
                 paid = again.paid;
             }
             const blocked = blockedBy(st, w);
-            if (blocked) { log(st, `${actor.id} ${w.name}: can't be used (${blocked}) · step skipped`); return; }
+            if (blocked) { skip(`${actor.id} ${w.name}: can't be used (${blocked})`); return; }
             const perWeapon = Number(st.rules.attacksPerWeapon) || 0;
             if (!w.ability && perWeapon && (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) >= perWeapon) {
-                log(st, `${actor.id} ${w.name}: already used ${perWeapon === 1 ? 'once' : `${perWeapon} times`} this turn (each weapon ${perWeapon === 1 ? 'once' : `${perWeapon} times`} a turn) · step skipped`);
+                skip(`${actor.id} ${w.name}: already used ${perWeapon === 1 ? 'once' : `${perWeapon} times`} this turn (each weapon ${perWeapon === 1 ? 'once' : `${perWeapon} times`} a turn)`);
                 return;
             }
             // out of shots: this action goes to reloading
@@ -147,11 +175,11 @@ export function execStep(st, step, source) {
             if (!w.ability && handsMode(st.rules) && handOf(actor, raw) === 'off') w = { ...w, offHand: true };
             const t = w.ability ? abilityTarget(st, actor, w, step.target) : target;
             const finishing = source === 'player' && t && !w.ability && helpless(t); // a blow on a helpless foe: no roll, no defense
-            if (!t || (!w.ability && !active(t) && !finishing)) { log(st, `${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''} · step skipped`); return; }
-            if (t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name}: out of reach (${reachText(actor, w, t)}) · step skipped`); return; }
+            if (!t || (!w.ability && !active(t) && !finishing)) { skip(`${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''}`); return; }
+            if (t !== actor && !inReach(actor, w, t)) { skip(`${actor.id} ${w.name}: out of reach (${reachText(actor, w, t)})`); return; }
             // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
             if (held && w.hb?.deliver) { deliverCharge(st, actor, t, w, held, step); return; }
-            if (!canAfford(actor, w, st)) { const sh = shortOf(actor, w, st); log(st, `${actor.id} ${w.name}: ${sh.pool.kind === 'ammo' ? 'out of' : 'not enough'} ${sh.pool.name} (needs ${sh.need}, has ${sh.pool.cur}) · step skipped`); actor.charging = null; return; }
+            if (!canAfford(actor, w, st)) { const sh = shortOf(actor, w, st); skip(`${actor.id} ${w.name}: ${sh.pool.kind === 'ammo' ? 'out of' : 'not enough'} ${sh.pool.name} (needs ${sh.need}, has ${sh.pool.cur})`); actor.charging = null; return; }
             // a cast time of 2+ turns: concentrate, and it goes off on the last one (paid then)
             if (w.ability && Number(w.castTime) > 1) {
                 const ch = actor.charging;
@@ -160,7 +188,7 @@ export function execStep(st, step, source) {
                     log(st, `${actor.id} begins casting ${w.name}${t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
                     return;
                 }
-                if (ch.turn === (Number(st.turnNo) || 0)) { log(st, `${actor.id} is already concentrating on ${w.name} this turn · step skipped`); return; }
+                if (ch.turn === (Number(st.turnNo) || 0)) { skip(`${actor.id} is already concentrating on ${w.name} this turn`); return; }
                 ch.done += 1; ch.turn = Number(st.turnNo) || 0;
                 if (ch.done < w.castTime) { log(st, `${actor.id} concentrates on ${w.name} (${ch.done}/${w.castTime} turns)`); return; }
                 actor.charging = null;
@@ -168,13 +196,17 @@ export function execStep(st, step, source) {
             }
             // two-step abilities: this roll charges it, the next action delivers it
             if (w.ability && w.hb?.deliver) { chargeAbility(st, actor, w, step.mod); return; }
+            // a target in a phase this attack can't reach: nothing is rolled or paid (phases, rules.conditions / macros)
+            { const ph = t !== actor ? phaseBlock(actor, t, w) : ''; if (ph && (fxOf(w) === 'damage' || t.side !== actor.side)) { skip(`${ph}: ${actor.id}'s ${w.name} can't reach ${t.id}`); return; } }
             // triggers 'declare': before anything is paid (mod: + to the roll; cancel: it doesn't happen)
-            const dec = runTriggers(st, 'declare', { subject: actor, other: t, w, vars: {} });
+            // {LEVEL}: the ability's level, {COST}: what it costs in all, {N}: its extra energy steps
+            const useVars = { LEVEL: levelOf(actor, w), COST: costsOf(w).reduce((n, x) => n + (Number(x.cost) || 0), 0), N: Number(w.power) || 0 };
+            const dec = runTriggers(st, 'declare', { subject: actor, other: t, w, vars: { ...useVars } });
             if (dec.cancel) { log(st, `${actor.id} ${w.name}: stopped before it starts · step skipped`); return; }
             if (dec.mod) step = { ...step, mod: (Number(step.mod) || 0) + dec.mod };
             spendFp(st, actor, w);
             // triggers 'cast': an ability is used and paid for (cancel: countered, the cost stays spent)
-            if (w.ability && runTriggers(st, 'cast', { subject: actor, other: t, w, vars: {} }).cancel) { log(st, `${actor.id} ${w.name} is countered`); return; }
+            if (w.ability && runTriggers(st, 'cast', { subject: actor, other: t, w, vars: { ...useVars } }).cancel) { log(st, `${actor.id} ${w.name} is countered`); return; }
             if (!w.ability) {
                 actor.attacksBy = { ...(actor.attacksBy || {}), [weaponKey(w.name)]: (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) + 1 };
                 if (raw.shots) {
@@ -224,14 +256,14 @@ export function execStep(st, step, source) {
         }
         case 'skill': {
             const sk = findSkill(actor, eff.skill || step.weapon);
-            if (!sk) { log(st, `${actor.id}: no "${eff.skill || step.weapon}" skill on sheet · step skipped`); return; }
+            if (!sk) { skip(`${actor.id}: no "${eff.skill || step.weapon}" skill on sheet`); return; }
             const sp = [{ label: sk.name, n: sk.value }, ...condParts(actor, 'skill'), { label: 'mod', n: Number(step.mod) || 0 }].filter(x => x.n);
             const r = check(st, sumParts(sp), { extra: diceMod(actor, 'skill'), parts: sp, ...poolOpts(st, actor, sk) });
             log(st, `${actor.id} ${step.action} (${sk.name}): ${describeRoll(r)}`);
             return;
         }
         case 'move_toward': {
-            if (!target) { log(st, `${actor.id} moves: nobody to move toward · step skipped`); return; }
+            if (!target) { skip(`${actor.id} moves: nobody to move toward`); return; }
             if (runTriggers(st, 'move', { subject: actor, other: target, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
             const before = dist(actor, target);
             const moved = moveToward(actor, target, clampYards(step.yards, effMove(actor)));
@@ -243,7 +275,7 @@ export function execStep(st, step, source) {
             const from = target || nearestOpponent(st, actor);
             const threatened = threats(st, actor);
             const before = from ? dist(actor, from) : null;
-            if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't move away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')}) · step skipped`); return; }
+            if (conditions(actor).some(x => x.stuck)) { skip(`${actor.id} can't move away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
             if (runTriggers(st, 'move', { subject: actor, other: from, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
             const moved = moveAway(actor, from, clampYards(step.yards, effMove(actor)));
             if (moved > 0) releaseHolds(st, actor);
@@ -260,7 +292,7 @@ export function execStep(st, step, source) {
             return;
         }
         case 'flee': {
-            if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't get away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')}) · step skipped`); return; }
+            if (conditions(actor).some(x => x.stuck)) { skip(`${actor.id} can't get away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
             releaseHolds(st, actor);
             const from = nearestOpponent(st, actor);
             moveAway(actor, from, effMove(actor));
@@ -565,7 +597,12 @@ function applyHit(st, a, t, w, margin = 0, crit = null) {
 
 /** The rules conditions an attack puts on what it hits (macro attack field `condition`). */
 export function hitConditions(st, a, t, w, margin = 0) {
-    for (const name of w?.hb?.condition || []) if (['ok', 'down'].includes(t.status)) putCondition(st, a, t, name, { margin });
+    for (const name of w?.hb?.condition || []) {
+        if (!['ok', 'down'].includes(t.status)) continue;
+        const x = putCondition(st, a, t, name, { margin });
+        // kept up by concentration: what the same ability did to it (extra actions, buffs) is kept up by it too, and ends with it
+        if (x?.keptBy && a) for (const y of conditions(t)) if (y !== x && y.source === a.id && y.name === w.name && !y.keptBy) { y.keptBy = a.id; y.keptWith = x.name; }
+    }
 }
 
 /** Healed above the "down" threshold → back in the fight. */
@@ -701,6 +738,7 @@ export function rangeMod(st, w, yards) {
     if (!(yards > 0)) return 0;
     let m = 0;
     for (const r of st.rules.rangeMods || []) {
+        if (r.to) continue; // goes to a pool kind or dice variable instead (poolOpts)
         if (r.match.length ? !r.match.some(k => attackKeywords(w).includes(` ${k} `)) : !w.ranged) continue;
         if (r.table.length) { const row = r.table.find(x => yards <= x.upTo) || r.table[r.table.length - 1]; m += row.mod; }
         if (r.mod) m += Math.round(evalFormula(r.mod, { YARDS: yards }) ?? 0);
@@ -772,7 +810,7 @@ export function defenseNumber(st, t) {
     let v;
     if (Number.isFinite(Number(t.ac)) && t.ac !== null && t.ac !== '') v = Number(t.ac);
     else {
-        v = p.defense.passiveBase + (p.defense.passiveStat ? statMod(st, attrValue(t, p.defense.passiveStat)) : 0);
+        v = p.defense.passiveBase + (p.defense.passiveStat ? statMod(st, attrValue(t, p.defense.passiveStat), p.defense.passiveStat) : 0);
         if (p.armor === 'class') v += effDr(t);
     }
     return v + sumParts(passiveMods(st, t));
@@ -803,7 +841,7 @@ export function withFireRate(a, w) {
     return out;
 }
 
-export function attack(st, a, t, w, mod, location = null) {
+export function attack(st, a, t, w, mod, location = null, { noWait = false } = {}) {
     const p = packOf(st);
     w = withFireRate(a, w);
     // an aimed blow (hit locations on for the target): the location's penalty, and the hit lands there
@@ -829,7 +867,7 @@ export function attack(st, a, t, w, mod, location = null) {
     const extra = diceMod(a, 'attack', w, t);
     if (p.defense.model === 'passive') {
         // no defense roll: the attack must reach the target's armor class
-        let r = check(st, value, { dc: defenseNumber(st, t), dcParts: defenseNumberParts(st, t), vs: p.defense.passiveName, extra, parts: math, ...poolOpts(st, a, w) });
+        let r = check(st, value, { dc: defenseNumber(st, t), dcParts: defenseNumberParts(st, t), vs: p.defense.passiveName, extra, parts: math, ...poolOpts(st, a, w, dist(a, t)) });
         a.lastRoll = lastRollOf(r);
         useUp(st, a, 'attack');
         log(st, `${a.id} ${w.name} → ${t.id}${loc ? ` at the ${loc.name}` : ''}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
@@ -842,7 +880,7 @@ export function attack(st, a, t, w, mod, location = null) {
         hitTimes(st, a, t, w, hm, r.crit, hitsOf(hm));
         return;
     }
-    let r = check(st, value, { extra, parts: math, ...poolOpts(st, a, w) });
+    let r = check(st, value, { extra, parts: math, ...poolOpts(st, a, w, dist(a, t)) });
     a.lastRoll = lastRollOf(r);
     useUp(st, a, 'attack');
     log(st, `${a.id} ${w.name} → ${t.id}${loc ? ` at the ${loc.name}` : ''}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
@@ -862,8 +900,8 @@ export function attack(st, a, t, w, mod, location = null) {
         hitTimes(st, a, t, w, r.margin, r.crit, hits);
         return;
     }
-    st.pending = { type: 'defend', attacker: a.id, target: t.id, weapon: { ...w }, margin: r.margin, crit: r.crit, hits, ...(p.defense.model === 'opposed' ? { roll: { total: r.total, margin: r.margin, success: r.success } } : {}) };
-    if (t.controller === 'user') return; // the UI asks the user, then calls finishDefense
+    st.pending = { type: 'defend', attacker: a.id, target: t.id, weapon: { ...w }, margin: r.margin, crit: r.crit, hits, ...(p.defense.model === 'opposed' ? { roll: { total: r.total, margin: r.margin, success: r.success, rank: Number(r.rank) || 0, level: r.level || '' } } : {}) };
+    if (t.controller === 'user' && !noWait) return; // the UI asks the user, then calls finishDefense
 
     const plan = plannedDefense(st, t, a, w);
     finishDefense(st, plan.defense, { note: plan.note });
@@ -908,9 +946,14 @@ function passiveReaction(st, t, a) {
     enqueueNow(st, [{ t: 'reaction', reaction: r, target: a.id }]);
 }
 
+/** Defenses follow the phase rule too: one made with an item (a parry, a block) must reach the attacker's phase. */
+export function phaseDefenses(t, a, list) {
+    return list.filter(d => { const dw = defenseWeapon(t, d); return !dw || !phaseBlock(t, a, dw); });
+}
+
 /** Defense chosen by the defender's pre-planned reaction, or a fallback. */
 function plannedDefense(st, t, a, w = null) {
-    const ok = usableDefenses(st, t, w);
+    const ok = phaseDefenses(t, a, usableDefenses(st, t, w));
     const r = st.reactions.find(x => x.actor === t.id && x.trigger === 'if_attacked' && !x.fired && (!x.target || x.target === a.id));
     if (r) {
         if (DEFENSES.includes(r.action)) r.fired = true; // other reactions are marked when they run
@@ -933,7 +976,7 @@ function plannedDefense(st, t, a, w = null) {
  */
 export function finishDefense(st, defenseName, opts = {}) {
     const p = st.pending;
-    if (!p) return;
+    if (!p || (p.type && p.type !== 'defend')) return;
     st.pending = null;
     const a = byId(st, p.attacker);
     const t = byId(st, p.target);
@@ -942,7 +985,7 @@ export function finishDefense(st, defenseName, opts = {}) {
     let d = defenseName ? t.defenses.find(x => x.name === defenseName) : null;
     // triggers 'defense': before the defense roll. defendWith: { stat, mod }: defend with that roll instead; mod: + to
     // the defense roll; cancel: the attack is stopped
-    const dx = runTriggers(st, 'defense', { subject: t, other: a, w: p.weapon, vars: { MARGIN: Number(p.margin) || 0 } });
+    const dx = runTriggers(st, 'defense', { subject: t, other: a, w: p.weapon, defense: defenseOf(st, d), vars: { MARGIN: Number(p.margin) || 0, ...defenseVars(st, d) } });
     if (dx.cancel) { log(st, `${t.id} stops ${a.id}'s ${p.weapon.name}`); defendedStage(st, t, a, p.weapon, 0); return; }
     if (dx.mod) opts = { ...opts, mod: (Number(opts.mod) || 0) + dx.mod };
     if (dx.defendWith) {
@@ -951,12 +994,12 @@ export function finishDefense(st, defenseName, opts = {}) {
         const r = p.roll ? opposedRoll(st, value, p.roll) : check(st, value);
         useUp(st, t, 'defense');
         log(st, `${t.id} defends with ${attrName(t, D.stat, packOf(st))}${D.mod ? ` ${signed(D.mod)}` : ''}${note}: ${describeRoll(r)}${r.opposed ? (r.success ? ' → stops it' : ` → the attack wins by ${r.net}`) : ''}`);
-        if (r.success) { defendedStage(st, t, a, p.weapon, r.margin); return; }
+        if (r.success) { defendedStage(st, t, a, p.weapon, r.margin, { name: D.stat }); return; }
         if (r.opposed) p.margin = r.net;
         hitTimes(st, a, t, p.weapon, p.margin || 0, p.crit || null, hits);
         return;
     }
-    if (d && !usableDefenses(st, t, p.weapon).includes(d)) {
+    if (d && !phaseDefenses(t, a, usableDefenses(st, t, p.weapon)).includes(d)) {
         const kind = defenseKind(packOf(st), d);
         const why = !allowedDefenses(t, p.weapon, packOf(st)).includes(d) ? `can't ${kind} ${p.weapon.name}`
             : conditions(t).some(x => x.kind === 'nodefense') ? "can't defend now" : againMod(packOf(st), t, d) === null ? `already used ${kind} this turn` : `has nothing in hand to ${kind} with`;
@@ -983,13 +1026,13 @@ export function finishDefense(st, defenseName, opts = {}) {
                 log(st, `${t.id} avoids ${Math.min(stopped, hits + stopped)} of ${hits + stopped} hits`);
                 if (hits > 0) hitTimes(st, a, t, p.weapon, p.margin || 0, p.crit || null, hits);
             }
-            defendedStage(st, t, a, p.weapon, r.margin);
+            defendedStage(st, t, a, p.weapon, r.margin, d);
             return;
         }
         // an all-out defense (maneuver self.defenses): another, different defense after a failed one
         const extra = conditions(t).find(x => Number(x.defenses) > 0);
         if (!extra) break;
-        const next = bestDefense(t, usableDefenses(st, t, p.weapon).filter(x => !tried.includes(defenseKind(packOf(st), x))));
+        const next = bestDefense(t, phaseDefenses(t, a, usableDefenses(st, t, p.weapon)).filter(x => !tried.includes(defenseKind(packOf(st), x))));
         if (!next) break;
         extra.defenses -= 1;
         log(st, `${t.id} defends again (${extra.name.replace(/ \(.*\)$/, '')})`);
@@ -999,18 +1042,42 @@ export function finishDefense(st, defenseName, opts = {}) {
     hitTimes(st, a, t, p.weapon, p.margin || 0, p.crit || null, hits);
 }
 
+/** Triggers 'defended': `t` stopped `a`'s attack ({MARGIN}: what the defense made it by). */
+function defendedStage(st, t, a, w, margin, d = null) {
+    runTriggers(st, 'defended', { subject: t, other: a, w, defense: defenseOf(st, d), vars: { MARGIN: Number(margin) || 0, ...defenseVars(st, d) } });
+}
+
+/** The defense used, as triggers see it: { name, kind } (lower case), or null. */
+function defenseOf(st, d) {
+    if (!d) return null;
+    return { name: String(d.name || '').toLowerCase(), kind: String(defenseKind(packOf(st), d) || d.name || '').toLowerCase() };
+}
+/** {D_<NAME>} and {D_<KIND>} = 1 for the defense used ({D_PARRY}, {D_DODGE}…). */
+function defenseVars(st, d) {
+    const x = defenseOf(st, d);
+    if (!x) return {};
+    const key = (n) => `D_${String(n).toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`;
+    return { [key(x.name)]: 1, [key(x.kind)]: 1 };
+}
+
 /**
- * Triggers 'defended': `t` stopped `a`'s attack. strike: a blow back at the attacker with the best ready weapon of the
- * one whose trigger it is (no roll: the defense was the roll).
+ * A trigger's `strike`: `by` attacks `t` now with its best ready weapon (or spec.weapon). spec: true or
+ * { roll, weapon, mod }. roll (default true): a normal attack, rolled against t's defense or armor class (t defends as
+ * planned, never waiting for a choice); roll: false: the blow just lands (its damage and conditions). mod: a formula.
  */
-function defendedStage(st, t, a, w, margin) {
-    const x = runTriggers(st, 'defended', { subject: t, other: a, w, vars: { MARGIN: Number(margin) || 0 } });
-    const by = x.strike;
-    if (!by || !a || a.status !== 'ok') return;
-    const bw = pickWeapon(by, a) || by.weapons.find(v => !v.ability && fxOf(v) === 'damage');
-    if (!bw) { log(st, `${by.id} has nothing to strike back with`); return; }
-    log(st, `${by.id} strikes back at ${a.id} with ${bw.name}`);
-    applyHit(st, by, a, bw, Number(margin) || 0, null);
+export function strikeAt(st, by, t, spec, vars = {}) {
+    if (!by || !t || by === t || t.status !== 'ok' && t.status !== 'down') return;
+    const S = spec && typeof spec === 'object' ? spec : {};
+    const named = S.weapon ? findWeapon(by, String(S.weapon)) : null;
+    const bw = named || pickWeapon(by, t) || by.weapons.find(v => !v.ability && fxOf(v) === 'damage' && isReady(st.rules, by, v));
+    if (!bw) { log(st, `${by.id} has nothing to strike ${t.id} with`); return; }
+    const mod = Math.round(evalFormula(S.mod, vars) ?? 0);
+    if (S.roll === false) { log(st, `${by.id} strikes ${t.id} with ${bw.name}`); applyHit(st, by, t, bw, Number(vars.MARGIN) || 0, null); return; }
+    const was = st.pending;
+    st.pending = null;
+    log(st, `${by.id} strikes at ${t.id}`);
+    attack(st, by, t, bw, mod, null, { noWait: true });
+    if (was && !st.pending) st.pending = was;
 }
 
 /** One defense roll against the pending attack (abilities used as a defense pay their cost). The roll, or null. */
@@ -1047,6 +1114,13 @@ function rollDefense(st, t, d, p, opts, note) {
 export function opposedRoll(st, value, att, { extra = 0, ...more } = {}) {
     const pk = packOf(st);
     const attackerTies = pk.defense.ties === 'attacker';
+    if (pk.defense.compare === 'levels' && pk.levels?.length) {
+        // the higher result level wins; on the same level, the margins decide (ties as the pack says)
+        const r = check(st, value, { extra, ...more });
+        const ar = att.success ? Number(att.rank) || 0 : -1, dr = r.success ? Number(r.rank) || 0 : -1;
+        const stopped = r.crit === 'success' || (r.crit !== 'failure' && (dr > ar || (dr === ar && (r.margin > att.margin || (r.margin === att.margin && !attackerTies)))));
+        return { ...r, success: stopped, opposed: true, net: stopped ? 0 : Math.max(0, (Number(att.margin) || 0) - (r.success ? Number(r.margin) || 0 : 0)) };
+    }
     if (pk.test === 'over') {
         const r = check(st, value, { dc: att.total + (attackerTies ? 1 : 0), vs: 'the attack', extra, ...more });
         const stopped = r.crit === 'success' || (r.crit !== 'failure' && r.total >= att.total + (attackerTies ? 1 : 0));
@@ -1081,7 +1155,7 @@ export function damageStatBonus(st, a, w) {
     const rule = (p.damage.bonus.weapons || []).find(x => new RegExp(`\\b${x.match.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text));
     const stats = rule ? rule.stats : [w.ranged ? p.damage.bonus.ranged : p.damage.bonus.melee].filter(Boolean);
     if (!stats.length) return { bonus: 0, by: '' };
-    const best = stats.map(s => ({ s, v: statMod(st, attrValue(a, s)) })).reduce((b, x) => (x.v > b.v ? x : b));
+    const best = stats.map(s => ({ s, v: statMod(st, attrValue(a, s), s) })).reduce((b, x) => (x.v > b.v ? x : b));
     return { bonus: best.v, by: rule ? `${rule.match}: ${attrName(a, best.s, p)}` : '' };
 }
 

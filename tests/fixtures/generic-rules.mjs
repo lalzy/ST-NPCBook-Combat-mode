@@ -1,6 +1,6 @@
-// The default Combat rules: "Generic (default)", made to go with the character sheet's "Generic (default)" rule set
-// and Roll Dice's "Generic (default)" game system. Generic mechanics only, not taken from any published game.
-// Every number is meant to be edited (Rules templates: duplicate it first).
+// Test fixture: the old "Generic (default)" Combat rules, removed from the extension (only None ships). Tests use it as a
+// full, realistic rules set.
+//
 //
 // What the sheet's Generic rules give a fight:
 //   attributes BOD / AGI / MND / SPI (10 = average) and HP, FP, Will, Perception, Speed, Move
@@ -77,6 +77,21 @@ export const GENERIC_RULES = {
     // what is in hand: a primary hand and an off-hand (the character sheet's Equipment tab sets them, the fight setup
     // can change them). Only what is in hand attacks and parries (a shield blocks only in hand); switching is a "ready"
     // (a move action). Unarmed attacks are always ready. offHand: a modifier for attacks from the off-hand, e.g. "-2".
+    // the player's action form: what each action shows, and what sits behind its [+] (off until added)
+    actionForms: {
+        attack: { fields: ['target', 'weapon'], optional: ['location', 'mod'] },
+        ability: { fields: ['target', 'weapon'], optional: ['power', 'location', 'mod'] },
+        skill: { fields: ['target', 'weapon'], optional: ['mod'] },
+        maneuver: { fields: ['target', 'weapon'], optional: ['mod'] },
+        move_toward: { fields: ['yards'], optional: ['weapon', 'mod'], labels: { weapon: 'Ability' } },
+        move_away: { fields: ['yards'], optional: ['weapon', 'mod'], labels: { weapon: 'Ability' } },
+        posture: { fields: ['posture'], optional: ['weapon'], labels: { weapon: 'Ability' } },
+        aim: { fields: ['target', 'weapon'], optional: ['location'] },
+        ready: { fields: ['weapon'], optional: [] },
+        flee: { fields: [], optional: ['weapon'], labels: { weapon: 'Ability' } },
+        surrender: { fields: [], optional: [] },
+        none: { fields: [], optional: [] },
+    },
     held: { weapons: 2, hands: 2, free: ['punch', 'kick', 'bite', 'claw', 'unarmed', 'natural'], offHand: '' },
     escapeDistance: 50,
     defaultRangedRange: 100,

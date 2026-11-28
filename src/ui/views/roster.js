@@ -44,7 +44,7 @@ function conditionsBox(c) {
                 <button type="button" class="gc-icon-btn" data-act="rm-cond" data-id="${id}" data-i="${i}" aria-label="Remove ${esc(x.name)}">${icon('xmark')}</button></span>`).join('');
     return `
             ${chips ? `<div class="gc-conds">${chips}</div>` : ''}
-            <details class="gc-addcond"><summary class="gc-muted gc-small">+ condition</summary>
+            <details class="gc-addcond"><summary class="gc-cond-btn" role="button">${icon('plus')} Condition</summary>
               <div class="gc-unit-fields">
                 <input class="text_pole gc-cond-name" data-cond="${id}" data-k="name" placeholder="name, e.g. Blinded" aria-label="Condition name">
                 <select class="text_pole" data-cond="${id}" data-k="kind" aria-label="Kind">${options([{ value: 'debuff', label: 'penalty' }, { value: 'buff', label: 'bonus' }, { value: 'stun', label: 'stunned' }], 'debuff')}</select>

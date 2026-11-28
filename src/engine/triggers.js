@@ -27,8 +27,10 @@
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { check, describeRoll, packOf, rollVars } from './system.js';
 import { log } from './state.js';
-import { attrRoll, attrName, conditions, putCondition, isStunned } from './effects.js';
-import { onlyMatches } from './homebrew.js';
+import { attrRoll, attrName, conditions, putCondition, isStunned, diceFormula, dropOrphans } from './effects.js';
+import { onlyMatches, isRow } from './homebrew.js';
+import { defenseNumber, strikeAt, afterHpChange } from './resolve.js';
+import { askFirst, askReaction, askSpend, autoSpend } from './choices.js';
 import { canPay, pay, costWords } from './economy.js';
 import { pool } from './lookup.js';
 import { signed } from '../core/text.js';
@@ -68,73 +70,168 @@ const spendName = (s) => (s.p.hp ? 'hp' : String(s.name).trim().toLowerCase() ==
 
 const useKey = (t) => `${t.src || ''}:${t.name || t.at}`;
 
+/** Stages where the subject is the one acting with ctx.w (its own attack or ability); at the others with a weapon, the actor is ctx.other. */
+const OWN_ACTION = ['declare', 'cast', 'roll'];
+const WITH_ATTACK = ['hit', 'defense', 'defended', 'damage', 'damaged'];
+
+/** A trigger written on one ability or attack row answers only that row's own uses (incoming events still reach it). */
+function rowAllows(t, x, stage, ctx) {
+    if (!t.row || !ctx.w) return true;
+    const acting = OWN_ACTION.includes(stage) ? ctx.subject === x : WITH_ATTACK.includes(stage) ? ctx.other === x : false;
+    return !acting || isRow(t.row, ctx.w);
+}
+
 /**
  * Run every trigger of stage `stage`. ctx: { subject, other, w, vars, name (a condition's) } plus what effects change:
  * mod (number), cancel (bool), damage / armor (numbers or null), defendWith ({ stat, mod } or null).
- * Returns ctx.
+ * Order: the triggers of everyone but the subject first (an enemy's counter comes before the caster's own effects),
+ * then the subject's. Each sees what the ones before it left ({DAMAGE} after an earlier change). A trigger that a
+ * trigger of this stage put on (a condition's `on`) also answers this stage. Returns ctx.
  */
 export function runTriggers(st, stage, ctx) {
     ctx.mod = ctx.mod || 0;
+    ctx.stage = stage;
+    ctx.vars = { ...(ctx.vars || {}) };
     if (!st?.combatants?.length) return ctx;
     st._trig = (st._trig || 0) + 1;
     try {
         if (st._trig > 4) return ctx; // a trigger's effect that sets off triggers: a few levels only
         const allowed = st.rules?.reactions?.stages || [];
-        for (const x of st.combatants) {
-            for (const t of triggersOf(st, x)) {
-                if (t.at !== stage || ctx.cancel) continue;
-                if (!answers(t, x, ctx)) continue;
-                if (stage === 'condition' ? (t.only?.length && !t.only.includes(String(ctx.name || '').toLowerCase())) : (t.only?.length && !onlyMatches(t.only, ctx.w))) continue;
-                if (t.reaction) {
-                    if (!allowed.includes(stage)) continue;
-                    if (x.status !== 'ok' || isStunned(x)) continue;
-                } else if (!['ok', 'down'].includes(x.status) && stage !== 'down') continue;
-                const k = useKey(t);
-                if (t.perTurn && (Number(x.trigTurn?.[k]) || 0) >= t.perTurn) continue;
-                if (t.perFight && (Number(x.trigFight?.[k]) || 0) >= t.perFight) continue;
-                const other = x === ctx.subject ? ctx.other : ctx.subject;
-                const vars = { ...formulaVars(x), ...(other ? pairVars(x, other) : {}), ...rollVars(st, x.lastRoll), ...(ctx.vars || {}) };
-                if (t.if && !num(t.if, vars, 0)) continue;
-                if (t.cost && !canPay(st.rules, x, t.cost)) continue;
-                const spend = Object.entries(t.pay || {}).map(([name, f]) => ({ name, p: pool(x, name), n: Math.max(0, Math.round(num(f, vars, 0))) }));
-                if (spend.some(s => !s.p || s.p.name.toLowerCase() !== spendName(s, t) || (s.p.max > 0 && s.p.cur < s.n))) continue;
-                // used: paid and counted, whatever its roll does
-                if (t.cost) pay(st.rules, x, t.cost, { enforce: false });
-                for (const s of spend) if (s.n && s.p.max > 0) s.p.set(s.p.cur - s.n);
-                x.trigTurn = { ...(x.trigTurn || {}), [k]: (Number(x.trigTurn?.[k]) || 0) + 1 };
-                x.trigFight = { ...(x.trigFight || {}), [k]: (Number(x.trigFight?.[k]) || 0) + 1 };
-                const label = `${x.id} ${t.reaction ? 'reacts: ' : ''}${t.name || stage}`;
-                const paidTxt = [t.cost ? costWords(st.rules, t.cost) : '', ...spend.filter(s => s.n).map(s => `${s.n} ${s.p.name}`)].filter(Boolean).join(', ');
-                if (t.roll?.stat) {
-                    const mod = Math.round(num(t.roll.mod, vars, 0));
-                    const dc = t.roll.dc ? Math.round(num(t.roll.dc, vars, 0)) : null;
-                    const r = check(st, attrRoll(st, x, t.roll.stat) + mod + (dc !== null && packOf(st).test === 'under' ? -dc : 0), dc !== null && packOf(st).test !== 'under' ? { dc } : {});
-                    log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}: ${attrName(x, t.roll.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
-                    if (!r.success) continue;
-                } else log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}${t.text ? `: ${t.text}` : ''}`);
-                applyEffect(st, x, other, t.effect || {}, ctx, vars);
+        const seen = new Set();
+        for (let pass = 0; pass < 3 && !ctx.cancel; pass++) {
+            const order = [...st.combatants.filter(x => x !== ctx.subject), ...st.combatants.filter(x => x === ctx.subject)];
+            const todo = [];
+            for (const x of order) triggersOf(st, x).forEach((t, i) => { const key = `${x.id}|${t.src || ''}|${t.name || ''}|${t.at}|${i}`; if (t.at === stage && !seen.has(key)) { seen.add(key); todo.push([x, t]); } });
+            if (!todo.length) break;
+            const asked = new Set();
+            for (const [x, t] of todo) {
+                if (ctx.cancel || st.phase === 'over') break;
+                if (!askFirst(st, x, t)) { fire(st, stage, ctx, x, t, allowed); continue; }
+                // the player's choice: every reaction of x that may be used now, asked once (use one, or none)
+                if (asked.has(x)) continue;
+                asked.add(x);
+                const list = todo.filter(([y, u]) => y === x && askFirst(st, y, u)).map(([, u]) => ({ t: u, prep: ready(st, stage, ctx, x, u, allowed) })).filter(e => e.prep);
+                if (!list.length) continue;
+                const i = askReaction(st, x, stage, ctx, list.map(e => ({ t: e.t, spend: e.prep.spend })));
+                if (i >= 0) go(st, stage, ctx, x, list[i].t, list[i].prep);
+                else log(st, `${x.id} doesn't react`);
             }
         }
+        if (!ctx.cancel && st.phase !== 'over') spendStage(st, stage, ctx);
     } finally { st._trig -= 1; }
     return ctx;
 }
 
 /**
- * EFFECT KEYS (all optional): mod (formula: added to the event's number, see the stage) · cancel (true) · damage
- * (formula, {DAMAGE}: the damage becomes this) · armor (formula: the armor against this hit) · defendWith ({ stat, mod }:
- * defend with this roll) · strike (true: a blow back at the other one with its best ready weapon) · condition (a rules
- * condition name, or a list) · conditionOn ('self' | 'other', default 'self') · endCondition (a name: it ends, on
- * whoever has it from this one or on itself) · pools ({ <resource>: formula }: + gains, − loses) · hp (formula) ·
- * endFight (text: the fight ends now) · countdown ({ name, turns, effect }: starts one) · summon ({ name, count }) ·
- * text (logged).
+ * rules.spend: what a roll's left-over symbols buy, by the pack's spend option names (Roll Dice pack.spend), each with
+ * the stage it is offered at and a trigger effect: [{ name, at, effect, text }]. The one who rolled chooses (a
+ * player in the choice window, an LLM-controlled combatant as much as it can in list order). Each buy is the effect once.
+ */
+function spendStage(st, stage, ctx) {
+    const list = (st.rules?.spend || []).filter(x => x.at === stage);
+    if (!list.length) return;
+    const roller = OWN_ACTION.includes(stage) ? ctx.subject : WITH_ATTACK.includes(stage) ? ctx.other : null;
+    const R = roller?.lastRoll;
+    if (!R?.spendable?.length) return;
+    const left = {};
+    for (const [k, v] of Object.entries(R.symbols || {})) left[k] = Math.max(0, (Number(v) || 0) - (Number(R.spent?.[k]) || 0));
+    const options = list.map(e => { const o = R.spendable.find(y => String(y.name).toLowerCase() === e.name.toLowerCase()); return o ? { ...e, symbol: o.symbol, cost: o.cost, max: Math.floor((left[o.symbol] || 0) / o.cost), text: e.text || o.text } : null; }).filter(o => o && o.max > 0);
+    if (!options.length) return;
+    const buy = roller.controller === 'user' && st._choice ? askSpend(st, roller, stage, ctx, options, left) : autoSpend(options, left);
+    const other = roller === ctx.subject ? ctx.other : ctx.subject;
+    const vars = { ...formulaVars(roller), ...(other ? pairVars(roller, other) : {}), ...rollVars(st, R), ...ctx.vars };
+    for (const o of options) {
+        const n = buy[o.name] || 0;
+        if (!n) continue;
+        R.spent = { ...(R.spent || {}), [o.symbol]: (Number(R.spent?.[o.symbol]) || 0) + n * o.cost };
+        log(st, `${roller.id} spends ${n * o.cost} ${o.symbol}: ${o.name}${n > 1 ? ` ×${n}` : ''}${o.text ? ` (${o.text})` : ''}`);
+        for (let i = 0; i < n; i++) applyEffect(st, roller, other, o.effect || {}, ctx, vars);
+    }
+}
+
+/**
+ * `only`: at 'condition' the condition's names; at 'defense' / 'defended' the defense used (its name or kind: parry,
+ * dodge…) or the attack's keywords; elsewhere the action's keywords.
+ */
+function onlyOk(only, stage, ctx) {
+    if (stage === 'condition') return only.includes(String(ctx.name || '').toLowerCase());
+    if ((stage === 'defense' || stage === 'defended') && ctx.defense && (only.includes(ctx.defense.name) || only.includes(ctx.defense.kind))) return true;
+    return onlyMatches(only, ctx.w);
+}
+
+/** One trigger `t` of `x` at this stage: checks, cost, roll, effect. */
+function fire(st, stage, ctx, x, t, allowed) {
+    const prep = ready(st, stage, ctx, x, t, allowed);
+    if (prep) go(st, stage, ctx, x, t, prep);
+}
+
+/** May trigger `t` of `x` go off now? Its checks only (nothing paid or changed): { other, vars, spend }, or null. */
+function ready(st, stage, ctx, x, t, allowed) {
+    if (!answers(t, x, ctx)) return null;
+    if (t.only?.length && !onlyOk(t.only, stage, ctx)) return null;
+    if (!rowAllows(t, x, stage, ctx)) return null;
+    if (t.reaction) {
+        if (!allowed.includes(stage)) return null;
+        if (x.status !== 'ok' || isStunned(x)) return null;
+    } else if (!['ok', 'down'].includes(x.status) && stage !== 'down') return null;
+    const k = useKey(t);
+    if (t.perTurn && (Number(x.trigTurn?.[k]) || 0) >= t.perTurn) return null;
+    if (t.perFight && (Number(x.trigFight?.[k]) || 0) >= t.perFight) return null;
+    const other = x === ctx.subject ? ctx.other : ctx.subject;
+    const vars = { ...formulaVars(x), ...(other ? pairVars(x, other) : {}), ...(other ? { T_DEFENSE: defenseNumber(st, other) } : {}), DEFENSE: defenseNumber(st, x), ...rollVars(st, x.lastRoll), ...ctx.vars };
+    if (t.if && !num(t.if, vars, 0)) return null;
+    if (t.cost && !canPay(st.rules, x, t.cost)) return null;
+    const spend = Object.entries(t.pay || {}).map(([name, f]) => ({ name, p: pool(x, name), n: Math.max(0, Math.round(num(f, vars, 0))) }));
+    // it needs what it pays: a resource it doesn't have, or has too little of (an untracked one has none), stops it
+    if (spend.some(s => !s.p || s.p.name.toLowerCase() !== spendName(s) || (s.n > 0 && !(Number(s.p.cur) >= s.n)))) return null;
+    return { other, vars, spend };
+}
+
+/** Trigger `t` of `x` goes off (ready() said it may): paid, counted, rolled, its effect. */
+function go(st, stage, ctx, x, t, { other, vars, spend }) {
+    const k = useKey(t);
+    // used: paid and counted, whatever its roll does
+    if (t.cost) pay(st.rules, x, t.cost, { enforce: false });
+    for (const s of spend) if (s.n && s.p.max > 0) s.p.set(s.p.cur - s.n);
+    x.trigTurn = { ...(x.trigTurn || {}), [k]: (Number(x.trigTurn?.[k]) || 0) + 1 };
+    x.trigFight = { ...(x.trigFight || {}), [k]: (Number(x.trigFight?.[k]) || 0) + 1 };
+    const label = `${x.id} ${t.reaction ? 'reacts: ' : ''}${t.name || stage}`;
+    const paidTxt = [t.cost ? costWords(st.rules, t.cost) : '', ...spend.filter(s => s.n).map(s => `${s.n} ${s.p.name}`)].filter(Boolean).join(', ');
+    if (t.roll?.stat) {
+        const mod = Math.round(num(t.roll.mod, vars, 0));
+        const dc = t.roll.dc ? Math.round(num(t.roll.dc, vars, 0)) : null;
+        const r = check(st, attrRoll(st, x, t.roll.stat) + mod + (dc !== null && packOf(st).test === 'under' ? -dc : 0), dc !== null && packOf(st).test !== 'under' ? { dc } : {});
+        log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}: ${attrName(x, t.roll.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
+        if (!r.success) return;
+        vars.MARGIN = Number(r.margin) || 0;
+    } else log(st, `${label}${paidTxt ? ` (${paidTxt})` : ''}${t.text ? `: ${t.text}` : ''}`);
+    applyEffect(st, x, other, t.effect || {}, ctx, vars);
+}
+
+/**
+ * EFFECT KEYS (all optional; formulas may hold dice, "2d8 + 4"): mod (added to the event's number, see the stage) ·
+ * cancel (true) · damage ({DAMAGE}: the damage becomes this) · armor (the armor against this hit) · defendWith
+ * ({ stat, mod }: defend with this roll) · strike (true or { roll, weapon, mod }: an attack on the other one with the
+ * owner's best ready weapon: rolled against its defense like any attack, or with roll: false a blow that just lands)
+ * · condition (a rules condition name, or a list) · conditionOn ('self' | 'other', default 'self') · endCondition (a
+ * name: it ends, on whoever has it from this one or on itself) · pools ({ <resource>: formula }: + gains, − loses) ·
+ * hp (formula) · endFight (text: the fight ends now) · countdown ({ name, turns, effect }: starts one) · summon
+ * ({ name, count }) · text (logged).
  */
 function applyEffect(st, x, other, E, ctx, vars) {
-    if (E.mod) ctx.mod += Math.round(num(E.mod, vars, 0));
+    const roll = (f) => Math.round(diceFormula(f, vars).n);
+    if (E.mod) {
+        const m = roll(E.mod);
+        // at 'damage' a + / − goes on the damage itself, so the next trigger reads it in {DAMAGE}
+        if (ctx.stage === 'damage') ctx.damage = Math.max(0, (ctx.damage ?? Number(ctx.vars.DAMAGE) ?? 0) + m);
+        else ctx.mod += m;
+    }
     if (E.cancel) ctx.cancel = true;
-    if (E.damage) ctx.damage = Math.max(0, Math.round(num(E.damage, vars, 0)));
-    if (E.armor) ctx.armor = Math.max(0, Math.round(num(E.armor, vars, 0)));
-    if (E.defendWith?.stat) ctx.defendWith = { stat: E.defendWith.stat, mod: Math.round(num(E.defendWith.mod, vars, 0)), by: x };
-    if (E.strike) ctx.strike = x;
+    if (E.damage) ctx.damage = Math.max(0, roll(E.damage));
+    if (ctx.stage === 'damage' && ctx.damage !== null && ctx.damage !== undefined) ctx.vars.DAMAGE = ctx.damage;
+    if (E.armor) ctx.armor = Math.max(0, roll(E.armor));
+    if (E.defendWith?.stat) ctx.defendWith = { stat: E.defendWith.stat, mod: roll(E.defendWith.mod), by: x };
+    if (E.strike) strikeAt(st, x, other, E.strike, vars);
     const on = E.conditionOn === 'other' && other ? other : x;
     for (const name of Array.isArray(E.condition) ? E.condition : E.condition ? [E.condition] : []) putCondition(st, x, on, name, { margin: Number(vars.MARGIN) || 0 });
     if (E.endCondition) {
@@ -144,18 +241,20 @@ function applyEffect(st, x, other, E, ctx, vars) {
             if (gone.length) { c.conditions = conditions(c).filter(y => !gone.includes(y)); log(st, `${c.id} is no longer ${gone[0].name}`); }
         }
     }
+    dropOrphans(st);
     for (const [name, f] of Object.entries(E.pools || {})) {
         const p = pool(x, name);
         if (!p) continue;
-        const d = Math.round(num(f, vars, 0));
+        const d = roll(f);
         if (!d) continue;
         const was = p.cur;
         p.set(p.max > 0 ? Math.min(p.max, p.cur + d) : p.cur + d);
         log(st, `${x.id} ${p.name} ${signed(p.cur - was)} → ${p.cur}${p.max > 0 ? `/${p.max}` : ''}`);
     }
     if (E.hp) {
-        const d = Math.round(num(E.hp, vars, 0));
-        if (d) { const was = x.hp; x.hp = Math.min(x.maxHp, x.hp + d); log(st, `${x.id} HP ${signed(x.hp - was)} → ${x.hp}/${x.maxHp}`); }
+        const { n, rolls } = diceFormula(E.hp, vars);
+        const d = Math.round(n);
+        if (d) { const was = x.hp; x.hp = Math.min(x.maxHp, x.hp + d); log(st, `${x.id} HP ${signed(x.hp - was)}${rolls.length ? ` (${rolls.join(' + ')})` : ''} → ${x.hp}/${x.maxHp}`); afterHpChange(st, x, was); }
     }
     if (E.text) log(st, String(E.text));
     if (E.countdown) startCountdown(st, E.countdown, x);
@@ -181,6 +280,8 @@ export function normalizeTrigger(t, { reaction = false } = {}) {
         only: words(t.only),
         if: String(t.if ?? '').trim(),
         reaction: t.reaction === true || reaction,
+        // a player's choice: true asks the user-controlled owner first, false never asks; unset follows rules.reactions.ask
+        ...(typeof t.ask === 'boolean' ? { ask: t.ask } : {}),
         cost: String(t.cost ?? '').trim(),
         pay: t.pay && typeof t.pay === 'object' ? Object.fromEntries(Object.entries(t.pay).map(([k, v]) => [String(k).trim(), String(v ?? '')])) : {},
         perTurn: Math.max(0, Math.floor(Number(t.perTurn) || 0)),

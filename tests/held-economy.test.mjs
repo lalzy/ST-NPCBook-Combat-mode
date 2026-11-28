@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../src/core/rules.js';
-import { GENERIC_RULES } from '../src/core/generic.js';
+import { GENERIC_RULES } from './fixtures/generic-rules.mjs';
 import { normalizePack } from '../../RollDice/src/system/packs.js';
 import { buildCombatant, assignIds } from '../src/engine/combatants.js';
 import { createCombat } from '../src/engine/state.js';
@@ -15,8 +15,9 @@ import { validateReview } from '../src/engine/validate.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { usableDefenses } from '../src/engine/lookup.js';
 import { leftOf, readCost, resetUse } from '../src/engine/economy.js';
+import { CLASSIC_3D6 } from '../../RollDice/tests/fixtures/packs.mjs';
 
-const pack = normalizePack({ id: 'd6-held', base: 'classic-3d6', defense: { against: { melee: ['dodge', 'parry', 'block'], ranged: ['dodge', 'block'] } } });
+const pack = normalizePack({ id: 'd6-held', base: CLASSIC_3D6, defense: { against: { melee: ['dodge', 'parry', 'block'], ranged: ['dodge', 'block'] } } });
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 const logText = (st) => st.turnLog.join('\n');
 

@@ -15,16 +15,23 @@ export function settings() {
     // `rules`: it becomes a template (a copy of a built-in becomes that built-in again), then the copy goes.
     if (!isTemplateStore(s.rulesTemplates)) {
         const old = s.rules && typeof s.rules === 'object' && !Array.isArray(s.rules) ? s.rules : null;
-        s.rulesTemplates = newStore({ activeRules: old, activeName: old?.name && old.name !== BUILT_INS[1].rules.name ? String(old.name) : 'My rules', builtIns: BUILT_INS });
+        s.rulesTemplates = newStore({ activeRules: old, activeName: old?.name && old.name !== BUILT_INS[0].rules.name ? String(old.name) : 'My rules', builtIns: BUILT_INS });
         ctx().saveSettingsDebounced?.();
     }
     if ('rules' in s) { delete s.rules; ctx().saveSettingsDebounced?.(); }
     return s;
 }
 
-/** The rules of the active template, fetched by its id now (a built-in straight from code), missing keys filled in. */
+/**
+ * The rules of the active template, fetched by its id now (a built-in straight from code), missing keys filled in,
+ * with the effects library as its effect definitions (`macros`; the library wins over effects an old template still has).
+ * A fight keeps this copy, so its effects stay as they were when it started.
+ */
 export function activeRules() {
-    return fillRules(templateRules(settings().rulesTemplates, BUILT_INS));
+    const r = fillRules(templateRules(settings().rulesTemplates, BUILT_INS));
+    const lib = Array.isArray(settings().effects) ? settings().effects : [];
+    if (lib.length) r.macros = [...(Array.isArray(r.macros) ? r.macros : []), ...structuredClone(lib)];
+    return r;
 }
 
 export function saveSettings() {

@@ -104,7 +104,7 @@ function unitCard(st, c, pick) {
         </div>
         <div class="gc-dk-info">${info}</div>
         ${chips ? `<div class="gc-conds">${chips}</div>` : ''}
-        <details class="gc-addcond gc-dk-addcond"><summary class="gc-muted gc-small">+ condition</summary>
+        <details class="gc-addcond gc-dk-addcond"><summary class="gc-cond-btn" role="button">${icon('plus')} Condition</summary>
           <div class="gc-dk-condform">
             <input class="text_pole" data-cond="${id}" data-k="name" placeholder="name, e.g. Blinded" aria-label="Condition name">
             <select class="text_pole" data-cond="${id}" data-k="kind" aria-label="Kind">${options([{ value: 'debuff', label: 'penalty' }, { value: 'buff', label: 'bonus' }, { value: 'stun', label: 'stunned' }], 'debuff')}</select>

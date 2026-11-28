@@ -3,7 +3,7 @@
  *   player ─Next turn→ thinking ─LLM→ review ─Run plan→ running ─(defenses)→ enemyDone ─Next turn→ thinking → review ─Start your turn→ player …
  */
 import { byId, log, active, helpless, downThreshold } from './state.js';
-import { enqueue, runQueue, finishDefense, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep } from './resolve.js';
+import { enqueue, runQueue, finishDefense, answerDefense, answerChoice, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep } from './resolve.js';
 import { tickConditions, addCondition, removeCondition, conditionText, startOwnTurn, noteLiveConditions } from './effects.js';
 import { putInPosture } from './posture.js';
 import { resetUse } from './economy.js';
@@ -27,7 +27,8 @@ export function beginTurn(st, list) {
         resetTriggerUses(c);
     }
     // triggers at the start of their turn (rules hooks, macros' and conditions' `on`)
-    for (const c of list) if (st.phase !== 'over') { runTriggers(st, 'turnStart', { subject: c }); runQueue(st); }
+    // (queued, so a player's choice in them can pause: choices.js)
+    for (const c of list) if (st.phase !== 'over') { enqueue(st, { t: 'trigger', stage: 'turnStart', subject: c.id }); runQueue(st); }
 }
 
 /** A user-controlled combatant acts. step = { actor, action, target, weapon, yards, mod } */
@@ -37,13 +38,21 @@ export function playerAction(st, step) {
     if (!active(c) || c.controller !== 'user' || !inTurn(st, c)) return;
     enqueue(st, { t: 'step', step, source: 'player' });
     runQueue(st);
-    c.acted = true;
+    (byId(st, c.id) || c).acted = true;
 }
 
 /** The user answers a pending defense. */
 export function defend(st, defenseName, opts) {
-    if (!st.pending) return;
-    finishDefense(st, defenseName, opts);
+    if (st.pending?.type !== 'defend' && !(st.pending && !st.pending.type)) return;
+    if (!st.pending.type) st.pending.type = 'defend';
+    answerDefense(st, defenseName, opts);
+    runQueue(st);
+    settleRunning(st);
+}
+
+/** The user answers a reaction choice (an option's index, -1 for none) or a spend ({ option: times }). */
+export function choose(st, value) {
+    answerChoice(st, value);
     runQueue(st);
     settleRunning(st);
 }

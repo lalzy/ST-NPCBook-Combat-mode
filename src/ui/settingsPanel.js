@@ -10,6 +10,8 @@ import { updateTagInstruction } from './startDetection.js';
 import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system, diceLabel } from '../engine/system.js';
 import { ctx } from '../core/context.js';
+import { effectList, EFFECTS_EVENT } from '../effects/library.js';
+import { openEffectsLibrary } from './effectsPanel.js';
 
 /** Rules templates in the shared shape (settings() makes them; built-ins are never stored). */
 const templateStore = () => settings().rulesTemplates;
@@ -20,7 +22,7 @@ function rulesProblems(obj) {
     const formulas = [['downAtHp', saved.downAtHp], ['deathAtHp', saved.deathAtHp],
         ...(Array.isArray(saved.hpRolls) ? saved.hpRolls : []).flatMap((x, i) => ['below', 'every', 'mod', 'dc', 'wakeHp'].map(k => [`hpRolls[${i}].${k}`, x?.[k]]))];
     const bad = formulas.filter(([, v]) => typeof v === 'string' && formulaError(v)).map(([k, v]) => `${k} "${v}": ${formulaError(v)} (a fight uses the default there)`);
-    normalizeMacroDefs(saved.macros, bad); // home-brew macro formulas ({PARAM} variables allowed)
+    normalizeMacroDefs(saved.macros, bad); // effects still written in the rules (old templates; the effects library replaces them)
     return bad;
 }
 
@@ -53,6 +55,10 @@ export function mountSettingsPanel() {
           <label class="checkbox_label"><input type="checkbox" id="gc_bestiary_guess"${s.bestiaryGuess !== false ? ' checked' : ''}> When the LLM leaves out "enemy", guess from the new character's race / role (goblin, orc, undead, raider, bandit, attacker…)</label>
           <small>Open it with the <i class="fa-solid fa-dragon"></i> button in the NPC Book window. Needs NPC Book.</small>
           <hr>
+          <b>Effects library</b>
+          <small>Every effect a fight knows (resistances, extra actions, area attacks, burning…), defined once here. Abilities and items on character sheets pick their effects from this list. Import and export it as an effects template (effects.json).</small>
+          <div class="gc-row"><div class="menu_button" id="gc_effects_open"><i class="fa-solid fa-wand-magic-sparkles"></i> Effects library</div> <small id="gc_effects_count" class="gc-muted"></small></div>
+          <hr>
           <b>Debug</b>
           <label class="checkbox_label"><input type="checkbox" id="gc_debug"${s.debug ? ' checked' : ''}> Show debug panels in the combat screen: the exact prompt sent to the LLM, the endpoint and request body, the raw server reply, errors, and how the reply was parsed</label>
           <small>Kept in memory only (last 10 calls). Also in the browser console as <code>CombatMode.debug.entries()</code>.</small>
@@ -76,6 +82,10 @@ export function mountSettingsPanel() {
     $('gc_bestiary_on').addEventListener('change', (e) => { settings().bestiaryEnabled = e.target.checked; saveSettings(); bestiarySettingChanged(); });
     $('gc_debug').addEventListener('change', (e) => { settings().debug = e.target.checked; saveSettings(); document.dispatchEvent(new CustomEvent('gc-debug-changed')); });
     $('gc_sys').addEventListener('change', (e) => { settings().systemPrompt = e.target.value; saveSettings(); });
+    const effectsCount = () => { const n = effectList().length; $('gc_effects_count').textContent = `${n} effect${n === 1 ? '' : 's'}`; };
+    $('gc_effects_open').addEventListener('click', () => openEffectsLibrary());
+    document.addEventListener(EFFECTS_EVENT, effectsCount);
+    effectsCount();
 
     // ── game system (Roll Dice) ──
     const fillPacks = () => {
@@ -83,7 +93,7 @@ export function mountSettingsPanel() {
         const sel = $('gc_pack');
         if (!sel) return;
         if (!sys) {
-            sel.innerHTML = '<option>Classic 3d6</option>';
+            sel.innerHTML = '<option>(Roll Dice missing)</option>';
             sel.disabled = true;
             $('gc_pack_info').textContent = 'Roll Dice holds the game systems. Install or enable Roll Dice to choose one.';
             return;
@@ -113,8 +123,11 @@ export function mountSettingsPanel() {
             // the store already has the active id; new fights read the rules by it (activeRules)
             saveSettings();
             const r = normalizeRules(fillRules(obj));
-            return `${r.actions.length} custom action(s), ${r.macros.length} home-brew macro(s). New fights use it; a running fight keeps its own copy.`;
+            return `${r.actions.length} custom action(s)${r.macros.length ? `, ${r.macros.length} effect(s) still written in the rules (the effects library wins on the same name; move them there)` : ''}. New fights use it; a running fight keeps its own copy.`;
         },
         exportName: 'combat-rules',
+        // what the default rules fill in for keys a template leaves out
+        inherited: (rules) => fillRules(rules),
+        inheritedLabel: 'Every key, with the defaults filled in',
     });
 }

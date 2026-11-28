@@ -82,7 +82,7 @@ import { effectiveWeapon } from '../src/engine/abilityRules.js';
 import { normalizePack } from '../../RollDice/src/system/packs.js';
 import { injuryRolls } from '../src/engine/wounds.js';
 
-const D20 = normalizePack({ id: 'd20-int', base: 'generic-d20', defense: { model: 'passive' } });
+const D20 = normalizePack({ id: 'd20-int', base: GENERIC_D20, defense: { model: 'passive' } });
 const sheet = (name, combat, over = {}) => ({ key: `npcbook:${name.toLowerCase()}`, name, hp: 30, fp: 20, move: 5, dr: 0, attrs: { Str: 10, Dex: 10, Will: 10 }, combat, ...over });
 const withMacros = (ch, ...m) => ({ ...ch, macros: m.map(([name, args, from]) => ({ name, args, from: from || 'Trait' })) });
 
@@ -270,6 +270,7 @@ test('G8: an injury roll can put a condition on when it fails', () => {
 
 // ── G3 opposed defense · G1/G2/G7 extended dice in a fight ─────────────
 import { finishDefense } from '../src/engine/resolve.js';
+import { GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';
 
 const fighter = (name, atk, def) => sheet(name, [
     { group: 'Attack', name: 'Blade', target: atk },
@@ -278,7 +279,7 @@ const fighter = (name, atk, def) => sheet(name, [
 ], { dr: 0 });
 
 test('G3: opposed defense (meet or beat): the defense roll is compared with the attack total, the margin is the difference', () => {
-    const OPP = normalizePack({ id: 'opp', base: 'generic-d20', defense: { model: 'opposed', names: ['dodge'] }, crit: { mode: 'none' }, checks: { normal: 10 } });
+    const OPP = normalizePack({ id: 'opp', base: GENERIC_D20, defense: { model: 'opposed', names: ['dodge'] }, crit: { mode: 'none' }, checks: { normal: 10 } });
     const st = pair({ damageMargin: '{MARGIN}' }, fighter('Ash', 3, 0), fighter('Bo', 0, 2), OPP);
     const bo = st.combatants[1];
     // 8 + 3 = 11 (under the target 10? no: 11 ≥ 10) · Bo 7 + 2 = 9 < 11 → hit, margin 2 → 1 + 2 = 3 damage

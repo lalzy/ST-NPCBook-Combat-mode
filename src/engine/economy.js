@@ -164,6 +164,7 @@ export function resetUse(rules, c, owed = 0) {
     const E = economyOf(rules);
     c.usedBy = {};
     c.used = 0;
+    delete c.overrideUse; // "override resource" is for one turn only
     if (owed) add(c, E.extra || E.kinds[0].name, owed);
 }
 
@@ -183,4 +184,18 @@ export function economyCostsText(rules) {
         by.set(w, [...(by.get(w) || []), id]);
     }
     return [...by].map(([w, ids]) => `${ids.join(', ')}: ${w}`).join('; ');
+}
+
+/**
+ * Can the player's `c` do an action costing `cost` now? { ok, free, spent: [kinds that ran out], why }.
+ * The player is held to the rules' economy unless "override resource" is ticked for this turn (c.overrideUse).
+ */
+export function gate(rules, c, cost) {
+    const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
+    if (k.free) return { ok: true, free: true, spent: [] };
+    if (k.never) return { ok: !!c.overrideUse, spent: [], why: 'the rules don\'t allow it', never: true };
+    if (canPay(rules, c, k)) return { ok: true, spent: [] };
+    const left = leftOf(rules, c);
+    const spent = k.turn ? Object.keys(left).filter(x => left[x] < capacity(rules, c)[x]) : [k.kind];
+    return { ok: !!c.overrideUse, spent, why: noneLeftText(rules, c, k) };
 }

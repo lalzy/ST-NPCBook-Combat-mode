@@ -13,10 +13,11 @@ import { parseReply } from '../src/llm/parse.js';
 import { validateReview } from '../src/engine/validate.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { attrValue } from '../src/engine/effects.js';
+import { CLASSIC_3D6, GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';
 
 const byId = (st, id) => st.combatants.find(c => c.id === id);
-const D20 = normalizePack({ id: 'd20-test', base: 'generic-d20', damage: { bonus: { melee: 'strength', ranged: 'agility', weapons: [{ match: 'finesse', stats: ['strength', 'agility'] }] } } });
-const D6 = normalizePack({ id: 'd6-test', base: 'classic-3d6', stats: { strength: ['Brawn'], agility: ['Grace'], health: ['Vigor'], presence: ['Cha'] } });
+const D20 = normalizePack({ id: 'd20-test', base: GENERIC_D20, damage: { bonus: { melee: 'strength', ranged: 'agility', weapons: [{ match: 'finesse', stats: ['strength', 'agility'] }] } } });
+const D6 = normalizePack({ id: 'd6-test', base: CLASSIC_3D6, stats: { strength: ['Brawn'], agility: ['Grace'], health: ['Vigor'], presence: ['Cha'] } });
 
 const hero = (over = {}) => ({
     key: 'npc-book-sheet:kara', sourceId: 'npc-book-sheet', name: 'Kara (you)', hp: 10, move: 6, speed: 6, ac: 12,
@@ -322,7 +323,7 @@ const LOCS = { hitLocations: { random: '3d6', default: 'torso', list: [
     { name: 'arm', roll: '8', mod: -2, cap: '{HPMAX} / 2' },
     { name: 'torso', roll: '9-10', mod: 0 },
 ] } };
-const D6R = normalizePack({ id: 'd6r', base: 'classic-3d6', stats: { strength: ['Brawn'], agility: ['Grace'], health: ['Vigor'] }, defense: { against: { ranged: ['dodge', 'block'] } } });
+const D6R = normalizePack({ id: 'd6r', base: CLASSIC_3D6, stats: { strength: ['Brawn'], agility: ['Grace'], health: ['Vigor'] }, defense: { against: { ranged: ['dodge', 'block'] } } });
 const brute = (over = {}) => goblin({ hp: 20, dr: 0, combat: [
     { group: 'Attack', name: 'Spear Attack', target: 12 },
     { group: 'Damage', kind: 'damage', name: 'Spear Damage', n: 1, sides: 6, add: 0, type: 'imp', mult: 2 },

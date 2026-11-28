@@ -14,10 +14,11 @@ import { validateReview } from '../src/engine/validate.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { condMod, conditions } from '../src/engine/effects.js';
 import { usableDefenses } from '../src/engine/lookup.js';
+import { CLASSIC_3D6 } from '../../RollDice/tests/fixtures/packs.mjs';
 
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 const LIMITS = { perTurn: { parry: 1, block: 1, dodge: 1 } };
-const pack = (defense = {}) => normalizePack({ id: 'd6-test', base: 'classic-3d6', defense: { against: { melee: ['dodge', 'parry', 'block'], ranged: ['dodge', 'block'] }, ...defense } });
+const pack = (defense = {}) => normalizePack({ id: 'd6-test', base: CLASSIC_3D6, defense: { against: { melee: ['dodge', 'parry', 'block'], ranged: ['dodge', 'block'] }, ...defense } });
 
 const hero = (over = {}) => ({
     key: 'npc-book-sheet:kara', sourceId: 'npc-book-sheet', name: 'Kara (you)', hp: 12, move: 6, speed: 6, dr: 0,

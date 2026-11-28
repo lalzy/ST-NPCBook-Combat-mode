@@ -11,6 +11,8 @@ import { stepCost, readCost, pay, leftText, noneLeftText, resetUse } from './eco
 import { isStunned, effMove } from './effects.js';
 import { findPosture, postureCost, postureChoices, costText } from './posture.js';
 import { abilityTarget } from './resolve.js';
+import { phaseBlock } from './homebrew.js';
+import { fxOf } from './effects.js';
 
 export function validateReview(st, review) {
     const sim = st.combatants.map(c => ({ ...c, usedBy: { ...(c.usedBy || {}) }, pools: (c.pools || []).map(p => ({ ...p })) }));
@@ -65,6 +67,7 @@ export function validateReview(st, review) {
             if (!s.weapon) { s.weapon = ab.name; s.flags.push({ level: 'warn', msg: `Ability assumed: ${ab.name}` }); }
             if (!s.target && tt !== a) { s.target = tt.id; s.flags.push({ level: 'warn', msg: `Target assumed: ${tt.id}` }); }
             if (tt !== a && !inReach(a, ab, tt)) s.flags.push({ level: 'warn', msg: `Out of reach when this runs (${dist(a, tt)} yd), so it will be skipped` });
+            if (tt !== a && phaseBlock(a, tt, ab) && (fxOf(ab) === 'damage' || tt.side !== a.side)) s.flags.push({ level: 'warn', msg: `${phaseBlock(a, tt, ab)}: ${ab.name} can't reach it, so this step will be skipped` });
             if (!canAfford(a, ab)) s.flags.push({ level: 'warn', msg: short(a, ab) });
             else spend(a, ab);
             continue;
@@ -91,6 +94,8 @@ export function validateReview(st, review) {
             if (!w) { s.flags.push({ level: 'error', msg: `${a.id} has no weapons on its sheet` }); continue; }
             if (!s.weapon) { s.weapon = w.name; s.flags.push({ level: 'warn', msg: `Weapon assumed: ${w.name}` }); }
             if (!inReach(a, w, t)) s.flags.push({ level: 'warn', msg: `Out of reach when this runs (${dist(a, t)} yd), so it will be skipped` });
+            const ph = phaseBlock(a, t, w);
+            if (ph) s.flags.push({ level: 'warn', msg: `${ph}: ${w.name} can't reach it, so this step will be skipped` });
             if (!canAfford(a, w)) s.flags.push({ level: 'warn', msg: short(a, w) });
             else spend(a, w);
         }

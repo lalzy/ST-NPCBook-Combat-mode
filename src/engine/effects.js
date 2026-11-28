@@ -21,7 +21,7 @@ import { signed } from '../core/text.js';
 import { rollDice, sum } from './dice.js';
 import { check, describeRoll, packOf, roleOf, statNames, statMod, rollVars } from './system.js';
 import { log } from './state.js';
-import { macroParts } from './homebrew.js';
+import { macroParts, attackKeywords } from './homebrew.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { postureMod } from './posture.js';
 import { runTriggers } from './triggers.js';
@@ -82,15 +82,38 @@ export function diceMod(c, kind, w = null, attackedBy = null) {
 /**
  * A mixed pool's per-kind parts for `c` rolling with `w` (pack dice.kinds): kinds = a modifier per die kind from
  * mods `pool_<kind>` (conditions, macros: { "pool_boost": "1", "pool_setback": "1" }), vars = c's formula variables
- * plus the row's own (w.poolVars: { SKILL: 2 }), pool = the row's counts given outright (w.pool: { ability: 2 }).
- * Spread into check()'s options. {} for packs without kinds.
+ * plus the row's own (w.poolVars: { SKILL: 2 }) plus mods `var_<name>` for the pack's dice.vars ({ "var_upgrade": "1" }
+ * adds 1 to {UPGRADE}), pool = the row's counts given outright (w.pool: { ability: 2 }). `yards`: how far the target is
+ * (rules.rangeMods with `to: "pool_<kind>"` / `"var_<name>"` add there). Spread into check()'s options. {} for packs
+ * without kinds or dice vars.
  */
-export function poolOpts(st, c, w = null) {
-    const K = packOf(st)?.dice?.kinds;
-    if (!K || !c) return {};
+export function poolOpts(st, c, w = null, yards = null) {
+    const P = packOf(st);
+    const K = P?.dice?.kinds;
+    const V = Array.isArray(P?.dice?.vars) ? P.dice.vars : [];
+    if ((!K && !V.length) || !c) return {};
+    const range = (key) => (yards > 0 ? rangeTo(st, w, yards, key) : 0);
     const kinds = {};
-    for (const k of Object.keys(K)) { const n = condMod(c, `pool_${k}`, w); if (n) kinds[k] = n; }
-    return { kinds, vars: { ...formulaVars(c), ...(w?.poolVars || {}) }, pool: w?.pool || {} };
+    for (const k of Object.keys(K || {})) { const n = condMod(c, `pool_${k}`, w) + range(`pool_${k}`); if (n) kinds[k] = n; }
+    const vars = { ...formulaVars(c), ...(w?.poolVars || {}) };
+    for (const name of V) {
+        const key = String(name).toUpperCase();
+        const n = condMod(c, `var_${key.toLowerCase()}`, w) + range(`var_${key.toLowerCase()}`);
+        if (n) vars[key] = (Number(vars[key]) || 0) + n;
+    }
+    return { kinds, vars, pool: w?.pool || {} };
+}
+
+/** rules.rangeMods entries with `to` (a pool kind or dice variable): what they add to `key` at `yards`. */
+export function rangeTo(st, w, yards, key) {
+    let m = 0;
+    for (const r of st.rules?.rangeMods || []) {
+        if (r.to !== key) continue;
+        if (r.match.length ? !r.match.some(k => attackKeywords(w).includes(` ${k} `)) : !w?.ranged) continue;
+        if (r.table.length) { const row = r.table.find(x => yards <= x.upTo) || r.table[r.table.length - 1]; m += row.mod; }
+        if (r.mod) m += Math.round(evalFormula(r.mod, { YARDS: yards }) ?? 0);
+    }
+    return m;
 }
 
 // ── user-defined conditions (rules.conditions) ─────────────────────────
@@ -157,7 +180,7 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0 } = {}) {
         if (r.success) return null;
     }
     const mods = {};
-    for (const [k, f] of Object.entries(def.mods || {})) { const v = Math.round(evalFormula(f, vars) ?? 0); if (v) mods[k] = v; }
+    for (const [k, f] of Object.entries(def.mods || {})) { const v = perTurnValue(f, vars).n; if (v) mods[k] = v; } // dice are rolled now ("1d6" armor)
     const recover = def.recover ? rollOf(def.recover, vars) : null;
     const x = addCondition(st, t, {
         name: def.name, kind: 'state', state: def.name.toLowerCase(), stat: '', mod: 0, mods,
@@ -201,6 +224,9 @@ function conditionRoll(st, c, R) {
 const perTurnText = (per) => Object.entries(per).map(([k, f]) => `${k} ${/^[-+]/.test(String(f).trim()) ? '' : '+'}${f}`).join(', ');
 
 /** Dice written in a per-turn formula ("1d6 + 1") rolled, the rest read as a formula. */
+/** A formula that may hold dice ("2d8 + 4", "-1d6"): the dice are rolled. { n, rolls }. */
+export function diceFormula(f, vars) { return perTurnValue(f, vars); }
+
 function perTurnValue(f, vars) {
     const rolls = [];
     const src = String(f).replace(/\b(\d+)d(\d+)\b/gi, (_, n, s) => { const d = rollDice(Number(n), Number(s)); rolls.push(...d); return `(${sum(d)})`; });
@@ -397,6 +423,18 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             return false;
         });
     }
+    dropOrphans(st);
+}
+
+/** What an ability did along with a concentration condition (keptWith) ends when that condition is gone. */
+export function dropOrphans(st) {
+    for (const c of st.combatants || []) {
+        const list = conditions(c);
+        const gone = list.filter(x => x.keptWith && !list.some(y => y !== x && y.name === x.keptWith && y.keptBy === x.keptBy));
+        if (!gone.length) continue;
+        c.conditions = list.filter(x => !gone.includes(x));
+        log(st, `${c.id} is no longer ${[...new Set(gone.map(x => x.name))].join(', ')} (${gone[0].keptWith} ended)`);
+    }
 }
 
 // ── resistance ─────────────────────────────────────────────────────────
@@ -427,7 +465,7 @@ export function attrName(c, key, pack = null) {
 
 /** The number rolled with for an attribute: the score (roll-under packs) or its modifier (d20-style packs). */
 export function attrRoll(st, c, key) {
-    return statMod(st, attrValue(c, key));
+    return statMod(st, attrValue(c, key), key);
 }
 
 /**

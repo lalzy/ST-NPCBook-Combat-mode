@@ -7,7 +7,7 @@ import { MODULE } from '../core/constants.js';
 import { ctx, chatMeta } from '../core/context.js';
 import { settings } from '../core/settings.js';
 import { snapshot, undo } from '../engine/state.js';
-import { playerAction, defend, runPlan, startPlayerTurn, endTurn, setReview, editCombatant, addManualCondition, removeManualCondition, finishOff, rerunTurn, replanTurn, skipTurns, setSituation } from '../engine/turns.js';
+import { playerAction, defend, choose, runPlan, startPlayerTurn, endTurn, setReview, editCombatant, addManualCondition, removeManualCondition, finishOff, rerunTurn, replanTurn, skipTurns, setSituation } from '../engine/turns.js';
 import { activeSituations } from '../engine/abilityRules.js';
 import { validateReview } from '../engine/validate.js';
 import { parseReply } from '../llm/parse.js';
@@ -15,7 +15,8 @@ import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePr
 import { askLlm } from '../llm/call.js';
 import { insertIntoInput, sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
-import { normalizeForm } from './views/player.js';
+import { normalizeForm, stepFields, actionGate } from './views/player.js';
+import { effectOf } from '../engine/lookup.js';
 import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised } from '../engine/narrative.js';
 import { attrName, attrRoll } from '../engine/effects.js';
 import { packOf } from '../engine/system.js';
@@ -24,6 +25,7 @@ import { headerView } from './views/header.js';
 import { transcriptView } from './views/transcript.js';
 import { rosterView } from './views/roster.js';
 import { turnPanelView } from './views/turnPanel.js';
+import { choiceModal, choiceClick } from './views/choice.js';
 import { desktopView, wantsDesktop, arrangeReview, DESK_SCROLLERS } from './views/desktop.js';
 import { esc } from '../core/text.js';
 import { hooks } from '../engine/hooks.js';
@@ -107,7 +109,7 @@ function renderDesktop() {
     desk = true;
     root.className = `gc-desk gc-win-${win}`;
     const keep = switched ? [] : [...root.querySelectorAll(DESK_SCROLLERS)].map(el => el.scrollTop);
-    root.innerHTML = desktopView(st, ui, win);
+    root.innerHTML = desktopView(st, ui, win) + choiceModal(st, ui);
     if (st.phase === 'review' && !st.pending) arrangeReview(root);
     [...root.querySelectorAll(DESK_SCROLLERS)].forEach((el, i) => { if (keep[i] !== undefined) el.scrollTop = keep[i]; });
     if (switched) { const tr = root.querySelector('.gc-dk-main .gc-transcript'); if (tr) tr.scrollTop = tr.scrollHeight; }
@@ -130,7 +132,7 @@ function render() {
             ${turnPanelView(st, ui)}
           </div>
         </div>
-      </div>`;
+      </div>${choiceModal(st, ui)}`;
     [...root.querySelectorAll('.gc-transcript, .gc-turn')].forEach((el, i) => { if (scrollers[i] !== undefined) el.scrollTop = scrollers[i]; });
     if (st.phase === 'over' && !st.finale) queueMicrotask(runFinale);
 }
@@ -362,8 +364,34 @@ async function onClick(e) {
         }
         case 'do': {
             const f = normalizeForm(st, ui.form);
+            const actor = st.combatants.find(c => c.id === f.actor);
+            // held to the rules' action resources, unless "override resource" is ticked for this turn
+            const g = actor ? actionGate(st, actor, f) : null;
+            if (!g || !g.ok) return render();
             ui.form = { ...ui.form, posture: '' };
-            change(s => playerAction(s, { actor: f.actor, action: f.action, target: f.target || null, weapon: f.weapon || null, yards: Number(f.yards) || null, mod: Number(f.mod) || 0, location: f.location || null, ...(Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(f.posture ? { posture: f.posture } : {}) }));
+            // only what this action's form shows goes into the step (rules.actionForms: a move has no weapon unless added)
+            const show = stepFields(st, f);
+            const has = (x) => show.has(x);
+            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') ? f.target || null : null, weapon: has('weapon') ? f.weapon || null : null, yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}) }));
+            return;
+        }
+        case 'form-add': {
+            const f = normalizeForm(st, ui.form);
+            ui.form = { ...f, extra: [...new Set([...(f.extra || []), d.field])] };
+            return render();
+        }
+        case 'form-rm': {
+            const f = normalizeForm(st, ui.form);
+            ui.form = { ...f, extra: (f.extra || []).filter(x => x !== d.field) };
+            return render();
+        }
+        case 'choose':
+        case 'spend-more':
+        case 'spend-less':
+        case 'spend-done': {
+            const r = choiceClick(st, ui, d);
+            if (r?.redraw) return render();
+            if (r && 'value' in r) change(s => choose(s, r.value));
             return;
         }
         case 'defend':
@@ -510,8 +538,15 @@ function onChange(e) {
         return;
     }
     if (d.form === 'text') { ui.form = { ...ui.form, text: val }; return; }
+    if (d.override) {
+        // "override resource": this turn only (the next turn's start clears it)
+        change(s => { const c = s.combatants.find(x => x.id === d.override); if (c) { if (val) c.overrideUse = true; else delete c.overrideUse; } });
+        return;
+    }
     if (d.form) {
         ui.form = { ...normalizeForm(st, ui.form), [d.form]: val };
+        // a new action (or actor) starts with its optional fields off again
+        if (['actor', 'action'].includes(d.form)) ui.form.extra = [];
         if (['actor', 'target', 'action'].includes(d.form)) ui.check = null; // the check was for another actor / target
         return render();
     }

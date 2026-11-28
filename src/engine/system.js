@@ -42,7 +42,7 @@ export function packFor(rules, id = null) {
     return p;
 }
 
-/** The fight's pack. Fights saved before packs existed play as Classic 3d6. */
+/** The fight's pack. Fights saved before packs existed play as a pack with the old Classic 3d6 id when you have one, else the default. */
 export function packOf(st) {
     if (!st.pack) st.pack = packFor(st.rules, CLASSIC_ID);
     return st.pack;
@@ -74,7 +74,7 @@ export function rollVars(st, r) {
     return out;
 }
 /** What formulas may read of `c`'s last attack / ability roll (symbols and level). */
-export const lastRollOf = (r) => (r ? { symbols: r.symbols || {}, level: r.level || '' } : null);
+export const lastRollOf = (r) => (r ? { symbols: r.symbols || {}, level: r.level || '', ...(r.spendable?.length ? { spendable: r.spendable.map(x => ({ name: x.name, symbol: x.symbol, cost: Number(x.cost) || 1, text: x.text || '' })) } : {}) } : null);
 
 /** How the pack rolls, in a few words ("3d6", "a pool of d6 sized by the skill"): Roll Dice's own text when it has one. */
 export function diceLabel(p) {
@@ -176,8 +176,8 @@ export function roleOf(name, pack) {
 }
 
 /** The number a pack rolls with for a score (the score itself in roll-under packs, a modifier in d20-style packs). */
-export function statMod(st, score) {
+export function statMod(st, score, name = '') {
     const p = packOf(st);
     const s = system();
-    return s ? s.statMod(p, score) : Number(score) || 0;
+    return s ? s.statMod(p, score, name) : Number(score) || 0;
 }

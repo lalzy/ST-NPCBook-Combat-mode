@@ -15,8 +15,9 @@ import { hooks } from '../src/engine/hooks.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { parseReply } from '../src/llm/parse.js';
 import { setReview, runPlan } from '../src/engine/turns.js';
+import { GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';
 
-const D20 = normalizePack({ id: 'd20-trig', base: 'generic-d20' });
+const D20 = normalizePack({ id: 'd20-trig', base: GENERIC_D20 });
 
 const hero = (over = {}) => ({
     key: 'npc-book-sheet:kara', sourceId: 'npc-book-sheet', name: 'Kara (you)', hp: 20, move: 6, speed: 6, ac: 12,
@@ -90,7 +91,7 @@ test('home-brew callback "defense": defend with another stat (a Will defense), n
 
 test('"defended" strike back, "damage" override, "condition" cancel, "declare" cancel', () => {
     // a defense that wins also strikes back
-    let st = fight({ hooks: [{ name: 'Riposte', at: 'defended', who: 'self', effect: { strike: true } }] }, {
+    let st = fight({ hooks: [{ name: 'Riposte', at: 'defended', who: 'self', effect: { strike: { roll: false } } }] }, {
         pack: null,
         a: { key: 'npcbook:bob', name: 'Bob (you)', hp: 12, move: 5, dr: 0, combat: [{ group: 'Melee', name: 'Sword', target: 14 }, { kind: 'damage', name: 'Sword', n: 1, add: 0, type: 'cut' }] },
         b: { key: 'npcbook:duelist', name: 'Duelist', hp: 12, move: 5, dr: 0, combat: [{ group: 'Melee', name: 'Rapier', target: 14 }, { kind: 'damage', name: 'Rapier', n: 0, add: 4, type: 'imp' }, { group: 'Defenses', name: 'Parry (Rapier)', target: 16 }] },
@@ -98,7 +99,7 @@ test('"defended" strike back, "damage" override, "condition" cancel, "declare" c
     forceDice(3, 3, 3, 3, 3, 3);
     attack(st, by(st, 'bob'), by(st, 'duelist'), weapon(by(st, 'bob'), 'Sword'), 0);
     clearForcedDice();
-    assert.match(logText(st), /duelist strikes back at bob with Rapier/);
+    assert.match(logText(st), /duelist strikes bob with Rapier/);
     assert.equal(by(st, 'bob').hp, 8, logText(st));
 
     // damage: halved for a "stoneskin" condition the target has (condition `on`)
@@ -207,12 +208,12 @@ test('hits: auto puts its conditions on; armor protects a damage track only when
     execStep(st, { actor: 'kara', action: 'attack', target: 'ogre', weapon: 'Mark' }, 'player');
     assert.ok(conditions(by(st, 'ogre')).some(x => x.name === 'marked'), logText(st));
     // armor on Sanity: none by default
-    st = fight(rules, { a: k, b: o, pack: normalizePack({ id: 'd20-soak', base: 'generic-d20', armor: 'reduce' }) });
+    st = fight(rules, { a: k, b: o, pack: normalizePack({ id: 'd20-soak', base: GENERIC_D20, armor: 'reduce' }) });
     applyDamage(st, by(st, 'kara'), by(st, 'ogre'), weapon(by(st, 'kara'), 'Mace'));
     const san = () => (by(st, 'ogre').pools || []).find(p => p.name === 'Sanity');
     assert.ok(san(), JSON.stringify(by(st, 'ogre').pools));
     const noArmor = san().cur;
-    st = fight({ ...rules, armorTracks: ['sanity'] }, { a: k, b: o, pack: normalizePack({ id: 'd20-soak2', base: 'generic-d20', armor: 'reduce' }) });
+    st = fight({ ...rules, armorTracks: ['sanity'] }, { a: k, b: o, pack: normalizePack({ id: 'd20-soak2', base: GENERIC_D20, armor: 'reduce' }) });
     applyDamage(st, by(st, 'kara'), by(st, 'ogre'), weapon(by(st, 'kara'), 'Mace'));
     assert.ok(san().cur > noArmor, `${noArmor} vs ${san().cur}\n${logText(st)}`);
 });
@@ -221,7 +222,7 @@ test('mixed pools: a modifier per die kind (mods pool_<kind>) and the row\'s own
     const plus = [{}, { hit: 1 }, { hit: 1 }, { boon: 1 }, { hit: 1, boon: 1 }, { hit: 2 }];
     const minus = [{}, { miss: 1 }, { miss: 1 }, { bane: 1 }, { miss: 1, bane: 1 }, { miss: 2 }];
     const POOL = normalizePack({
-        id: 'pool-trig', base: 'generic-d20', test: 'over',
+        id: 'pool-trig', base: GENERIC_D20, test: 'over',
         dice: { need: '1', kinds: { good: { die: 6, faces: plus, count: '{VALUE}' }, boost: { die: 6, faces: plus, count: '0' }, bad: { die: 6, faces: minus, count: '1' } } },
         symbols: { total: 'hit', cancel: [['hit', 'miss'], ['boon', 'bane']] },
         crit: { mode: 'none' }, defense: { model: 'passive' },

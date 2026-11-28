@@ -229,6 +229,7 @@ export function mountRulesTemplates(host, opts) {
           ${t.builtIn ? `<div class="rtpl-note warn"><span>Built-in rules are read-only.</span><span>${btn('dup', 'fa-clone', 'Duplicate to edit')}</span></div>` : ''}
           <textarea id="${p}_rt_json" class="text_pole rtpl-json" rows="14" spellcheck="false" aria-label="Rules JSON"${t.builtIn ? ' readonly' : ''}>${esc(text())}</textarea>
           <div class="rtpl-msgs" id="${p}_rt_msgs"></div>
+          ${o.inherited ? `<details class="rtpl-inh"><summary>${esc(o.inheritedLabel || 'Every key, with what is filled in')}</summary><pre id="${p}_rt_inh" class="rtpl-json"></pre></details>` : ''}
           <div class="rtpl-foot">
             <div>${btn('imp', 'fa-file-import', 'Import', { title: 'New template from a .json file' })}${btn('exp', 'fa-file-export', 'Export', { title: 'Download these rules as .json' })}
               <input type="file" id="${p}_rt_file" accept=".json,application/json" hidden></div>
@@ -254,6 +255,8 @@ export function mountRulesTemplates(host, opts) {
             ...warn.map(w => `<div class="warn">⚠ ${esc(w)}</div>`),
             ...msgs.map(m => `<div class="${m.kind}">${esc(m.t)}</div>`),
         ].join('');
+        // opts.inherited(rules): the rules as they are used, missing keys filled in (read-only view)
+        if (o.inherited && $('inh')) { let full = ''; try { full = pr.err ? '' : pretty(o.inherited(copy(pr.v))); } catch (e) { full = String(e.message || e); } $('inh').textContent = full; }
         $('rev').innerHTML = btn('rev', 'fa-rotate-left', 'Revert', { title: 'Throw away the changes in the box', off: !d });
         $('save').innerHTML = btn('save', 'fa-floppy-disk', 'Save', { title: `Save into "${t.name}" and use it`, cls: 'rtpl-pri', off: !d || t.builtIn || !!pr.err });
     }

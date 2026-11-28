@@ -113,7 +113,17 @@ body.gc-combat-active #send_form { opacity: .35; pointer-events: none; }
 .gc-cond-buff { background: rgba(80, 180, 90, .18); }
 .gc-cond-debuff { background: rgba(220, 150, 60, .2); }
 .gc-cond-stun { background: rgba(220, 70, 70, .22); }
-.gc-addcond summary { cursor: pointer; }
+.gc-addcond { display: block; flex-basis: 100%; width: 100%; clear: both; margin-top: 4px; }
+/* the "+ condition" toggle: always on its own line, and clearly a button (also when open) */
+.gc-addcond > summary.gc-cond-btn {
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none; user-select: none;
+    padding: 2px 10px; border-radius: 6px; font-size: .8em; opacity: 1;
+    border: 1px solid var(--SmartThemeBorderColor, #5a5f6b); background: rgba(127, 127, 127, .14);
+}
+.gc-addcond > summary.gc-cond-btn::-webkit-details-marker { display: none; }
+.gc-addcond > summary.gc-cond-btn:hover { background: rgba(127, 127, 127, .26); }
+.gc-addcond[open] > summary.gc-cond-btn { background: rgba(127, 127, 127, .3); border-style: solid; font-weight: 600; margin-bottom: 4px; }
+.gc-addcond[open] { padding: 6px; border: 1px solid var(--SmartThemeBorderColor, #5a5f6b); border-radius: 8px; box-sizing: border-box; }
 .gc-addcond .gc-cond-name { width: 9em; }
 
 /* Debug panel (Settings → Debug) */
@@ -387,9 +397,8 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 .gc-desk .gc-dk-hp .gc-hpbar > div { height: 5px; background: var(--c); }
 .gc-desk .gc-dk-info { font-size: .8em; opacity: .75; line-height: 1.35; }
 .gc-desk .gc-dk-info .gc-conds { display: inline-flex; opacity: 1; }
-.gc-desk .gc-dk-addcond summary { font-size: .8em; }
 .gc-desk .gc-dk-unit { position: relative; }
-.gc-desk .gc-dk-addcond:not([open]) { position: absolute; right: 8px; bottom: 4px; }
+.gc-desk .gc-dk-addcond, .gc-desk .gc-dk-addcond:not([open]) { position: static; display: block; width: 100%; }
 .gc-desk .gc-dk-addcond .gc-unit-fields input, .gc-desk .gc-dk-addcond .gc-unit-fields select { width: auto !important; margin: 0 !important; }
 .gc-desk .gc-dk-addcond .gc-unit-fields input[type="number"] { width: 5ch !important; }
 
@@ -437,3 +446,47 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 .gc-countdowns { display: flex; flex-wrap: wrap; gap: 6px; font-size: .9em; }
 .gc-countdown { padding: 1px 8px; border-radius: 10px; border: 1px solid var(--SmartThemeBorderColor, #888); }
 .gc-countdown-end { border-color: #c44; }
+
+/* a player's choice in the middle of a step (react or not, what symbols buy): a pop-up over the combat screen */
+.gc-choice-back { position: absolute; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .55); }
+.gc-choice { max-width: min(560px, 94%); max-height: 90%; overflow: auto; padding: 14px 16px; border-radius: 10px; background: var(--SmartThemeBlurTintColor, #222); border: 1px solid var(--SmartThemeBorderColor, #555); box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
+.gc-choice h3 { margin: 0 0 6px; }
+.gc-choice .gc-sub { margin-bottom: 10px; }
+.gc-spend .gc-row-end { gap: 6px; margin: 4px 0; }
+.gc-spend-n { min-width: 1.6em; text-align: center; }
+
+/* Action form: rule-defined fields, the [+] for optional ones, and the action resources left this turn */
+.gc-resbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 8px; }
+.gc-res { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: .85em;
+    border: 1px solid rgba(80, 180, 90, .6); background: rgba(80, 180, 90, .15); }
+.gc-res-spent { border-color: rgba(220, 70, 70, .7); background: rgba(220, 70, 70, .18); text-decoration: line-through; text-decoration-thickness: 1px; }
+.gc-res-spent b { text-decoration: line-through; }
+.gc-res-over { border-color: rgba(230, 160, 40, .8); background: rgba(230, 160, 40, .2); }
+.gc-action-form label { position: relative; }
+.gc-field-rm { position: absolute; top: -2px; right: -2px; font-size: .75em; padding: 0 3px; opacity: .7; }
+.gc-field-rm:hover { opacity: 1; }
+.gc-plus { position: relative; align-self: flex-end; }
+.gc-plus > summary { list-style: none; min-width: 2.2em; justify-content: center; }
+.gc-plus > summary::-webkit-details-marker { display: none; }
+.gc-plus[open] > summary { background: rgba(127, 127, 127, .3); }
+.gc-plus-menu { position: absolute; z-index: 5; left: 0; top: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; padding: 6px;
+    min-width: 10em; border-radius: 8px; border: 1px solid var(--SmartThemeBorderColor, #5a5f6b); background: var(--SmartThemeBlurTintColor, #1e2027); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+.gc-plus-menu .gc-btn { justify-content: flex-start; white-space: nowrap; }
+.gc-do[disabled] { opacity: .6; cursor: not-allowed; filter: grayscale(.6); }
+.gc-do-spent[disabled] { border-color: rgba(220, 70, 70, .7); }
+.gc-do-over { border-color: rgba(230, 160, 40, .9) !important; background: rgba(230, 160, 40, .25) !important; }
+.gc-override { display: flex; align-items: center; gap: 6px; margin: 6px 0; padding: 6px 8px; border-radius: 8px; font-size: .85em; cursor: pointer;
+    border: 1px dashed rgba(230, 160, 40, .8); background: rgba(230, 160, 40, .08); }
+.gc-override-on { border-style: solid; background: rgba(230, 160, 40, .2); }
+.gc-override input { margin: 0; }
+
+/* Effects library */
+#gc_settings .gc-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.gc-fx-lib .gc-fx-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.gc-fx-lib .gc-fx-search { flex: 1 1 200px; }
+.gc-fx-lib .gc-fx-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; text-align: left; }
+.gc-fx-row { display: flex; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--SmartThemeBorderColor, #444); border-radius: 6px; }
+.gc-fx-row .gc-fx-main { flex: 1; min-width: 0; }
+.gc-fx-editor { text-align: left; }
+.gc-fx-editor .gc-fx-json { width: 100%; font-family: monospace; font-size: 0.9em; }
+.gc-fx-editor .gc-fx-msg { color: var(--warning, #e0a030); min-height: 1.2em; }

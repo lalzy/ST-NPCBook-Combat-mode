@@ -17,8 +17,9 @@ import { defend, endTurn, rerunTurn, replanTurn, runPlan, setReview, skipTurns, 
 import { effectiveWeapon } from '../src/engine/abilityRules.js';
 import { isStunned, conditions, condMod } from '../src/engine/effects.js';
 import { isReady } from '../src/engine/lookup.js';
+import { CLASSIC_3D6 } from '../../RollDice/tests/fixtures/packs.mjs';
 
-const pack = normalizePack({ id: 'd6-g', base: 'classic-3d6' });
+const pack = normalizePack({ id: 'd6-g', base: CLASSIC_3D6 });
 const SHEET = 'NPC_Book_character_sheet';
 const by = (st, id) => st.combatants.find(c => c.id === id);
 const W = (c, name) => c.weapons.find(w => w.name.startsWith(name));

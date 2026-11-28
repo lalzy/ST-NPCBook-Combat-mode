@@ -4,14 +4,15 @@ import { options, button, icon } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
 import { opponents, allies, nearestOpponent } from '../../engine/geometry.js';
 import { helpless } from '../../engine/state.js';
-import { isStunned, conditions, conditionText } from '../../engine/effects.js';
+import { isStunned, conditions, conditionText, effMove } from '../../engine/effects.js';
 import { INTENTS, EFFECTS, attrRoles, MODES, SIZES, DAMAGE_TYPES, rollOptions, checkTarget, weaponText, capsOf } from '../../engine/narrative.js';
 import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
 import { actionsOf, pool, isReady, allActionIds, effectOf } from '../../engine/lookup.js';
-import { postureChoices, postureText, costText } from '../../engine/posture.js';
-import { economyOf, leftText, leftOf } from '../../engine/economy.js';
+import { postureChoices, postureText, costText, postureCost } from '../../engine/posture.js';
+import { formOf, shownFields, fieldLabel } from '../../engine/forms.js';
+import { economyOf, leftOf, costWords, stepCost, capacity, gate } from '../../engine/economy.js';
 import { locationsOn, locationList } from '../../engine/locations.js';
 import { scaleMax, effectiveWeapon, activeSituations } from '../../engine/abilityRules.js';
 
@@ -38,8 +39,21 @@ export function playerView(st, form, ui = {}) {
     const actions = [...allActionIds(st.rules), { value: FREEFORM, label: '✎ free-form (describe it)' }];
     const free = f.action === FREEFORM;
     // changing posture (rules.postures): pick the posture, with what it costs from the one it is in
-    const posing = effectOf(st.rules, f.action)?.effect === 'posture' && !effectOf(st.rules, f.action)?.posture;
+    const eff = free ? null : effectOf(st.rules, f.action);
+    const posing = eff?.effect === 'posture' && !eff?.posture;
     const pChoices = posing ? postureChoices(st.rules, actor) : [];
+    // the fields this action shows (rules.actionForms / the action's own form), and the optional ones behind [+]
+    const fm = free ? { fields: ['target'], optional: [], labels: {} } : formOf(st.rules, f.action, eff);
+    const avail = (x) => x !== 'posture' || posing; // a posture field only where a posture is picked
+    fm.fields = fm.fields.filter(avail);
+    const offer = (x) => avail(x) && (x !== 'location' || locationsOn(st, st.combatants.find(c => c.id === f.target)))
+        && (x !== 'power' || (() => { const w = actor.weapons.find(y => y.name === f.weapon); return !!(w && scaleMax(w, actor)); })());
+    const shown = shownFields(fm, f.extra);
+    const more = fm.optional.filter(x => !shown.has(x) && offer(x));
+    const L = (x) => esc(fieldLabel(fm, x));
+    // what it costs, and whether the actor still has it (the rules' own action resources)
+    const g = free ? null : actionGate(st, actor, f, eff);
+    const cost = g && !g.free ? costWords(st.rules, g.cost) : '';
     const targets = [
         ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${Math.abs(o.pos - actor.pos)} yd)` })),
         ...st.combatants.filter(c => c.side !== actor.side && helpless(c)).map(o => ({ value: o.id, label: `${o.id} (${o.status}, helpless) (${Math.abs(o.pos - actor.pos)} yd)` })),
@@ -47,35 +61,115 @@ export function playerView(st, form, ui = {}) {
         ...st.combatants.filter(c => c.side === actor.side && c.id !== actor.id && ['ok', 'down'].includes(c.status))
             .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${Math.abs(o.pos - actor.pos)} yd)` })),
     ];
-    const weapons = [{ value: '', label: '(best in reach)' }, ...actor.weapons.map(w => ({
+    const weapons = [{ value: '', label: shown.has('weapon') && fm.fields.includes('weapon') ? '(best in reach)' : '(none)' }, ...actor.weapons.map(w => ({
         value: w.name,
         label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
             : `${w.name} · ${valueText(st, w.skill)}${isReady(st.rules, actor, w) ? '' : ' · not in hand (ready it)'}${w.shots ? ` · ${Number(w.loaded) || 0}/${w.shots} loaded` : ''}${(w.uses || []).map(u => { const p = pool(actor, u.resource); return p.max > 0 ? ` · ${u.cost} ${p.name} (${p.cur} left)` : ''; }).join('')}`,
     }))];
+    // an optional field the player added can be taken off again
+    const rm = (x) => (fm.fields.includes(x) ? '' : `<button type="button" class="gc-icon-btn gc-field-rm" data-act="form-rm" data-field="${x}" aria-label="Remove ${L(x)}" title="Remove">${icon('xmark')}</button>`);
+    const field = {
+        target: () => `<label>${L('target')}${rm('target')}<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>`,
+        posture: () => `<label>${L('posture')}${rm('posture')}<select class="text_pole" data-form="posture">${options([{ value: '', label: `(now ${actor.posture?.name || '?'})` }, ...pChoices.map(x => ({ value: x.name, label: `${x.name} · ${costText(x.cost, st.rules)}` }))], f.posture || '')}</select></label>`,
+        weapon: () => `<label>${L('weapon')}${rm('weapon')}<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>`,
+        yards: () => `<label>${L('yards')}${rm('yards')}<input class="text_pole" type="number" min="0" max="${esc(effMove(actor))}" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${esc(effMove(actor))}"></label>`,
+        location: () => { const tg = st.combatants.find(c => c.id === f.target); return locationsOn(st, tg) ? `<label>${L('location')}${rm('location')}<select class="text_pole" data-form="location">${options([{ value: '', label: '(random)' }, ...locationList(st, tg).map(l => ({ value: l.name, label: `${l.name} (${l.mod >= 0 ? '+' : ''}${l.mod})` }))], f.location || '')}</select></label>` : ''; },
+        power: () => { const w = actor.weapons.find(x => x.name === f.weapon); const max = w ? scaleMax(w, actor) : 0; if (!max) return ''; const e = effectiveWeapon(st, actor, w, Number(f.power) || 0); return `<label>${L('power')}${rm('power')}<input class="text_pole" type="number" min="0" max="${max}" step="1" data-form="power" value="${esc(f.power || 0)}" title="Extra energy: up to ${max}. Now costs ${e.cost}${e.castTime > 1 ? `, ${e.castTime} turns to cast` : ''}."></label>`; },
+        mod: () => `<label>${L('mod')}${rm('mod')}<input class="text_pole" type="number" step="1" data-form="mod" value="${esc(f.mod)}"></label>`,
+    };
+    const order = [...fm.fields, ...fm.optional.filter(x => shown.has(x) && !fm.fields.includes(x))];
+    const plus = more.length ? `
+        <details class="gc-plus">
+          <summary class="menu_button gc-btn gc-plus-btn" role="button" title="Add an option to this action" aria-label="Add an option">${icon('plus')}</summary>
+          <div class="gc-plus-menu">${more.map(x => `<button type="button" class="menu_button gc-btn gc-btn-small" data-act="form-add" data-field="${x}">${icon('plus')} ${L(x)}</button>`).join('')}</div>
+        </details>` : '';
+    const doBtn = !g ? '' : g.need
+        ? button('do', `${icon('hand-pointer')} ${esc(g.need)}`, { cls: 'gc-do', disabled: true })
+        : !g.enough && !g.ok
+            ? button('do', `${icon('ban')} ${esc(g.spentLabel)}`, { cls: 'gc-do gc-do-spent', disabled: true, title: `${actor.id} has ${g.why}. Tick "Override resource" to do it anyway.` })
+            : !g.enough
+                ? button('do', `${icon('triangle-exclamation')} Do it anyway`, { cls: 'gc-do gc-do-over', title: `Over the rules: ${actor.id} has ${g.why}.` })
+                : button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary gc-do' });
 
     return `
       <h3>Your turn ${mine.length > 1 ? '' : `· ${esc(actor.id)}`}</h3>
-      <div class="gc-form">
+      ${resourceBar(st, actor)}
+      <div class="gc-form gc-action-form">
         ${mine.length > 1 ? `<label>Who<select class="text_pole" data-form="actor">${options(mine.map(c => ({ value: c.id, label: `${c.id}${c.acted ? ' (acted)' : ''}` })), f.actor)}</select></label>` : ''}
-        <label>Action<select class="text_pole" data-form="action">${options(actions, f.action)}</select></label>
-        <label>Target<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>
-        ${posing ? `<label>Posture<select class="text_pole" data-form="posture">${options([{ value: '', label: `(now ${actor.posture?.name || '?'})` }, ...pChoices.map(x => ({ value: x.name, label: `${x.name} · ${costText(x.cost, st.rules)}` }))], f.posture || '')}</select></label>` : ''}
-        ${free ? '' : `<label>Weapon / ability<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>
-        <label>Yards<input class="text_pole" type="number" min="0" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${actor.move}"></label>
-        ${(() => { const tg = st.combatants.find(c => c.id === f.target); return locationsOn(st, tg) ? `<label>Aim at<select class="text_pole" data-form="location">${options([{ value: '', label: '(random)' }, ...locationList(st, tg).map(l => ({ value: l.name, label: `${l.name} (${l.mod >= 0 ? '+' : ''}${l.mod})` }))], f.location || '')}</select></label>` : ''; })()}
-        ${(() => { const w = actor.weapons.find(x => x.name === f.weapon); const max = w ? scaleMax(w, actor) : 0; if (!max) return ''; const eff = effectiveWeapon(st, actor, w, Number(f.power) || 0); return `<label>Power<input class="text_pole" type="number" min="0" max="${max}" step="1" data-form="power" value="${esc(f.power || 0)}" title="Extra energy: up to ${max}. Now costs ${eff.cost}${eff.castTime > 1 ? `, ${eff.castTime} turns to cast` : ''}."></label>`; })()}
-        <label>Mod<input class="text_pole" type="number" step="1" data-form="mod" value="${esc(f.mod)}"></label>
-        ${button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary' })}`}
+        <label>Action<select class="text_pole" data-form="action">${options(actions.map(a => actionOption(st, actor, a)), f.action)}</select></label>
+        ${free ? field.target() : `${order.map(x => field[x]?.() || '').join('')}
+        ${plus}
+        ${cost ? `<span class="gc-muted gc-small gc-cost">Costs ${esc(cost)}</span>` : ''}
+        ${doBtn}`}
       </div>
+      ${g && !g.enough ? overrideBox(actor, g) : ''}
       ${free ? freeformView(st, f, actor, ui) : ''}
       ${actor.posture ? `<p class="gc-muted gc-small">${esc(actor.id)} is ${esc(postureText(actor))}.</p>` : ''}
       ${isStunned(actor) ? `<p class="gc-warn-text gc-small">${esc(actor.id)} is stunned and can't act this turn (${esc(conditions(actor).map(conditionText).join(', '))}).</p>` : ''}
-      ${economyOf(st.rules).legacy ? (actionsOf(actor) > 1 ? `<p class="gc-muted gc-small">${esc(actor.id)} has ${actionsOf(actor)} actions a turn${actor.used ? ` (${actor.used} used)` : ''}.</p>` : '') : `<p class="gc-muted gc-small">${esc(actor.id)} has ${esc(leftText(st.rules, actor))} left this turn.</p>`}
       ${actor.inHand && (actor.inHand.primary || actor.inHand.off) ? `<p class="gc-muted gc-small">In hand: ${esc([actor.inHand.primary, actor.inHand.off ? `${actor.inHand.off} (${actor.handLabels?.off || 'off-hand'})` : ''].filter(Boolean).join(', '))}.</p>` : ''}
-      ${actor.acted && (economyOf(st.rules).legacy ? (Number(actor.used) || 1) >= actionsOf(actor) : Object.values(leftOf(st.rules, actor)).every(n => n <= 0)) ? `<p class="gc-muted gc-small">${esc(actor.id)} already acted this turn. The engine won't stop you, so it's your call.</p>` : ''}
       ${skipBox(st)}
       ${situationsBox(st)}
       ${reactionsBox(st)}`;
+}
+
+/** The fields of the player's action form in use (main + added optional ones), as a Set. */
+export function stepFields(st, f) {
+    const eff = effectOf(st.rules, f.action);
+    const form = formOf(st.rules, f.action, eff);
+    if (!(eff?.effect === 'posture' && !eff?.posture)) { form.fields = form.fields.filter(x => x !== 'posture'); form.optional = form.optional.filter(x => x !== 'posture'); }
+    return shownFields(form, f.extra);
+}
+
+/**
+ * What the chosen action costs `actor`, and whether it can be paid: { cost, free, ok, enough, why, spentLabel, need }.
+ * enough: the rules' action resources cover it · ok: it may be done (enough, or "override resource" ticked this turn) ·
+ * need: something to pick first (a posture).
+ */
+export function actionGate(st, actor, f, eff = effectOf(st.rules, f.action)) {
+    if (!eff) return null;
+    let cost;
+    if (eff.effect === 'posture') {
+        const to = eff.posture || f.posture;
+        if (!to) return { free: true, ok: false, enough: true, need: 'Pick a posture' };
+        cost = postureCost(st.rules, actor.posture?.name || '', to);
+    } else cost = stepCost(st.rules, eff);
+    const r = gate(st.rules, actor, cost);
+    const kinds = r.spent.length ? r.spent : [];
+    const spentLabel = r.never ? 'Not allowed' : economyOf(st.rules).legacy ? 'Action spent' : kinds.length ? `${kinds.map(k => k[0].toUpperCase() + k.slice(1)).join(' + ')} spent` : 'Not enough left';
+    return { cost, free: !!r.free, ok: r.ok, enough: r.ok && !r.why, why: r.why || '', spentLabel };
+}
+
+/** The action menu: each action with what it costs, and marked when the actor can't pay for it now. */
+function actionOption(st, actor, a) {
+    const id = typeof a === 'string' ? a : a.value;
+    if (id === FREEFORM) return a;
+    const eff = effectOf(st.rules, id);
+    if (!eff || eff.effect === 'posture') return { value: id, label: id };
+    const r = gate(st.rules, actor, stepCost(st.rules, eff));
+    return { value: id, label: r.why ? `${id} · ${r.never ? 'not allowed' : `no ${r.spent.join(' + ')} left`}` : id };
+}
+
+/** The actor's action resources this turn (the rules' economy kinds): what is left of each, spent ones marked. */
+function resourceBar(st, actor) {
+    const cap = capacity(st.rules, actor);
+    const left = leftOf(st.rules, actor);
+    const legacy = economyOf(st.rules).legacy;
+    const pills = Object.keys(cap).map(k => {
+        const n = Math.max(0, left[k]);
+        const out = n <= 0;
+        return `<span class="gc-res${out ? ' gc-res-spent' : ''}" title="${esc(`${n} of ${cap[k]} ${k} left this turn`)}">${icon(out ? 'circle-xmark' : 'circle-check')} <b>${esc(k)}</b> ${n}/${esc(cap[k])}${out ? ' · spent' : ''}</span>`;
+    }).join('');
+    const over = actor.overrideUse ? `<span class="gc-res gc-res-over">${icon('triangle-exclamation')} override on</span>` : '';
+    return `<div class="gc-resbar" aria-label="${esc(`${actor.id}'s actions this turn`)}"><span class="gc-muted gc-small">${legacy ? 'Actions' : 'Left this turn'}</span>${pills}${over}</div>`;
+}
+
+/** "Override resource": the player may go over the rules' economy, for this turn only. */
+function overrideBox(actor, g) {
+    return `
+      <label class="gc-override${actor.overrideUse ? ' gc-override-on' : ''}">
+        <input type="checkbox" data-override="${esc(actor.id)}"${actor.overrideUse ? ' checked' : ''}>
+        ${icon('triangle-exclamation')} <span><b>Override resource</b> · ${esc(actor.id)} has ${esc(g.why)}. Tick to do it anyway (this turn only).</span>
+      </label>`;
 }
 
 /** Let time pass while someone concentrates on a long cast (rules.skipTurnsMax). */

@@ -90,7 +90,7 @@ function card(st, c) {
         </div>
         <div class="gc-dk-hp"><div class="gc-hpbar"><div style="width:${pct}%"></div></div><span>${c.hp}/${c.maxHp}${c.maxFp > 0 ? ` · ${esc(c.fpName || 'FP')} ${c.fp}/${c.maxFp}` : ''}</span></div>
         <div class="gc-dk-info">${info}${chips ? ` <span class="gc-conds">${chips}</span>` : ''}</div>
-        <details class="gc-addcond gc-dk-addcond"><summary class="gc-muted gc-small">+ condition</summary>
+        <details class="gc-addcond gc-dk-addcond"><summary class="gc-cond-btn" role="button">${icon('plus')} Condition</summary>
           <div class="gc-unit-fields">
             <input class="text_pole gc-cond-name" data-cond="${id}" data-k="name" placeholder="name, e.g. Blinded" aria-label="Condition name">
             <select class="text_pole" data-cond="${id}" data-k="kind" aria-label="Kind">${options([{ value: 'debuff', label: 'penalty' }, { value: 'buff', label: 'bonus' }, { value: 'stun', label: 'stunned' }], 'debuff')}</select>
