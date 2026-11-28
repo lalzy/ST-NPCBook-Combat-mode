@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeRules } from '../src/core/rules.js';
+import { buildCombatant, assignIds } from '../src/engine/combatants.js';
+import { createCombat } from '../src/engine/state.js';
+import { startPlayerTurn } from '../src/engine/turns.js';
+import { CORE_RULES, CORE_EFFECTS } from '../src/core/core.js';
+import { CORE_D100, normalizePack } from '../../RollDice/src/system/packs.js';
+import { soldier } from './core-sim.mjs';
+import { playerView, normalizeForm, dirTurn } from '../src/ui/views/player.js';
+test('player form: Move +/− toggle resets on a new turn; no weapon picked = previous used', () => {
+  const rules = normalizeRules({ ...CORE_RULES, macros: CORE_EFFECTS }); const pack = normalizePack(CORE_D100);
+  const es = assignIds([{ name: 'ash', ch: soldier('ash'), side: 'player', controller: 'user', pos: 0 }, { name: 'bo', ch: soldier('bo'), side: 'enemy', controller: 'llm', pos: 3 }]);
+  const st = createCombat({ title: 'x', combatants: es.map(e => buildCombatant(e.ch, e, rules, pack)), rules, first: 'player', pack });
+  startPlayerTurn(st);
+  const h = playerView(st, { action: 'move' });
+  assert.match(h, /data-act="form-dir"[^>]*>\+</);
+  const h2 = playerView(st, { action: 'move', actor: 'ash', dir: '-', dirTurn: dirTurn(st, 'ash') });
+  assert.match(h2, /form-dir[^>]*>−</);
+  assert.equal(normalizeForm(st, { action: 'move', actor: 'ash', dir: '-', dirTurn: '0:ash' }).dir, '+');
+  assert.match(playerView(st, { action: 'attack' }), /previous used/);
+});

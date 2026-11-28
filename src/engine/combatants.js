@@ -144,6 +144,8 @@ function attackOption(r, dmg, rules) {
             ...(Array.isArray(r.ammo) ? r.ammo : []).filter(a => a && String(a.item || '').trim()).map(a => ({ resource: String(a.item).trim(), cost: Math.max(0, Number(a.per ?? 1) || 0), ammo: true })),
             ...(Array.isArray(r.costs) ? r.costs.map(x => ({ resource: String(x?.pool || x?.resource || '').trim(), cost: Math.max(0, Number(x?.per ?? x?.cost) || 0) }))
                 : Number(r.cost) > 0 ? [{ resource: String(r.resource || '').trim(), cost: Number(r.cost) }] : []),
+            // its own charges: one a use
+            ...(r.charges && String(r.charges.pool || '').trim() ? [{ resource: String(r.charges.pool).trim(), cost: 1 }] : []),
         ].filter(u => u.cost > 0);
         if (uses.length) w.uses = uses;
     }
@@ -295,6 +297,8 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         posture: startPosture(rules, opts.posture, ch.posture),
         ...sheet,
     };
+    // a temporary combatant (the temporary effect, on a summon's sheet): it is gone after that many rounds
+    if (homebrew.temporary > 0) { c.leavesIn = homebrew.temporary; c.leaveAs = homebrew.temporaryEnd || 'vanish'; }
     // rules.attrDefaults: a stat its sheet doesn't have (a creature without a sheet's Limb Health) is worked out here
     for (const [k, f] of Object.entries(rules?.attrDefaults || {})) {
         if (Object.keys(c.attrs || {}).some(x => x.toLowerCase() === k.toLowerCase())) continue;
@@ -378,6 +382,14 @@ export function itemPools(ch) {
         for (const a of Array.isArray(r.ammo) ? r.ammo : []) {
             const left = Math.max(0, Math.floor(Number(a?.left) || 0));
             add(a?.item, left, left, 'ammo');
+        }
+        // an item attack's own charges (a sheet attack block's [+] Uses / charges): one per use
+        if (!r.ability && r.charges && typeof r.charges === 'object' && String(r.charges.pool || '').trim()) {
+            const left = Math.max(0, Number(r.charges.left) || 0);
+            const max = Math.max(left, Number(r.charges.max) || 0);
+            if (!out.some(p => p.name.toLowerCase() === String(r.charges.pool).trim().toLowerCase())) {
+                out.push({ name: String(r.charges.pool).trim(), cur: left, max, start: left, kind: 'charges', item: String(r.item || '').trim(), attack: String(r.name || ''), recharge: String(r.charges.recharge || '') });
+            }
         }
         if (r.ability && r.charges && typeof r.charges === 'object') {
             const left = r.charges.left === null || r.charges.left === undefined || r.charges.left === '' ? null : Math.max(0, Number(r.charges.left) || 0);

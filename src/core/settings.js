@@ -29,7 +29,11 @@ export function settings() {
  */
 export function activeRules() {
     const r = fillRules(templateRules(settings().rulesTemplates, BUILT_INS));
-    const lib = Array.isArray(settings().effects) ? settings().effects : [];
+    // the effects library of this template (each template has its own; an older install's one list until it moves)
+    const s = settings();
+    const scoped = s.effectsBy?.[String(s.rulesTemplates?.active || 'builtin:core')]?.effects;
+    const lib = Array.isArray(scoped) ? scoped : Array.isArray(s.effects) ? s.effects : [];
+    delete r.effects; // the template's default effects: already in its library
     if (lib.length) r.macros = [...(Array.isArray(r.macros) ? r.macros : []), ...structuredClone(lib)];
     return r;
 }

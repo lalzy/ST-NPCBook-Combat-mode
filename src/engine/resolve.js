@@ -3,6 +3,7 @@
  * Work is a queue of tasks so an attack on a user-controlled combatant can pause for the
  * user's defense choice (st.pending) and resume afterwards.
  */
+import { endFight } from './scenario.js';
 import { DEFENSES } from '../core/constants.js';
 import { signed, norm } from '../core/text.js';
 import { rollDice, rollDie, sum } from './dice.js';
@@ -103,8 +104,10 @@ export function execStep(st, step, source) {
     const actor = byId(st, step.actor);
     if (!active(actor)) { log(st, `${step.actor}: can't act (${actor ? actor.status : 'unknown'}) · step skipped`); return; }
     if (isStunned(actor)) { log(st, `${actor.id} is stunned and loses this action · step skipped`); return; }
-    const eff = effectOf(st.rules, step.action);
+    let eff = effectOf(st.rules, step.action);
     if (!eff) { log(st, `${actor.id}: unknown action "${step.action}" · step skipped`); return; }
+    // a move with dir '-' (the move form's −): away from the target instead of toward it
+    if (eff.effect === 'move_toward' && step.dir === '-') eff = { ...eff, effect: 'move_away' };
     // what it costs (rules.economy: a main action, a move…; without it one action for attacks, abilities, skills and
     // maneuvers); extra actions come from {{extra-turn}} traits / items and haste effects. Reactions and chained steps
     // don't pay; changing posture pays what rules.postures says (changePosture).
@@ -196,6 +199,8 @@ export function execStep(st, step, source) {
                 if (!again.ok) { log(st, `${actor.id} has ${noneLeftText(st.rules, actor, cost)} to shoot ${w.name}`); return; }
                 paid = again.paid;
             }
+            // memory: an attack or ability named nowhere next time uses this one again
+            if (!eff.skill) { if (w.ability) actor.lastAbility = w.name; else actor.lastWeapon = w.name; }
             if (actor.charging && actor.charging.weapon !== w.name) { log(st, `${actor.id} stops casting ${actor.charging.weapon}`); actor.charging = null; }
             // the weapon itself keeps its shots; the ability as used now gets the rules' cost / cast-time and extra energy
             const raw = w;
@@ -329,8 +334,11 @@ export function execStep(st, step, source) {
             const near = nearestOpponent(st, actor);
             if (!near || dist(actor, near) >= st.rules.escapeDistance) {
                 actor.status = 'fled';
+                actor.ranAway = true;
                 log(st, `${actor.id} flees and escapes`);
                 fireAllyDown(st, actor);
+                // rules.fleeEndsFight: getting away ends the fight (flagged as ran away)
+                if (st.rules.fleeEndsFight) { st.ranAway = [...(st.ranAway || []), actor.id]; endFight(st, `${actor.id} ran away`); }
             } else {
                 log(st, `${actor.id} flees ${effMove(actor)} yd · ${dist(actor, near)} yd from ${near.id}`);
             }

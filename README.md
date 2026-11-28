@@ -10,7 +10,7 @@ A generic combat screen. Game systems are rule packs you write or import in Roll
 ## The turn loop
 
 1. **Start.** The chat LLM starts it: it is told to end its reply with the start tag (default `[COMBAT START]`) when a fight breaks out, and the setup opens at once, after NPC Book has added that reply's characters, with the scene's enemies already ticked. The wand menu's *Combat mode* button is the fallback to start (or resume) a fight yourself. Turn auto-start off in settings to get a clickable notice instead. In **Set up the fight**, every character sits in one of four lanes: **Your party** (you act), **Allies** (fight on your side, played by the LLM or by you), **Enemies** (the LLM plans for them) and **Bystanders** (present, not fighting; the LLM is told they're there). Each card shows where NPC Book, the Bestiary or the story LLM put it and why. Fix a wrong side with its switch or by dragging the card, and tick *Remember this side* to keep the fix for the next fight. Start distance, count, HP, FP, Move and DR are under *Stats*. The main chat locks.
-2. **Your turn.** Pick the actor and the action. Each action shows only its own fields (an attack: target and weapon; a move: yards; a posture change: the posture), and **[+]** adds the optional ones that are off by default (aim at, mod, an ability…). The rules pack's `actionForms` decides both. Then *Do it*. The engine rolls. The badges above the form show the action resources left this turn; once the one an action needs is spent, its button is greyed out and says so, unless you tick **Override resource** (this turn only). Foes respond with the **reactions the LLM pre-planned** (block if attacked, grapple if you retreat, flee if an ally falls…), with no LLM call mid-turn.
+2. **Your turn.** Pick the actor and the action. Each action shows only its own fields (an attack: target and weapon; a move: yards; a posture change: the posture), and **[+]** adds the optional ones that are off by default (aim at, mod, an ability…). The rules pack's `actionForms` decides both. Then *Do it*. The engine rolls. The badges above the form show the action resources left this turn; once the one an action needs is spent, its button is greyed out and says so, unless you tick **Override resource** (this turn only). Foes respond with the **reactions the LLM pre-planned** (block if attacked, grapple if you move away, flee if an ally falls…), with no LLM call mid-turn.
 3. **Next turn.** The engine sends the results to the LLM, which replies with a short **narration**, a **plan** for its side (ordered steps) and **reactions** for your next turn. Loose wording is fine: *"goblin#2 shoots at Bob with its bow, then moves closer"* becomes two steps.
 4. **Check the reply.** Every step and reaction is checked against the sheets. Wrong weapon, unknown combatant or impossible action gets flagged, with a one-click fix where possible. Edit, reorder or remove anything, or paste or edit the raw reply and re-read it.
 5. **Run plan.** Steps run in order. An attack on you pauses for your defense; the steps after it run whatever the result.
@@ -114,7 +114,7 @@ The extension ships **generic mechanics only**: turns, one-line range and moveme
   ],
   "aimBonus": 0, "retreatBonus": 0,
   "critSuccessMax": null, "critFailureMin": null,   // optional: replace the game system's critical totals
-  "minDamage": 0, "escapeDistance": 50,
+  "minDamage": 0, "escapeDistance": 50, "fleeEndsFight": false,
   "downAtHp": "0", "deathAtHp": "",
   "hpRolls": [],
   "initiative": { "mode": "side", "stat": "" },
@@ -124,7 +124,7 @@ The extension ships **generic mechanics only**: turns, one-line range and moveme
 
 `downAtHp` and `deathAtHp` are formulas: a combatant at or below the result is down / dead. They can use `{HPMAX}`, `{HP}`, `{FPMAX}`, `{FP}`, numbers, `+ - * /`, brackets and `floor ceil round abs min max`. Examples: `"-{HPMAX}"` (12 HP dies at -12), `"-{HPMAX} * 2"`, `"-2"`, `"floor(-{HPMAX} / 2)"`. An empty `deathAtHp` (`""`) means no death by HP. Your saved rules are never rewritten: only missing keys get a default. Older values (`deathHpMultiple`, or a number) are still read.
 
-Effects: `attack`, `skill`, `move_toward`, `move_away`, `aim`, `flee`, `surrender`, `none`. Reaction triggers are fixed: `if_attacked`, `if_retreats`, `if_approached`, `if_ally_down`, `if_hp_below <n>`.
+Actions come only from the rules' `actions` list (default: Weapon, Ability, Move, Flee, Surrender; see RULES.md → `actions`). Effects: `attack`, `ability`, `skill`, `maneuver`, `move_toward`, `move_away`, `aim`, `ready`, `flee`, `surrender`, `posture`, `wake`, `none`. Reaction triggers are fixed: `if_attacked`, `if_retreats`, `if_approached`, `if_ally_down`, `if_hp_below <n>`.
 
 ### Low-HP rolls (`hpRolls`)
 

@@ -2,7 +2,7 @@
  * Combat mode screen. Owns the open combat, renders it, and turns clicks into engine calls.
  * The main chat is locked while this is open; state is saved to the chat's metadata after every change.
  */
-import { heldBack } from './heldBack.js';
+import { heldBack, chargesBack } from './heldBack.js';
 import { MODULE } from '../core/constants.js';
 import { ctx, chatMeta } from '../core/context.js';
 import { settings } from '../core/settings.js';
@@ -15,7 +15,7 @@ import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePr
 import { askLlm } from '../llm/call.js';
 import { insertIntoInput, sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
-import { normalizeForm, stepFields, actionGate } from './views/player.js';
+import { normalizeForm, stepFields, actionGate, dirTurn } from './views/player.js';
 import { effectOf } from '../engine/lookup.js';
 import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised } from '../engine/narrative.js';
 import { attrName, attrRoll } from '../engine/effects.js';
@@ -372,8 +372,13 @@ async function onClick(e) {
             // only what this action's form shows goes into the step (rules.actionForms: a move has no weapon unless added)
             const show = stepFields(st, f);
             const has = (x) => show.has(x);
-            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') ? f.target || null : null, weapon: has('weapon') ? f.weapon || null : null, yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}) }));
+            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') ? f.target || null : null, weapon: has('weapon') ? f.weapon || null : null, yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}), ...(has('yards') && f.dir === '-' ? { dir: '-' } : {}) }));
             return;
+        }
+        case 'form-dir': {
+            const f = normalizeForm(st, ui.form);
+            ui.form = { ...f, dir: f.dir === '-' ? '+' : '-', dirTurn: dirTurn(st, f.actor) };
+            return render();
         }
         case 'form-add': {
             const f = normalizeForm(st, ui.form);
@@ -588,6 +593,8 @@ async function endCombat() {
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
     // what each character holds now goes back to its sheet's Equipment tab
     heldBack(st);
+    // charges an item's attack used up are stored on the item (they carry past the fight)
+    chargesBack(st);
     // the dead leave NPC Book's scene when this summary is sent (see deaths.js); without a summary nobody does
     if (result === c.POPUP_RESULT.AFFIRMATIVE) holdDeaths(st.combatants); else dropDeaths();
     closeArena({ save: false });

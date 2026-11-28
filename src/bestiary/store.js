@@ -7,11 +7,22 @@ import { settings, saveSettings } from '../core/settings.js';
 /** All Bestiary cards ({ [id]: card }), live. */
 export function bestiary() {
     const s = settings();
-    if (!s.bestiary || typeof s.bestiary !== 'object' || Array.isArray(s.bestiary)) s.bestiary = {};
-    return s.bestiary;
+    // each rules template has its own Bestiary; an older install's one Bestiary goes to the template in use
+    if (!s.bestiaryBy || typeof s.bestiaryBy !== 'object' || Array.isArray(s.bestiaryBy)) s.bestiaryBy = {};
+    const id = String(s.rulesTemplates?.active || 'builtin:core');
+    if (!s.bestiaryBy[id] || typeof s.bestiaryBy[id] !== 'object' || Array.isArray(s.bestiaryBy[id])) s.bestiaryBy[id] = {};
+    if (s.bestiary && typeof s.bestiary === 'object' && !Array.isArray(s.bestiary)) {
+        Object.assign(s.bestiaryBy[id], s.bestiary);
+        delete s.bestiary;
+    }
+    return s.bestiaryBy[id];
 }
 
-export const getCard = (id) => bestiary()[String(id ?? '')] ?? null;
+/** Every template's Bestiary together (a card in a scene keeps working when another template is picked). */
+const allCards = () => { bestiary(); return Object.assign({}, ...Object.values(settings().bestiaryBy || {})); };
+
+/** A card by id: the template in use first, else any template's (a scene may hold one from another template). */
+export const getCard = (id) => bestiary()[String(id ?? '')] ?? allCards()[String(id ?? '')] ?? null;
 
 /** Store a card under its id (marks it as an enemy) and save. */
 export function putCard(card) {
@@ -23,7 +34,7 @@ export function putCard(card) {
 }
 
 export function removeCard(id) {
-    delete bestiary()[String(id ?? '')];
+    for (const b of [bestiary(), ...Object.values(settings().bestiaryBy || {})]) delete b[String(id ?? '')];
     saveSettings();
 }
 
@@ -36,7 +47,7 @@ const api = () => window.NPCBook || null;
 export function idTaken(id) {
     const key = String(id ?? '');
     if (!key) return false;
-    if (bestiary()[key]) return true;
+    if (allCards()[key]) return true;
     const a = api();
     if (a?.isIdTaken) return a.isIdTaken(key);
     return !!a?.getLibrary?.()?.[key];

@@ -82,5 +82,34 @@ test('core effects: added once; a library seeded by an older version gets only t
     assert.equal(getEffect('heal').text, 'mine', 'a same-named effect of the user stays theirs');
     assert.equal(added, CORE_EFFECTS.length - 20 - 1);
     assert.equal(seedCoreEffects(), 0, 'only once');
-    assert.equal(es[MODULE].coreEffectsSeen.length, CORE_EFFECTS.length);
+    assert.equal(es[MODULE].effectsBy['builtin:core'].coreSeen.length, CORE_EFFECTS.length);
+    assert.ok(!('effects' in es[MODULE]), 'the older single library moved to the template in use');
+});
+
+test('each rules template has its own effects library: the Core rules bring the core effects, another template its own', async () => {
+    const { seedCoreEffects } = await import('../src/effects/library.js');
+    const es = withSettings({ rulesTemplates: { active: 'scifi', items: { scifi: { name: 'Sci-fi', rules: { name: 'Sci-fi', effects: [{ name: 'emp', text: 'shorts out machines' }] } } } } });
+    seedCoreEffects();
+    putEffect({ name: 'laser-burn', text: 'mine' });
+    assert.deepEqual(effectList().map(d => d.name).sort(), ['emp', 'laser-burn']);
+    es[MODULE].rulesTemplates.active = 'builtin:core';
+    seedCoreEffects();
+    const core = effectList().map(d => d.name);
+    assert.ok(core.includes('block') && !core.includes('emp') && !core.includes('laser-burn'));
+    assert.ok(!activeRules().macros.some(m => m.name === 'emp'));
+    es[MODULE].rulesTemplates.active = 'scifi';
+    assert.ok(effectList().some(d => d.name === 'laser-burn'), 'your own effect stays with its template');
+});
+
+test('each rules template has its own Bestiary; an older single Bestiary moves to the one in use; cards in a scene still resolve', async () => {
+    const { bestiary, getCard, putCard } = await import('../src/bestiary/store.js');
+    const es = withSettings({ rulesTemplates: { active: 'fantasy', items: {} }, bestiary: { goblin: { id: 'goblin', name: 'Goblin' } } });
+    assert.deepEqual(Object.keys(bestiary()), ['goblin']);
+    assert.ok(!('bestiary' in es[MODULE]));
+    es[MODULE].rulesTemplates.active = 'scifi';
+    putCard({ id: 'droid', name: 'Droid' });
+    assert.deepEqual(Object.keys(bestiary()), ['droid']);
+    assert.equal(getCard('goblin').name, 'Goblin', 'a card of another template still resolves by id');
+    es[MODULE].rulesTemplates.active = 'fantasy';
+    assert.deepEqual(Object.keys(bestiary()), ['goblin']);
 });

@@ -1,5 +1,6 @@
 // The test report's items (A1–A13, B2–B7) and choices (B1). Earlier header: reactions and home-brew callbacks at every stage, condition forms, concentration, countdowns, summons, auto-hit
 // conditions and armor on damage tracks. Every behavior here comes from rule data in the test, none from the engine.
+import { withOldActions } from './fixtures/old-actions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../src/core/rules.js';
@@ -36,7 +37,7 @@ const foe = (over = {}) => ({
 });
 
 function fight(rules = {}, { a = hero(), b = foe(), pack = D20, countdowns = [], gap = 1 } = {}) {
-    const r = normalizeRules(rules);
+    const r = normalizeRules(withOldActions(rules));
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },
         { name: b.name, ch: b, side: 'enemy', controller: 'llm', pos: gap },

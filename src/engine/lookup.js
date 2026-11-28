@@ -1,4 +1,4 @@
-import { BUILTIN_ACTIONS, DEFENSES } from '../core/constants.js';
+import { DEFENSES } from '../core/constants.js';
 import { norm } from '../core/text.js';
 import { inReach, dist, nearestOpponent } from './geometry.js';
 import { fxOf, aimOf, canDefend } from './effects.js';
@@ -8,18 +8,25 @@ import { evalFormula, formulaVars } from '../core/formula.js';
 import { posturesOn } from './posture.js';
 import { attackKeywords } from './homebrew.js';
 
-/** Effect for an action id: built-in first, then the rules pack. */
+/** Effect for an action id: from the rules' actions (the posture action when the rules have postures). null = no such action. */
 export function effectOf(rules, id) {
-    if (BUILTIN_ACTIONS[id]) return { effect: BUILTIN_ACTIONS[id].effect, skill: '' };
-    // changing posture (rules.postures): the posture is named in the step
-    if (id === POSTURE_ACTION && posturesOn(rules) && !(rules.actions || []).some(x => x.id === id)) return { effect: 'posture', skill: '', posture: '' };
     const a = (rules.actions || []).find(x => x.id === id);
-    return a ? { ...a, effect: a.effect, skill: a.skill } : null;
+    if (a) return { ...a, effect: a.effect, skill: a.skill };
+    // changing posture (rules.postures): the posture is named in the step
+    if (id === POSTURE_ACTION && posturesOn(rules)) return { effect: 'posture', skill: '', posture: '' };
+    return null;
 }
 
+/** Every action id a fight offers: the rules' actions (and the posture action when the rules have postures). */
 export function allActionIds(rules) {
-    const own = (rules.actions || []).map(a => a.id).filter(id => !BUILTIN_ACTIONS[id]);
-    return [...Object.keys(BUILTIN_ACTIONS), ...(posturesOn(rules) && !own.includes(POSTURE_ACTION) ? [POSTURE_ACTION] : []), ...own];
+    const own = (rules.actions || []).map(a => a.id);
+    return [...own, ...(posturesOn(rules) && !own.includes(POSTURE_ACTION) ? [POSTURE_ACTION] : [])];
+}
+
+/** What the action menu calls an action: its rules label, else its id. */
+export function actionLabel(rules, id) {
+    const a = (rules.actions || []).find(x => x.id === id);
+    return a?.label || (id === POSTURE_ACTION ? 'Posture' : id);
 }
 
 /** The action id for changing posture (only there when the rules have postures). */
@@ -208,22 +215,28 @@ export function actionsOf(c) {
 }
 
 /**
- * Weapon to use when none was named: one that reaches the target, preferring the best skill.
- * Free options (weapons, no-cost abilities) come before ones that cost FP; unaffordable ones last.
+ * Weapon to use when none was named: memory, the one this combatant used last (lastWeapon). With none used yet,
+ * the first one in hand, else the first weapon on its sheet. No weighing of reach or skill. Only a combatant with
+ * no weapons at all falls back to a harmful ability.
  */
 export function pickWeapon(c, t) {
-    const best = (list) => list.reduce((b, w) => (!b || w.skill > b.skill ? w : b), null);
+    const weapons = c.weapons.filter(w => !w.ability && fxOf(w) === 'damage');
+    const mem = c.lastWeapon ? weapons.find(w => w.name === c.lastWeapon) : null;
+    if (mem) return mem;
+    const held = weapons.find(w => (c.held || []).some(h => sameWeapon(h, w.name) || (!!w.item && norm(h) === norm(w.item))));
+    if (held || weapons.length) return held || weapons[0];
     const harmful = c.weapons.filter(w => fxOf(w) === 'damage' && aimOf(w) !== 'ally' && aimOf(w) !== 'self');
-    const usable = t ? harmful.filter(w => inReach(c, w, t)) : [];
-    const pool = usable.length ? usable : harmful;
-    return best(pool.filter(w => !costsOf(w).length)) || best(pool.filter(w => canAfford(c, w))) || best(pool);
+    return harmful.find(w => canAfford(c, w)) || harmful[0] || null;
 }
 
 /**
- * Ability to use when "cast" names none: an affordable one that fits the target
+ * Ability to use when "cast" names none: the one used last (lastAbility), else an affordable one that fits the target
  * (harmful on a reachable opponent first, else a helpful one on self), falling back to a weapon.
  */
 export function pickAbility(st, c, t) {
+    // memory first: the ability this combatant used last, while it can still pay for it
+    const mem = c.lastAbility ? c.weapons.find(w => w.ability && w.name === c.lastAbility && canAfford(c, w)) : null;
+    if (mem) return mem;
     const abil = c.weapons.filter(w => w.ability && canAfford(c, w));
     const best = (list) => list.reduce((b, w) => (!b || w.skill > b.skill ? w : b), null);
     const opp = t && t.side !== c.side ? t : nearestOpponent(st, c);

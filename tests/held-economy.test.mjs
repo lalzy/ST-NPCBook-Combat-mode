@@ -1,5 +1,6 @@
 // Held equipment (primary hand / off-hand), quick draw and the rule-defined action economy, with the generic rules.
 // Only how rule data is read: every name and number here is made up, except the shipped generic ruleset.
+import { withOldActions } from './fixtures/old-actions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../src/core/rules.js';
@@ -48,7 +49,7 @@ const brute = () => ({
 });
 
 function fight(rules, { a = fighter(), opts = {} } = {}) {
-    const r = normalizeRules(rules);
+    const r = normalizeRules(withOldActions(rules));
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'llm', pos: 0, ...opts },
         { name: 'Brute', ch: brute(), side: 'enemy', controller: 'llm', pos: 1 },

@@ -171,7 +171,7 @@ test('traits: bloodless never bleeds; berserk fixes on whoever starts bleeding a
     // it goes for cy, whoever the step names; it can't get away
     forceDice(99); swing(st); clearForcedDice();
     assert.ok(st.turnLog.some(l => /ash is Berserk: goes for cy instead of bo/.test(l)), st.turnLog.join('\n'));
-    execStep(st, { actor: 'ash', action: 'retreat' }, 'player');
+    execStep(st, { actor: 'ash', action: 'flee' }, 'player');
     assert.ok(st.turnLog.some(l => /can't get away from cy/.test(l)));
     // a second bleeder doesn't move it
     putCondition(st, null, by(st, 'ash'), 'Bleeding 1');
@@ -219,4 +219,19 @@ test('hits direct: rolled, but no Defense and no defense reactions', () => {
     assert.equal(by(st, 'bo').hp, 7, st.turnLog.join('\n'));
     assert.match(st.turnLog.join('\n'), /hits direct/);
     assert.doesNotMatch(st.turnLog.join('\n'), /block/i);
+});
+
+test('actions come only from the rules: Weapon and Ability labels; no aim, ready, hold or retreat', async () => {
+    const { allActionIds, actionLabel, effectOf } = await import('../src/engine/lookup.js');
+    const r = normalizeRules(CORE_RULES);
+    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'wake', 'posture']);
+    assert.equal(actionLabel(r, 'attack'), 'Weapon');
+    assert.equal(actionLabel(r, 'cast'), 'Ability');
+    for (const id of ['aim', 'ready', 'hold', 'retreat']) assert.equal(effectOf(r, id), null, id);
+    // a rules template's own list is the whole list
+    const own = normalizeRules({ actionsComplete: true, actions: [{ id: 'strike', label: 'Strike', effect: 'attack' }] });
+    assert.deepEqual(allActionIds(own), ['strike']);
+    // one saved before actions were rules-only (its own extras only): the standard actions come first
+    const old = normalizeRules({ actions: [{ id: 'feint', effect: 'maneuver' }] });
+    assert.deepEqual(allActionIds(old), ['attack', 'cast', 'move', 'flee', 'surrender', 'feint']);
 });

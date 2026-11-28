@@ -6,7 +6,7 @@
  * Nothing here checks the sheets; validate.js does that.
  */
 import { locationIn } from '../engine/locations.js';
-import { BUILTIN_ACTIONS, TRIGGERS } from '../core/constants.js';
+import { TRIGGERS } from '../core/constants.js';
 import { rx } from '../core/text.js';
 import { findWeapon, effectOf, POSTURE_ACTION } from '../engine/lookup.js';
 import { posturesOn } from '../engine/posture.js';
@@ -31,7 +31,6 @@ function weaponNames(st) {
 function actionVocab(rules) {
     const list = [];
     for (const a of rules.actions || []) list.push({ id: a.id, words: [a.id, a.id.replace(/_/g, ' '), ...a.aliases] });
-    for (const [id, a] of Object.entries(BUILTIN_ACTIONS)) list.push({ id, words: [id, ...a.aliases] });
     // postures (rules.postures): each posture's words ("crouch", "get up"…) are a posture change to it
     if (posturesOn(rules)) {
         const own = (rules.actions || []).some(a => a.id === POSTURE_ACTION);
@@ -107,7 +106,7 @@ function actionsOutsideNames(lc, acts, env) {
     if (!spans.length) return acts;
     const inside = (h) => spans.some(s => h.index >= s.index && h.index + h.len <= s.end && h.len < s.end - s.index);
     const kept = acts.filter(h => !inside(h));
-    if (kept.length || !acts.length) return kept;
+    if (kept.length) return kept;
     const s = spans[0];
     return [{ id: s.ability ? 'cast' : 'attack', index: s.index, len: 0 }];
 }
@@ -392,7 +391,7 @@ export function parseReply(text, st) {
         llmSide,
         defaultActor: llmSide.length === 1 ? llmSide[0].id : null,
         prefixActor: null,
-        effect: (id) => (BUILTIN_ACTIONS[id]?.effect || effectOf(st.rules, id)?.effect || null),
+        effect: (id) => (effectOf(st.rules, id)?.effect || null),
         postures: st.rules.postures?.list || [],
     };
     const out = { narration: '', steps: [], reactions: [], unparsed: [], raw, next: st.next };

@@ -12,7 +12,10 @@
 //   Bleeding X: X Health a turn until First Aid (the first-aid effect) stops it.
 //   Fatigue goes up as you pay for things (shown counting up: countUp); past the max (over-exerting) you pass
 //   out. An ally next to you (1 yard) wakes you with a primary action; a hit wakes you at -20. You wake fully tired.
+//   Flee: at 30 yards from every enemy you get away, and the fight ends (ran away).
 //   Reactions (core effects, asked in a pop-up): block (shield), parry, dodge, counter-spell. A critical can't be stopped.
+
+import { STANDARD_ACTIONS } from './constants.js';
 
 // Limb Health: the sheet's (Health / 3, changed by traits such as Undead), else worked out the same way (attrDefaults)
 const LIMB = '{A_LIMBHEALTH}';
@@ -49,8 +52,11 @@ export const CORE_RULES = {
         },
         uses: { minor: ['primary'] },
     },
+    // the whole action list (nothing is built in): Weapon, Ability, Move, Flee, Surrender, Wake
+    actionsComplete: true,
     actions: [
-        { id: 'wake', effect: 'wake', aliases: ['wake', 'wakes', 'rouse', 'shake awake', 'revive'] },
+        ...STANDARD_ACTIONS.map(a => ({ ...a, aliases: [...a.aliases] })),
+        { id: 'wake', label: 'Wake', effect: 'wake', aliases: ['wake', 'wakes', 'rouse', 'shake awake', 'revive'] },
     ],
     hitLocations: {
         random: '',
@@ -105,22 +111,21 @@ export const CORE_RULES = {
     ],
     reactions: { stages: ['hit', 'cast'], ask: true, list: [] },
     actionForms: {
-        attack: { fields: ['target', 'weapon'], optional: ['location', 'mod'] },
-        ability: { fields: ['target', 'weapon'], optional: ['location', 'mod'] },
+        attack: { fields: ['target', 'weapon'], optional: ['location', 'mod'], labels: { weapon: 'Weapon' } },
+        ability: { fields: ['target', 'weapon'], optional: ['location', 'mod'], labels: { weapon: 'Ability' } },
         skill: { fields: ['target', 'weapon'], optional: ['mod'] },
         maneuver: { fields: ['target', 'weapon'], optional: ['mod'] },
         move_toward: { fields: ['yards'], optional: [] },
-        move_away: { fields: ['yards'], optional: [] },
         posture: { fields: ['posture'], optional: [] },
-        aim: { fields: ['target', 'weapon'], optional: ['location'] },
-        ready: { fields: ['weapon'], optional: [] },
         wake: { fields: ['target'], optional: [] },
         flee: { fields: [], optional: [] },
         surrender: { fields: [], optional: [] },
         none: { fields: [], optional: [] },
     },
     held: { weapons: 2, hands: 2, free: ['unarmed', 'punch', 'kick'], offHand: '' },
-    escapeDistance: 50,
+    // flee: 30 yards from every enemy gets away, and that ends the fight (ran away)
+    escapeDistance: 30,
+    fleeEndsFight: true,
     defaultRangedRange: 30,
     defaultMove: 5,
     defaultHp: 10,
@@ -221,8 +226,9 @@ export const CORE_EFFECTS = [
     { name: 'revive', text: 'wakes someone who is down (passed out, or hurt but above 0 Health)', revive: true },
     { name: 'dispel', text: 'ends every magic effect on the one it is used on', ends: MAGIC },
     { name: 'cleanse', text: 'ends every harmful condition on the one it is used on (not a severed limb)', ends: HARMFUL },
-    { name: 'summon', params: ['what', 'count'], defaults: { count: '1' }, text: 'brings in {count} {what} (from the Bestiary) on the user\'s side',
-        on: [{ name: 'Summon', at: 'cast', who: 'self', effect: { summon: { name: '{what}', count: '{COUNT}' } } }] },
+    { name: 'summon', params: ['what', 'count', 'turns'], defaults: { count: '1', turns: '0' }, text: 'brings in {count} {what} (from the Bestiary) on the user\'s side, for {turns} rounds (0: until the fight ends or its own temporary runs out)',
+        on: [{ name: 'Summon', at: 'cast', who: 'self', effect: { summon: { name: '{what}', count: '{COUNT}', turns: '{TURNS}' } } }] },
+    { name: 'temporary', params: ['turns', 'end'], defaults: { turns: '3', end: 'vanish' }, text: 'exists for {turns} rounds, then is gone ({end}: vanish = desummoned, die = dies)', temporary: '{TURNS}', temporaryEnd: '{end}' },
     { name: 'teleport', params: ['yd'], defaults: { yd: '10' }, text: 'the user moves {yd} yards away from its nearest enemy', blink: '{YD}' },
     // ── traits (always on) ──
     { name: 'resist', params: ['type', 'mult'], defaults: { mult: '0.5' }, text: 'takes x{mult} from {type}', damageTaken: [{ match: '{type}', mult: '{MULT}' }] },
@@ -243,3 +249,6 @@ export const CORE_EFFECTS = [
     { name: 'tourniquet', text: 'stops the bleeding of one severed limb', ends: ['Severed limb'], endsMax: 1 },
     { name: 'cure', params: ['what'], text: 'ends {what} on the one it is used on', ends: ['{what}'] },
 ];
+
+// the Core rules bring the core effects: they go in this template's effects library (each template has its own)
+CORE_RULES.effects = CORE_EFFECTS;

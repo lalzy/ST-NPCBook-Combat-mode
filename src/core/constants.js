@@ -8,20 +8,19 @@ export const SHEET_ID = 'NPC_Book_character_sheet';
 export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'posture', 'wake', 'none'];
 
 /**
- * Generic actions shipped with the extension. Plain words, no book data.
+ * The standard actions: rule data, not engine data. The built-in templates list them in their `actions`; a template
+ * saved before actions were rules-only (no `actionsComplete`) gets these in front of its own. Every action in a fight
+ * comes from the rules' `actions` (plus the posture action when the rules have postures): none is built into the engine.
  * Aliases are matched as word prefixes ("shoot" matches "shoots"), so loose LLM wording still maps.
+ *   attack (Weapon): an inventory weapon, in hand · cast (Ability): one of its abilities
  */
-export const BUILTIN_ACTIONS = {
-    attack: { effect: 'attack', aliases: ['attack', 'strike', 'hit', 'stab', 'slash', 'swing', 'shoot', 'fire at', 'loose', 'lunge', 'thrust', 'smash', 'bash', 'punch', 'kick', 'bite', 'claw', 'throw', 'blast', 'zap', 'unleash', 'hurl', 'breathe'] },
-    cast: { effect: 'ability', aliases: ['cast', 'concentrate', 'keep casting', 'invoke', 'channel', 'conjure', 'heal', 'bless', 'curse', 'pray', 'chant', 'stun', 'daze', 'disarm', 'empower', 'weaken'] },
-    move: { effect: 'move_toward', aliases: ['move', 'advance', 'approach', 'close in', 'closer', 'charge', 'rush', 'run at', 'run toward', 'step toward', 'walk toward'] },
-    retreat: { effect: 'move_away', aliases: ['retreat', 'back off', 'back away', 'fall back', 'withdraw', 'step back', 'move away'] },
-    aim: { effect: 'aim', aliases: ['aim', 'take aim', 'draw a bead'] },
-    ready: { effect: 'ready', aliases: ['ready', 'reload', 'nock', 'draw', 'prepare'] },
-    hold: { effect: 'none', aliases: ['hold', 'wait', 'stand ground', 'stands ground', 'do nothing', 'watch'] },
-    flee: { effect: 'flee', aliases: ['flee', 'run away', 'escape', 'bolt'] },
-    surrender: { effect: 'surrender', aliases: ['surrender', 'yield', 'give up', 'drops its weapon'] },
-};
+export const STANDARD_ACTIONS = [
+    { id: 'attack', label: 'Weapon', effect: 'attack', aliases: ['attack', 'strike', 'hit', 'stab', 'slash', 'swing', 'shoot', 'fire at', 'loose', 'lunge', 'thrust', 'smash', 'bash', 'punch', 'kick', 'bite', 'claw', 'throw'] },
+    { id: 'cast', label: 'Ability', effect: 'ability', aliases: ['cast', 'ability', 'concentrate', 'keep casting', 'invoke', 'channel', 'conjure', 'heal', 'bless', 'curse', 'pray', 'chant', 'blast', 'zap', 'unleash', 'hurl', 'breathe'] },
+    { id: 'move', label: 'Move', effect: 'move_toward', aliases: ['move', 'advance', 'approach', 'close in', 'closer', 'charge', 'rush', 'run at', 'run toward', 'step toward', 'walk toward'] },
+    { id: 'flee', label: 'Flee', effect: 'flee', aliases: ['flee', 'run away', 'escape', 'bolt', 'retreat', 'withdraw'] },
+    { id: 'surrender', label: 'Surrender', effect: 'surrender', aliases: ['surrender', 'yield', 'give up'] },
+];
 
 /** Defense words a reaction may name. The engine maps them to the defender's sheet entries. */
 export const DEFENSES = ['block', 'parry', 'dodge', 'none'];
@@ -44,7 +43,8 @@ export const DEFAULT_RULES = {
     //   target: { same keys }  on the target · contest: { stat: 'weapon' | name, vs: 'weapon' | 'defense' | name }  a quick
     //   contest first ({MARGIN} = how much it won by) · then: 'attack' (attack as part of it) · turns: 0 = until its next turn
     //   starts, n = through n of its own turns (target effects count the doer's turns)
-    actions: [],
+    actions: STANDARD_ACTIONS.map(a => ({ ...a, aliases: [...a.aliases] })),
+    actionsComplete: true, // `actions` is the whole list (a template without this gets STANDARD_ACTIONS in front of its own)
     aimBonus: 0,
     retreatBonus: 0,          // a number for every defense, or per defense: { "dodge": 3, "parry": 1, "block": 1, "default": 0 }
     critSuccessMax: null,     // optional: a dice total at or below this is a critical success (replaces the game system's; null = use the system's).
@@ -110,6 +110,7 @@ export const DEFAULT_RULES = {
     // Long casts: the turns a "skip turns" may move on at most at once (0 = no skipping)
     skipTurnsMax: 0,
     escapeDistance: 50,       // flee succeeds once this far from every opponent
+    fleeEndsFight: false,     // true: a combatant getting away ends the fight (ran away)
     defaultRangedRange: 100,
     defaultMove: 5,
     defaultHp: 10,
@@ -143,11 +144,9 @@ export const DEFAULT_SETTINGS = {
     rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (None) is the default
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
-    bestiary: {},              // { [id]: enemy card } (same shape as an NPC Book card)
+    bestiaryBy: {},            // { [rules template id]: { [id]: enemy card } }: each template has its own Bestiary (an older `bestiary` moves into the one in use)
     sideMemory: {},            // { [character key or name]: 'party'|'ally'|'enemy'|'neutral' } sides you fixed in the fight setup
-    effects: [],               // the effects library: [effect definition] (src/effects/library.js); abilities and items pick from it
+    effectsBy: {},             // { [rules template id]: { effects: [definition], coreSeen: [names] } }: each template's effects library (src/effects/library.js)
     effectsMigrated: false,    // effects once written into rules templates (macros) were moved into the library
-    coreEffectsSeeded: false,  // the core effects (src/core/core.js) were added to the library
-    coreEffectsSeen: [],       // names of the core effects already offered to the library (new ones are added once)
     debug: false,              // show LLM debug panels (request, raw reply, errors, parse) in the combat screen
 };

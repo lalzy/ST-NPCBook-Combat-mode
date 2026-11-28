@@ -9,7 +9,8 @@ import { settings, saveSettings } from '../core/settings.js';
 import { normalizeMacroDef, normalizeMacroDefs } from '../engine/homebrew.js';
 import { ctx } from '../core/context.js';
 import { SHEET_ID } from '../core/constants.js';
-import { CORE_EFFECTS } from '../core/core.js';
+import { templateRules } from '../ui/rulesTemplates.js';
+import { BUILT_INS } from '../core/builtins.js';
 
 export const EFFECTS_EVENT = 'combatmode:effects';
 const FORMAT = 'combat-mode-effects';
@@ -17,11 +18,35 @@ const FORMAT = 'combat-mode-effects';
 const str = (v) => String(v ?? '').trim();
 const copy = (o) => JSON.parse(JSON.stringify(o ?? null));
 
-/** The stored list (live): [definition as written]. */
-function store() {
+/**
+ * Each rules template has its own effects library: settings.effectsBy[template id] = { effects: [...], coreSeen: [names] }.
+ * An older install's one library (settings.effects) goes to the template in use when this version starts.
+ */
+export const effectsScopeId = () => String(settings().rulesTemplates?.active || 'builtin:core');
+function scope() {
     const s = settings();
-    if (!Array.isArray(s.effects)) s.effects = [];
-    return s.effects;
+    if (!s.effectsBy || typeof s.effectsBy !== 'object' || Array.isArray(s.effectsBy)) s.effectsBy = {};
+    const id = effectsScopeId();
+    if (!s.effectsBy[id] || typeof s.effectsBy[id] !== 'object') s.effectsBy[id] = {};
+    const sc = s.effectsBy[id];
+    if (Array.isArray(s.effects)) {
+        if (!Array.isArray(sc.effects) || !sc.effects.length) sc.effects = s.effects;
+        if (!sc.coreSeen) sc.coreSeen = Array.isArray(s.coreEffectsSeen) && s.coreEffectsSeen.length ? s.coreEffectsSeen : s.coreEffectsSeeded ? [...FIRST_CORE] : [];
+        delete s.effects; delete s.coreEffectsSeen; delete s.coreEffectsSeeded;
+    }
+    if (!Array.isArray(sc.effects)) sc.effects = [];
+    return sc;
+}
+
+/** The stored list of the template in use (live): [definition as written]. */
+function store() {
+    return scope().effects;
+}
+
+/** The effects the template in use brings (its rules' `effects`; the Core rules: the core effects). */
+function templateEffects() {
+    const r = templateRules(settings().rulesTemplates, BUILT_INS);
+    return Array.isArray(r?.effects) ? r.effects.filter(d => d && str(d.name)) : [];
 }
 
 /** Every effect as written (copies), sorted by name. */
@@ -159,13 +184,19 @@ const FIRST_CORE = ['block', 'parry', 'dodge', 'counter-spell', 'blast', 'bleed'
  * the user deleted isn't brought back). Same-named effects of the user's are kept. restore: every core effect again, as shipped.
  */
 export function seedCoreEffects(restore = false) {
-    const s = settings();
-    const seen = new Set(Array.isArray(s.coreEffectsSeen) && s.coreEffectsSeen.length ? s.coreEffectsSeen : s.coreEffectsSeeded ? FIRST_CORE : []);
-    const todo = restore ? CORE_EFFECTS : CORE_EFFECTS.filter(d => !seen.has(d.name));
-    s.coreEffectsSeeded = true;
-    s.coreEffectsSeen = [...new Set([...seen, ...CORE_EFFECTS.map(d => d.name)])];
-    if (!todo.length) return 0;
+    const sc = scope();
+    const defaults = templateEffects();
+    const seen = new Set(Array.isArray(sc.coreSeen) ? sc.coreSeen : []);
+    const todo = restore ? defaults : defaults.filter(d => !seen.has(d.name));
+    sc.coreSeen = [...new Set([...seen, ...defaults.map(d => d.name)])];
+    if (!todo.length) { saveSettings(); return 0; }
     return importEffects(copy(todo), restore ? 'merge' : 'keep').added;
+}
+
+/** Another rules template was picked: its own effects library (its defaults put in once), and the sheet is told. */
+export function effectsScopeChanged() {
+    seedCoreEffects();
+    changed();
 }
 
 /** window.CombatMode.effects: what other extensions (the character sheet) read. */

@@ -16,3 +16,24 @@ export function heldBack(st) {
     }
     return n;
 }
+
+/**
+ * Charges an item's attack used up in the fight go back to the sheet (window.NPCBookSheet.setAttackCharges): they
+ * are stored on the item and carry past the fight. Charges that recharge after combat are not written back (each
+ * fight starts with all of them). Returns how many were written.
+ */
+export function chargesBack(st) {
+    const api = window.NPCBookSheet;
+    if (!api?.setAttackCharges) return 0;
+    const done = new Set();
+    let n = 0;
+    for (const c of st.combatants || []) {
+        if (!c.npcId || done.has(c.npcId)) continue;
+        done.add(c.npcId);
+        for (const p of [...(c.pools || [])]) {
+            if (p.kind !== 'charges' || !p.attack || p.recharge === 'after-combat' || !(p.max > 0) || p.cur >= p.start) continue;
+            try { if (api.setAttackCharges(c.npcId, p.item, p.attack, p.cur)) n++; } catch (e) { console.warn('[Combat Mode] could not update charges', e); }
+        }
+    }
+    return n;
+}

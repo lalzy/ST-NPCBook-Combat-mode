@@ -1,5 +1,4 @@
 import { esc } from '../../core/text.js';
-import { BUILTIN_ACTIONS } from '../../core/constants.js';
 import { options, button, icon } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
 import { opponents, allies, nearestOpponent } from '../../engine/geometry.js';
@@ -9,7 +8,7 @@ import { INTENTS, EFFECTS, attrRoles, MODES, SIZES, DAMAGE_TYPES, rollOptions, c
 import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
-import { actionsOf, pool, isReady, allActionIds, effectOf } from '../../engine/lookup.js';
+import { actionsOf, pool, isReady, allActionIds, effectOf, actionLabel } from '../../engine/lookup.js';
 import { postureChoices, postureText, costText, postureCost } from '../../engine/posture.js';
 import { formOf, shownFields, fieldLabel } from '../../engine/forms.js';
 import { economyOf, leftOf, costWords, stepCost, capacity, gate } from '../../engine/economy.js';
@@ -21,15 +20,27 @@ export const FREEFORM = 'freeform';
 /** Fill in sensible defaults for the action form. */
 export function normalizeForm(st, form) {
     const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok' && inTurn(st, c));
-    const f = { action: 'attack', weapon: '', yards: '', mod: 0, ...form };
+    const ids = allActionIds(st.rules);
+    const f = { action: ids.includes('attack') ? 'attack' : ids[0] || '', weapon: '', yards: '', mod: 0, ...form };
     if (!mine.some(c => c.id === f.actor)) f.actor = (mine.find(c => !c.acted) || mine[0])?.id || '';
     const actor = mine.find(c => c.id === f.actor);
     const opp = actor ? [...opponents(st, actor), ...st.combatants.filter(c => c.side !== actor.side && helpless(c))] : [];
     const mates = actor ? [actor, ...allies(st, actor), ...st.combatants.filter(c => c.side === actor.side && c.status === 'down')] : [];
     if (!opp.some(o => o.id === f.target) && !mates.some(o => o.id === f.target)) f.target = actor ? nearestOpponent(st, actor)?.id || '' : '';
-    if (actor && f.weapon && !actor.weapons.some(w => w.name === f.weapon)) f.weapon = '';
+    // Weapon (attack) lists inventory weapons, Ability (cast) abilities: a pick of the other kind is dropped
+    const eff = effectOf(st.rules, f.action)?.effect;
+    const fits = (w) => (eff === 'attack' ? !w.ability : eff === 'ability' ? !!w.ability : true);
+    if (actor && f.weapon && !actor.weapons.some(w => w.name === f.weapon && fits(w))) f.weapon = '';
+    // Move's +/− (toward / away): kept between this actor's actions in a turn, back to + on its next turn
+    if (f.dir !== '-' || f.dirTurn !== dirTurn(st, f.actor)) { f.dir = '+'; delete f.dirTurn; }
     return f;
 }
+
+/** The turn a Move direction belongs to: the round and the actor. */
+export const dirTurn = (st, actor) => `${st.round}:${actor || ''}`;
+
+/** Move's direction toggle: + toward the target (default), − away from it. */
+const dirToggle = (f) => `<button type="button" class="menu_button gc-btn gc-btn-small gc-dir" data-act="form-dir" aria-pressed="${f.dir === '-'}" title="${f.dir === '-' ? 'Away from the target (click: toward)' : 'Toward the target (click: away)'}">${f.dir === '-' ? '−' : '+'}</button>`;
 
 export function playerView(st, form, ui = {}) {
     const mine = st.combatants.filter(c => c.controller === 'user' && c.status === 'ok' && inTurn(st, c));
@@ -61,7 +72,9 @@ export function playerView(st, form, ui = {}) {
         ...st.combatants.filter(c => c.side === actor.side && c.id !== actor.id && ['ok', 'down'].includes(c.status))
             .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${Math.abs(o.pos - actor.pos)} yd)` })),
     ];
-    const weapons = [{ value: '', label: shown.has('weapon') && fm.fields.includes('weapon') ? '(best in reach)' : '(none)' }, ...actor.weapons.map(w => ({
+    // memory: no pick uses what this actor used last
+    const lastUsed = eff?.effect === 'ability' ? actor.lastAbility : eff?.effect === 'attack' ? actor.lastWeapon : '';
+    const weapons = [{ value: '', label: shown.has('weapon') && fm.fields.includes('weapon') ? (lastUsed ? `(previous used: ${lastUsed})` : '(previous used)') : '(none)' }, ...actor.weapons.filter(w => (eff?.effect === 'attack' ? !w.ability : eff?.effect === 'ability' ? !!w.ability : true)).map(w => ({
         value: w.name,
         label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
             : `${w.name} · ${valueText(st, w.skill)}${isReady(st.rules, actor, w) ? '' : ' · not in hand (ready it)'}${w.shots ? ` · ${Number(w.loaded) || 0}/${w.shots} loaded` : ''}${(w.uses || []).map(u => { const p = pool(actor, u.resource); return p.max > 0 ? ` · ${u.cost} ${p.name} (${p.cur} left)` : ''; }).join('')}`,
@@ -72,7 +85,7 @@ export function playerView(st, form, ui = {}) {
         target: () => `<label>${L('target')}${rm('target')}<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>`,
         posture: () => `<label>${L('posture')}${rm('posture')}<select class="text_pole" data-form="posture">${options([{ value: '', label: `(now ${actor.posture?.name || '?'})` }, ...pChoices.map(x => ({ value: x.name, label: `${x.name} · ${costText(x.cost, st.rules)}` }))], f.posture || '')}</select></label>`,
         weapon: () => `<label>${L('weapon')}${rm('weapon')}<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>`,
-        yards: () => `<label>${L('yards')}${rm('yards')}<input class="text_pole" type="number" min="0" max="${esc(effMove(actor))}" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${esc(effMove(actor))}"></label>`,
+        yards: () => `<label>${L('yards')}${rm('yards')}${eff?.effect === 'move_toward' ? dirToggle(f) : ''}<input class="text_pole" type="number" min="0" max="${esc(effMove(actor))}" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${esc(effMove(actor))}"></label>`,
         location: () => { const tg = st.combatants.find(c => c.id === f.target); return locationsOn(st, tg) ? `<label>${L('location')}${rm('location')}<select class="text_pole" data-form="location">${options([{ value: '', label: '(random)' }, ...locationList(st, tg).map(l => ({ value: l.name, label: `${l.name} (${l.mod >= 0 ? '+' : ''}${l.mod})` }))], f.location || '')}</select></label>` : ''; },
         power: () => { const w = actor.weapons.find(x => x.name === f.weapon); const max = w ? scaleMax(w, actor) : 0; if (!max) return ''; const e = effectiveWeapon(st, actor, w, Number(f.power) || 0); return `<label>${L('power')}${rm('power')}<input class="text_pole" type="number" min="0" max="${max}" step="1" data-form="power" value="${esc(f.power || 0)}" title="Extra energy: up to ${max}. Now costs ${e.cost}${e.castTime > 1 ? `, ${e.castTime} turns to cast` : ''}."></label>`; },
         mod: () => `<label>${L('mod')}${rm('mod')}<input class="text_pole" type="number" step="1" data-form="mod" value="${esc(f.mod)}"></label>`,
@@ -144,9 +157,10 @@ function actionOption(st, actor, a) {
     const id = typeof a === 'string' ? a : a.value;
     if (id === FREEFORM) return a;
     const eff = effectOf(st.rules, id);
-    if (!eff || eff.effect === 'posture') return { value: id, label: id };
+    const name = actionLabel(st.rules, id);
+    if (!eff || eff.effect === 'posture') return { value: id, label: name };
     const r = gate(st.rules, actor, stepCost(st.rules, eff));
-    return { value: id, label: r.why ? `${id} · ${r.never ? 'not allowed' : `no ${r.spent.join(' + ')} left`}` : id };
+    return { value: id, label: r.why ? `${name} · ${r.never ? 'not allowed' : `no ${r.spent.join(' + ')} left`}` : name };
 }
 
 /** The actor's action resources this turn (the rules' economy kinds): what is left of each, spent ones marked. */

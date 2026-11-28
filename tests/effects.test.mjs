@@ -1,3 +1,4 @@
+import { withOldActions } from './fixtures/old-actions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOB, SPEARMAN } from './fixtures.mjs';
@@ -33,7 +34,7 @@ const CLERIC = {
 const GOBLIN = { ...SPEARMAN, attrs: { Con: 10, Will: 9 } };
 
 function makeCombat() {
-    const rules = normalizeRules({});
+    const rules = normalizeRules(withOldActions({}));
     const entries = assignIds([
         { name: BOB.name, ch: BOB, side: 'player', controller: 'user', pos: 0 },
         { name: CLERIC.name, ch: CLERIC, side: 'player', controller: 'user', pos: 0 },

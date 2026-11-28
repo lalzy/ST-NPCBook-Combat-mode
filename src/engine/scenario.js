@@ -100,7 +100,8 @@ export function addCombatant(st, ch, opts = {}) {
         while (byId(st, id)) id = `${base}#${++k}`;
         const c = buildCombatant(ch, { name: ch.name, id, side, controller, role: opts.role || (side === 'enemy' ? 'enemy' : 'ally'), pos: Number(opts.pos ?? by?.pos ?? (side === 'enemy' ? 10 : 0)) || 0 }, st.rules, st.pack);
         c.id = id;
-        if (Number(opts.turns) > 0) c.leavesIn = Math.floor(Number(opts.turns));
+        // the summon's own turns, unless its sheet's temporary effect is shorter
+        if (Number(opts.turns) > 0 && !(c.leavesIn > 0 && c.leavesIn <= Number(opts.turns))) c.leavesIn = Math.floor(Number(opts.turns));
         if (by) c.summonedBy = by.id;
         st.combatants.push(c);
         // a turn order: it acts after the one who brought it in (or at the end)
@@ -133,12 +134,15 @@ export function summon(st, S, by) {
     return addCombatant(st, ch, { by, side, count, turns, controller: by && side === by.side ? by.controller : (side === 'enemy' ? 'llm' : 'user') });
 }
 
-/** The end of a round: summoned combatants whose time is up leave. */
+/** The end of a round: summoned / temporary combatants whose time is up vanish (or die: the temporary effect's 'die'). */
 export function tickSummons(st) {
     for (const c of st.combatants) {
         if (!(c.leavesIn > 0) || c.status !== 'ok' && c.status !== 'down') continue;
         c.leavesIn -= 1;
-        if (c.leavesIn <= 0) { c.status = 'fled'; log(st, `${c.id} leaves the fight (its time is up)`); }
+        if (c.leavesIn > 0) continue;
+        if (c.leaveAs === 'die') { c.status = 'dead'; c.hp = Math.min(c.hp, 0); log(st, `${c.id} dies: its time is up`); }
+        else if (c.leaveAs === 'vanish' || c.summonedBy) { c.status = 'fled'; c.desummoned = true; log(st, `${c.id} vanishes: its time is up (desummoned)`); }
+        else { c.status = 'fled'; log(st, `${c.id} leaves the fight (its time is up)`); }
     }
 }
 

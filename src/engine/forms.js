@@ -13,8 +13,8 @@ export const FIELD_LABELS = { target: 'Target', weapon: 'Weapon / ability', yard
 
 /** The forms the engine uses when the rules say nothing (also the Generic ruleset's). */
 export const DEFAULT_ACTION_FORMS = {
-    attack: { fields: ['target', 'weapon'], optional: ['location', 'mod'] },
-    ability: { fields: ['target', 'weapon'], optional: ['power', 'location', 'mod'] },
+    attack: { fields: ['target', 'weapon'], optional: ['location', 'mod'], labels: { weapon: 'Weapon' } },
+    ability: { fields: ['target', 'weapon'], optional: ['power', 'location', 'mod'], labels: { weapon: 'Ability' } },
     skill: { fields: ['target', 'weapon'], optional: ['mod'] },
     maneuver: { fields: ['target', 'weapon'], optional: ['mod'] },
     move_toward: { fields: ['yards'], optional: ['weapon', 'mod'], labels: { weapon: 'Ability' } },

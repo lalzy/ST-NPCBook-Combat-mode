@@ -1,4 +1,4 @@
-import { DEFAULT_RULES, EFFECTS } from './constants.js';
+import { DEFAULT_RULES, EFFECTS, STANDARD_ACTIONS } from './constants.js';
 import { formulaError } from './formula.js';
 import { normalizeMacroDefs, pushOf, ATTACK_VARS, parseDamageText } from '../engine/homebrew.js';
 import { costOk } from '../engine/economy.js';
@@ -14,7 +14,10 @@ const numOr = (v, d) => (v === null || v === '' || v === undefined || !Number.is
 export function fillRules(r) {
     const src = r && typeof r === 'object' && !Array.isArray(r) ? r : {};
     const out = { ...src };
-    for (const [k, v] of Object.entries(DEFAULT_RULES)) if (!(k in out)) out[k] = structuredClone(v);
+    for (const [k, v] of Object.entries(DEFAULT_RULES)) if (!(k in out) && k !== 'actionsComplete') out[k] = structuredClone(v);
+    // a template with no actions of its own gets the standard ones, as a whole list; one with only its own extra actions
+    // (saved before actions were rules-only) gets the standard ones in front of them (normalizeRules)
+    if (!('actions' in src)) out.actionsComplete = true;
     return out;
 }
 
@@ -331,6 +334,7 @@ export function normalizeRules(r) {
     for (const k of ['aimBonus', 'minDamage', 'escapeDistance', 'defaultRangedRange', 'defaultMove', 'defaultHp']) {
         out[k] = numOr(src[k], DEFAULT_RULES[k]);
     }
+    out.fleeEndsFight = src.fleeEndsFight === true;
     out.downAtHp = formulaOr(src.downAtHp, DEFAULT_RULES.downAtHp, false);
     out.deathAtHp = formulaOr(src.deathAtHp, DEFAULT_RULES.deathAtHp, true);
     out.hpRolls = (Array.isArray(src.hpRolls) ? src.hpRolls : []).filter(x => x && typeof x === 'object').map(normalizeHpRoll);
@@ -425,10 +429,16 @@ export function normalizeRules(r) {
     out.castBreak = { stat: String(CB.stat || '').trim(), mod: formulaOr(CB.mod, '', true, ['INJURY']) };
     out.critSuccessMax = critOr(src.critSuccessMax);
     out.critFailureMin = critOr(src.critFailureMin);
-    out.actions = (Array.isArray(src.actions) ? src.actions : [])
-        .filter(a => a && a.id)
+    // every action comes from the rules: `actions` is the whole list with actionsComplete, else the standard actions
+    // come first (a template saved before actions were rules-only lists only its own extra ones)
+    const ownActions = (Array.isArray(src.actions) ? src.actions : []).filter(a => a && a.id);
+    const ownIds = new Set(ownActions.map(a => String(a.id).toLowerCase().trim().replace(/\s+/g, '_')));
+    out.actionsComplete = true;
+    out.actions = [...(src.actionsComplete === true ? [] : STANDARD_ACTIONS.filter(a => !ownIds.has(a.id))), ...ownActions]
         .map(a => ({
             id: String(a.id).toLowerCase().trim().replace(/\s+/g, '_'),
+            // what the action menu calls it ("Weapon", "Ability"); the id is what the LLM writes
+            label: String(a.label || '').trim(),
             effect: EFFECTS.includes(a.effect) ? a.effect : 'none',
             skill: String(a.skill || ''),
             aliases: (Array.isArray(a.aliases) ? a.aliases : []).map(x => String(x).toLowerCase().trim()).filter(Boolean),

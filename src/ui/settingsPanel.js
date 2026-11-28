@@ -1,3 +1,4 @@
+import { effectsScopeChanged } from '../effects/library.js';
 import { mountRulesTemplates } from './rulesTemplates.js';
 import { BUILT_INS } from '../core/builtins.js';
 import { settings, saveSettings } from '../core/settings.js';
@@ -122,6 +123,9 @@ export function mountSettingsPanel() {
         apply: (obj) => {
             // the store already has the active id; new fights read the rules by it (activeRules)
             saveSettings();
+            // each template has its own effects library and Bestiary
+            effectsScopeChanged();
+            document.dispatchEvent(new CustomEvent('combatmode:bestiary'));
             const r = normalizeRules(fillRules(obj));
             return `${r.actions.length} custom action(s)${r.macros.length ? `, ${r.macros.length} effect(s) still written in the rules (the effects library wins on the same name; move them there)` : ''}. New fights use it; a running fight keeps its own copy.`;
         },

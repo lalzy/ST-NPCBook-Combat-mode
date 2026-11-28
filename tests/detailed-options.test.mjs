@@ -3,6 +3,7 @@
 // injury tolerance, phases, fatigue, ability formulas, extra energy, two-step abilities, range, rapid fire, armor
 // divisors, bleeding, maneuvers (two defenses, several attacks, grapples), situations, scoped bonuses, re-running turns.
 // The numbers are made up for the tests; they are not any game's rules.
+import { withOldActions } from './fixtures/old-actions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../src/core/rules.js';
@@ -50,7 +51,7 @@ const foe = (id, over = {}) => ({
 });
 
 function fight({ rules = {}, a = hero(), foes = [[foe('orc'), 1]] } = {}) {
-    const r = normalizeRules(rules);
+    const r = normalizeRules(withOldActions(rules));
     const e = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },
         ...foes.map(([ch, pos]) => ({ name: ch.name, ch, side: 'enemy', controller: 'llm', pos })),

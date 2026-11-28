@@ -6,7 +6,7 @@ import { parseReply } from '../src/llm/parse.js';
 import { validateReview } from '../src/engine/validate.js';
 import { playerAction, startPlayerTurn, editCombatant } from '../src/engine/turns.js';
 import { buildPrompt } from '../src/llm/prompt.js';
-import { pickWeapon } from '../src/engine/lookup.js';
+import { pickWeapon, pickAbility } from '../src/engine/lookup.js';
 
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 
@@ -53,13 +53,21 @@ test('casting spends FP, and is skipped without enough FP', () => {
     assert.equal(byId(st, 'mira').fp, 5);
 });
 
-test('auto pick: free weapons first, an ability when nothing else reaches', () => {
+test('auto pick is memory: the weapon or ability used last, not the best in reach', () => {
     const st = makeMageCombat();
     const mira = byId(st, 'mira');
     const gob = byId(st, 'goblin');
-    assert.equal(pickWeapon(mira, gob).name, 'Fireball'); // 20 yd: only the spell reaches
-    gob.pos = 1;
-    assert.equal(pickWeapon(mira, gob).name, 'Claws'); // in reach and free
+    assert.equal(pickWeapon(mira, gob).name, 'Dagger Attack'); // nothing used yet: its weapon, though only Fireball reaches
+    mira.lastAbility = 'Claws';
+    assert.equal(pickAbility(st, mira, gob).name, 'Claws'); // used last, even out of reach
+    const w = { name: 'Club', skill: 10, damage: { n: 1, sides: 6 }, fx: 'damage' };
+    const k = { name: 'Knife', skill: 15, damage: { n: 1, sides: 4 }, fx: 'damage' };
+    const c = { weapons: [w, k], held: [] };
+    assert.equal(pickWeapon(c, gob).name, 'Club'); // the first weapon, not the best skill
+    c.held = ['Knife'];
+    assert.equal(pickWeapon(c, gob).name, 'Knife'); // the one in hand
+    c.lastWeapon = 'Club';
+    assert.equal(pickWeapon(c, gob).name, 'Club'); // memory
 });
 
 test('LLM sees abilities and FP, and "casts" maps to the cast action with the ability', () => {

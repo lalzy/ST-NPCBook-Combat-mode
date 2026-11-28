@@ -174,3 +174,77 @@ test('revive wakes someone passed out; darkness puts its condition on everyone i
     assert.ok(conditions(by(st, 'bo')).some(c => c.name === 'In darkness'), logOf(st));
     assert.ok(conditions(by(st, 'cy')).some(c => c.name === 'In darkness'), logOf(st));
 });
+
+test('temporary: a combatant with it is gone after its rounds (vanish = desummoned, die = dies)', async () => {
+    const { tickSummons } = await import('../src/engine/scenario.js');
+    const st = duel(plain('ash'), plain('bo', {}, [trait('temporary', '2')]), [{ name: 'cy', ch: plain('cy', {}, [trait('temporary', '1', 'die')]), side: 'enemy', controller: 'llm', pos: 2 }]);
+    const bo = by(st, 'bo'), cy = by(st, 'cy');
+    assert.equal(bo.leavesIn, 2);
+    assert.equal(cy.leaveAs, 'die');
+    st.turnLog = [];
+    tickSummons(st);
+    assert.equal(cy.status, 'dead');
+    assert.equal(bo.status, 'ok');
+    tickSummons(st);
+    assert.equal(bo.status, 'fled');
+    assert.ok(bo.desummoned);
+    assert.match(logOf(st), /bo vanishes: its time is up \(desummoned\)/);
+    assert.match(logOf(st), /cy dies: its time is up/);
+});
+
+test('a core summon spell: the creature joins for its rounds; a Summoned creature vanishes on its own', async () => {
+    const { hooks } = await import('../src/engine/hooks.js');
+    const { tickSummons } = await import('../src/engine/scenario.js');
+    hooks.summon = (name) => ({ ...plain(name.toLowerCase()), name, macros: name === 'Wraith' ? [trait('temporary', '1', 'vanish')] : [] });
+    try {
+        const caster = { ...plain('ash'), macros: [{ name: 'summon', args: ['Skeleton', '2', '3'], from: 'Raise Dead', row: 'ability' }],
+            combat: [{ group: 'Abilities', kind: 'roll', name: 'Raise Dead', target: 90, ability: 'spell', attack: true, fx: 'none', aim: 'self', hits: 'auto', cost: 1, resource: 'Fatigue' }, ...plain('ash').combat] };
+        const st = duel(caster);
+        forceDice(5);
+        playerAction(st, { actor: 'ash', action: 'cast', target: 'ash', weapon: 'Raise Dead' });
+        clearForcedDice();
+        const sk = st.combatants.filter(c => c.name === 'Skeleton');
+        assert.equal(sk.length, 2, logOf(st));
+        assert.ok(sk.every(c => c.leavesIn === 3 && c.side === 'player'));
+        const { summon } = await import('../src/engine/scenario.js');
+        const [w] = summon(st, { name: 'Wraith', count: 1, turns: 5 }, by(st, 'ash'));
+        assert.equal(w.leavesIn, 1); // its own temporary is shorter than the spell's rounds
+        tickSummons(st);
+        assert.equal(w.status, 'fled');
+        assert.ok(w.desummoned);
+    } finally { hooks.summon = null; }
+});
+
+test('move: − moves away from the target; flee at 30 yards gets away and ends the fight (ran away)', () => {
+    const st = duel();
+    playerAction(st, { actor: 'ash', action: 'move', target: 'bo', yards: 5, dir: '-' });
+    assert.equal(Math.abs(by(st, 'ash').pos - by(st, 'bo').pos), 6, logOf(st));
+    const st2 = duel();
+    by(st2, 'ash').pos = -26;
+    playerAction(st2, { actor: 'ash', action: 'flee' });
+    assert.equal(by(st2, 'ash').status, 'fled');
+    assert.equal(st2.phase, 'over');
+    assert.deepEqual(st2.ranAway, ['ash']);
+    assert.match(logOf(st2), /Combat over: ash ran away/);
+});
+
+test('an item attack with its own charges: one a use, refused when out; the pool remembers what to write back', async () => {
+    const { chargesBack } = await import('../src/ui/heldBack.js');
+    const a = plain('ash');
+    a.combat = a.combat.map(r => (r.name === 'Sword Attack' ? { ...r, charges: { pool: 'Sword Attack charges', left: 1, max: 3, recharge: '' } } : r));
+    const st = duel(a);
+    const ash = by(st, 'ash');
+    const p = ash.pools.find(x => x.name === 'Sword Attack charges');
+    assert.deepEqual([p.cur, p.max, p.kind, p.attack, p.item], [1, 3, 'charges', 'Sword Attack', 'Sword']);
+    hit(st, 5, 3);
+    assert.equal(p.cur, 0, logOf(st));
+    st.turnLog = [];
+    ash.acted = false; ash.economy = undefined;
+    swing(st);
+    assert.match(logOf(st), /out of|not enough|Sword Attack charges/, logOf(st));
+    const calls = [];
+    globalThis.window = { NPCBookSheet: { setAttackCharges: (...x) => { calls.push(x); return true; } } };
+    ash.npcId = 'ash';
+    try { assert.equal(chargesBack(st), 1); } finally { delete globalThis.window; }
+    assert.deepEqual(calls, [['ash', 'Sword', 'Sword Attack', 0]]);
+});

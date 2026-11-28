@@ -169,7 +169,7 @@ test('reactions without an arrow: bracketed action, colon, plain word, hp number
         ['goblin#2', 'if_approached', null, 'move'],
         ['goblin#1', 'if_retreats', null, 'attack'],
         ['goblin#2', 'if_hp_below', 4, 'flee'],
-        ['goblin#1', 'if_ally_down', null, 'retreat'],
+        ['goblin#1', 'if_ally_down', null, 'flee'], // no retreat action: "retreat" is one of flee's words
         ['goblin#2', 'if_attacked', null, 'block'],
     ]);
     assert.equal(rv.reactions[5].arg.toLowerCase(), 'shield');

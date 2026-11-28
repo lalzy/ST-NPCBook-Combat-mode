@@ -104,6 +104,9 @@ export function normalizeMacroDef(d, bad = null) {
         woundMultAt: d.woundMultAt === 'all' ? 'all' : 'base', // all: also replaces location multipliers
         injuryCap: formulaOf(d.injuryCap, params, `${at} injuryCap`, bad), // most injury one hit can do ({INJURY} too)
         noWounds: d.noWounds === true,           // no crippling / severing at hit locations
+        // a temporary combatant (a summon): it is gone after this many rounds; temporaryEnd 'vanish' (default) or 'die'
+        temporary: formulaOf(d.temporary, params, `${at} temporary`, bad),
+        temporaryEnd: str(d.temporaryEnd), // may name a param ({end})
         immuneConditions: arr(d.immuneConditions).map(str).filter(Boolean), // rules conditions it never gets ("Bleeding*": every name starting so)
         // conditions this effect brings (same shape as rules.conditions); the rules' own of the same name win
         conditions: arr(d.conditions).filter(x => x && typeof x === 'object' && !Array.isArray(x) && str(x.name)).map(x => structuredClone(x)),
@@ -288,7 +291,7 @@ function subst(f, values, def) {
     });
 }
 /** Attack fields that hold names or words, not formulas: params are put in as the text written in the macro. */
-const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal']);
+const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal', 'temporaryEnd']);
 /** Formula fields with those same names, by their parent field ("frag.skill", "frag.hits" are formulas). */
 const FORMULA_IN = { frag: new Set(['skill', 'hits']), scale: new Set(['cost']), maintain: new Set(['cost']) };
 /** Every formula in an attack-fields object, params put in (as numbers); text fields get the params' text. */
@@ -303,7 +306,7 @@ function substFields(o, values, def, key = '', parent = '') {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [] });
+const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], temporary: 0, temporaryEnd: '' });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -359,6 +362,7 @@ export function macroEffects(macros, table, vars = {}) {
             if (def.woundMultAt === 'all') fx.woundMultAt = 'all';
             if (def.injuryCap) fx.injuryCaps.push(subst(def.injuryCap, values, def));
             if (def.noWounds) fx.noWounds = true;
+            if (def.temporary) { const n = Math.floor(ev(def.temporary, 0)); if (n > 0 && (!fx.temporary || n < fx.temporary)) { fx.temporary = n; fx.temporaryEnd = fill(def.temporaryEnd, values).toLowerCase() === 'die' ? 'die' : 'vanish'; } }
             for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
             for (const [k, f] of Object.entries(def.pools || {})) fx.pools[k] = (fx.pools[k] || 0) + Math.round(ev(f, 0));
             if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: substFields(def.attack, values, def) });
