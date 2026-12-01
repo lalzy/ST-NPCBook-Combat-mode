@@ -1,7 +1,7 @@
 # NPC Book Combat System (SillyTavern extension)
 A sister extension for [NPC Book](https://github.com/lalzy/ST-NPC-Book) and [NPC Book - character sheets](https://github.com/lalzy/ST-NPCBook-Character-Sheets)
 
-Combat System is an heavily modifiable combat-system through definining rules (see [RULES.md](RULES.md)). It comes with a default d100 system which pairs with the character-sheet system see [CORE-RULES.md]().
+Combat System is an heavily modifiable combat-system through definining rules (see [RULES.md](RULES.md)). It comes with a default d100 system which pairs with the character-sheet system see [CORE-RULES.md](CORE-RULES.md).
 
 it has been loosely tested with D&D 5e and Gurps rulesets (not included, you'll need to define them yourself) and works fairly well with them.
 
@@ -58,3 +58,6 @@ Enemies are shown to the right of the NPC listing:
 
 ### Data
 The data, such as what enemies are currently available is all stored in the current-message's meta-data, meaning reverting/swiping/regenerating will change what enemies are available (if any).
+
+## Sister extensions
+[NPC Book Progression](https://github.com/lalzy/ST-NPCBook-Progression) gives a leveling system to the character sheet which pairs well with the combat system.
