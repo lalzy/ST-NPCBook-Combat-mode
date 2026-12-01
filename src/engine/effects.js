@@ -34,7 +34,8 @@ export const DICE_KINDS = ['attack', 'defense', 'resist', 'skill'];
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
 export const STUN_DEFENSE = -2;
 
-export const fxOf = (w) => (w?.ability ? (FX.includes(w.fx) ? w.fx : 'damage') : 'damage');
+/** What a hit does. An ability whose own effect is none but that has damage effects (deals) does damage. */
+export const fxOf = (w) => (w?.ability ? (FX.includes(w.fx) && !(w.fx === 'none' && w.hb?.deals?.length) ? w.fx : 'damage') : 'damage');
 export const aimOf = (w) => (w?.ability && ['enemy', 'ally', 'self', 'any'].includes(w.aim) ? w.aim : (['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)) ? 'ally' : 'enemy'));
 /** Can the target defend (dodge / parry / block) against it? Not when it hits direct (an ability's old 'utility' too). */
 export const defendable = (w) => w?.hits !== 'direct' && (!w?.ability || w.use !== 'utility');

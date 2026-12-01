@@ -231,6 +231,8 @@ Every effect a fight knows is defined once, in **Extensions → NPC Book - Comba
 
 On a character sheet (NPC Book - Character Sheet), the **Effects** field of a trait, ability, item or attack is a searchable picker over this library while Combat Mode is installed, so an effect is always one you defined. The LLM is told the library's names when it makes a character, and names it makes up are dropped. Effects once written into rules templates (`macros`) move into the library the first time this version runs. See RULES.md → *Effects library*.
 
+**Damage effects** (0.21.0): `damage <dice> <type>` is an effect, and an attack can have several, each with its own type. *Sword of cold* → *Swing*: `damage 1d8 damage-cut; damage 3 damage-cold`. An enemy immune to cold takes only the cut; immune to both, nothing. Effects also tell the character sheet which inputs to show (a `heal` brings its dice, a success roll and a target). See RULES.md → *Damage effects*.
+
 
 ## Reply length
 

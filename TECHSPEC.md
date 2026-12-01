@@ -162,3 +162,14 @@ Registered with `registerExtension` (on `window.NPCBook` if present, else on the
 - `getCharacters()` returns the persona (key `user`) and each scene NPC with an enabled sheet: `{ key, name, prefix, rollables, combat, dr, hp, fp, move, speed, attrs }`.
 - `rollables`: attributes, secondary stats that have a `roll` name, Dodge (if defined), each skill and ability with a level.
 - Sheet buttons call `RollDice.open({ preset: 'skill' | 'combat', skill, target, character, rollable })`. Dice, comparison and criticals come from the chat's game system in Roll Dice (1.2+): the sheet value is a target to roll under, or a bonus against a target number.
+
+
+## Effects API 2 (0.21.0)
+`window.CombatMode.effects.version` is `2`. `list()` entries add `defaults`, `kind`, `damageType` and `ui` (`{ fields: { param: widget }, uses: [block] }`; widgets and uses in `homebrew.js` `UI_WIDGETS` / `UI_USES`, helper `uiOf`).
+
+- `normalizeMacroDef` keeps `kind` (`EFFECT_KINDS = ['damage-type']`), `damageType` and `ui`. The attack field `deals: [{ dice, type }]` is filled with params like the other text fields.
+- `macroEffects` collects `dealEffects` (name, args, row). `dealTypes(fields, table)` turns `deals` into `{ n, sides, add, type }`, mapping a damage-type effect name to its word. A param whose ui widget is `damageType` and whose value is a damage-type effect is replaced by the word (`immune damage-cold` = `immune cold`).
+- `combatants.js` leaves a deal effect's args out of the attack's keywords, so `cold` is not a keyword of the whole swing.
+- `resolve.js`: `applyDamage` applies the primary `w.damage`, then each part via `applyDamageOnce` with that part's damage, `keywords + [type]` and `woundMultOf(st, a, type, w)`. Pushes only on the first part; it stops once the target is dead. `damageParts(w)` and `hasDamage(w)` are exported.
+- `effects.js` `fxOf`: an ability with `fx: 'none'` and `hb.deals` does damage.
+- `seedCoreEffects` copies the core `ui` into stored core effects that have none.

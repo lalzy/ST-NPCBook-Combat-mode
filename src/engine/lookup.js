@@ -286,7 +286,7 @@ export function describeWeapon(w) {
         fpCost(w) ? `${fpCost(w)} ${w.resource || 'FP'}` : '',
         ...(Array.isArray(w.uses) ? w.uses : []).map(u => `uses ${u.cost} ${u.resource}`),
         w.hits === 'auto' && !w.ability ? 'always hits' : '',
-        fxOf(w) === 'damage' && !w.damage ? 'no damage linked' : '',
+        fxOf(w) === 'damage' && !w.damage && !w.hb?.deals?.length ? 'no damage linked' : '',
         ...hbText(w),
     ].filter(Boolean);
     return `${w.name} (${bits.join(', ')})`;
@@ -313,7 +313,7 @@ export function fxDesc(w) {
     const dice = (d) => (d ? (Number(d.n) > 0 ? `${d.n}d${d.sides || 6}${signed(d.add)}` : `${Number(d.add) || 0}`) : '?');
     const turns = (n) => `${n} turn${n === 1 ? '' : 's'}`;
     switch (fxOf(w)) {
-        case 'damage': return w.damage ? `${dice(w.damage)} ${w.damage.type}`.trim() : 'damage';
+        case 'damage': return [w.damage, ...(w.hb?.deals || [])].filter(Boolean).map(d => `${dice(d)} ${d.type || ''}`.trim()).join(' + ') || 'damage';
         case 'heal': return `heals ${dice(w.amount)} HP`;
         case 'fp': return `restores ${dice(w.amount)} FP`;
         case 'buff': case 'debuff': return `${w.fx} ${signed(w.mod) || '±0'} ${w.stat}, ${turns(w.duration)}`;

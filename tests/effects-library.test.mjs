@@ -39,7 +39,7 @@ test('import, export and edit: names are lower-case, the same name is replaced o
 test('the API other extensions read: names, text and params, never the internals', () => {
     withSettings({ effects: [RESIST] });
     const api = effectsApi();
-    assert.deepEqual(api.list(), [{ name: 'resist', text: 'half damage of a kind', params: ['kind'], aliases: [] }]);
+    assert.deepEqual(api.list(), [{ name: 'resist', text: 'half damage of a kind', params: ['kind'], aliases: [], defaults: { kind: '' }, kind: '', damageType: '', ui: { fields: {}, uses: [] } }]);
     assert.ok(api.has('resist'));
     assert.equal(api.get('nope'), null);
 });

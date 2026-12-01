@@ -15,91 +15,94 @@
  */
 import { actionsOf, heldOn, allActionIds, effectOf } from './lookup.js';
 import { condMod } from './effects.js';
+import { actionCostFor } from './homebrew.js';
 
 const lc = (v) => String(v ?? '').trim().toLowerCase();
 
 /** The economy in force: the rules' one, or the old single-action one. */
 export function economyOf(rules) {
-    const E = rules?.economy;
-    if (E?.kinds?.length) return E;
-    return {
-        kinds: [{ name: 'action', per: 1 }], extra: 'action', uses: {}, legacy: true,
-        costs: { attack: 'action', ability: 'action', skill: 'action', maneuver: 'action', ...(heldOn(rules) ? { ready: 'action' } : {}) },
-    };
+  const E = rules?.economy;
+  if (E?.kinds?.length) return E;
+  return {
+    kinds: [{ name: 'action', per: 1 }], extra: 'action', uses: {}, legacy: true,
+    costs: { attack: 'action', ability: 'action', skill: 'action', maneuver: 'action', ...(heldOn(rules) ? { ready: 'action' } : {}) },
+  };
 }
 
 /** Is a cost text one the economy reads? (kind names are checked against `names`) */
 export function costOk(v, names) {
-    const s = lc(v);
-    if (['free', 'turn', 'never', 'action'].includes(s)) return true;
-    if (/^\d+$/.test(s)) return true;
-    const m = /^(\d+)\s+([a-z][a-z0-9_-]*)$/.exec(s);
-    const kind = m ? m[2] : s;
-    return names.includes(kind) || (kind === 'action' || kind === 'actions');
+  const s = lc(v);
+  if (['free', 'turn', 'never', 'action'].includes(s)) return true;
+  if (/^\d+$/.test(s)) return true;
+  const m = /^(\d+)\s+([a-z][a-z0-9_-]*)$/.exec(s);
+  const kind = m ? m[2] : s;
+  return names.includes(kind) || (kind === 'action' || kind === 'actions');
 }
 
 /** A cost read: { free } · { turn } · { never } · { kind, n }. Unknown text is { never }. */
 export function readCost(rules, v) {
-    const E = economyOf(rules);
-    const names = E.kinds.map(k => k.name);
-    if (v === null || v === undefined || v === '') return { free: true };
-    if (typeof v === 'number') return v > 0 ? { kind: names[0], n: Math.floor(v) } : { free: true };
-    const s = lc(v);
-    if (s === 'free' || s === '0') return { free: true };
-    if (s === 'turn') return { turn: true };
-    if (s === 'never') return { never: true };
-    if (/^\d+$/.test(s)) return { kind: names[0], n: Number(s) };
-    const m = /^(\d+)\s+([a-z][a-z0-9_-]*)$/.exec(s);
-    const n = m ? Number(m[1]) : 1;
-    const k = m ? m[2] : s;
-    if (names.includes(k)) return n > 0 ? { kind: k, n } : { free: true };
-    if (k === 'action' || k === 'actions') return { kind: names[0], n };
-    return { never: true };
+  const E = economyOf(rules);
+  const names = E.kinds.map(k => k.name);
+  if (v === null || v === undefined || v === '') return { free: true };
+  if (typeof v === 'number') return v > 0 ? { kind: names[0], n: Math.floor(v) } : { free: true };
+  const s = lc(v);
+  if (s === 'free' || s === '0') return { free: true };
+  if (s === 'turn') return { turn: true };
+  if (s === 'never') return { never: true };
+  if (/^\d+$/.test(s)) return { kind: names[0], n: Number(s) };
+  const m = /^(\d+)\s+([a-z][a-z0-9_-]*)$/.exec(s);
+  const n = m ? Number(m[1]) : 1;
+  const k = m ? m[2] : s;
+  if (names.includes(k)) return n > 0 ? { kind: k, n } : { free: true };
+  if (k === 'action' || k === 'actions') return { kind: names[0], n };
+  return { never: true };
 }
 
 /** A cost in words: "free", "1 move", "the whole turn", "not allowed". */
 export function costWords(rules, v) {
-    const c = typeof v === 'object' && v ? v : readCost(rules, v);
-    if (c.free) return 'free';
-    if (c.turn) return 'the whole turn';
-    if (c.never) return 'not allowed';
-    return economyOf(rules).legacy ? `${c.n} action${c.n === 1 ? '' : 's'}` : `${c.n} ${c.kind}`;
+  const c = typeof v === 'object' && v ? v : readCost(rules, v);
+  if (c.free) return 'free';
+  if (c.turn) return 'the whole turn';
+  if (c.never) return 'not allowed';
+  return economyOf(rules).legacy ? `${c.n} action${c.n === 1 ? '' : 's'}` : `${c.n} ${c.kind}`;
 }
 
-/** What an action (its effect, a rules action's own `cost`) costs, as text. */
-export function stepCost(rules, eff) {
-    if (eff?.cost !== undefined && eff.cost !== '') return eff.cost;
-    const E = economyOf(rules);
-    return E.costs?.[eff?.effect] ?? 'free';
+/** What an action (its effect, a rules action's own `cost`, or a character effect override) costs, as text. */
+export function stepCost(rules, eff, actor = null, w = null) {
+  if (eff?.cost !== undefined && eff.cost !== '') return eff.cost;
+  const override = actionCostFor(actor, eff, w);
+  if (override) return override;
+  const E = economyOf(rules);
+  return E.costs?.[eff?.effect] ?? 'free';
 }
 
 /** How many of each kind `c` has this turn: { kind: n } (extra actions added to the extra kind). */
 export function capacity(rules, c) {
-    const E = economyOf(rules);
-    const extra = Math.max(0, actionsOf(c) - 1);
-    // condition / effect modifiers `actions_<kind>` (e.g. "actions_minor": "-1": a fumble costs next turn's minor action)
-    return Object.fromEntries(E.kinds.map(k => [k.name, Math.max(0, (Number(k.per) || 0) + (k.name === (E.extra || E.kinds[0].name) ? extra : 0) + condMod(c, `actions_${k.name}`))]));
+  const E = economyOf(rules);
+  const extra = Math.max(0, actionsOf(c) - 1);
+  // condition / effect modifiers `actions_<kind>` (e.g. "actions_minor": "-1": a fumble costs next turn's minor action)
+  return Object.fromEntries(E.kinds.map(k => [k.name, Math.max(0, (Number(k.per) || 0) + (k.name === (E.extra || E.kinds[0].name) ? extra : 0) + condMod(c, `actions_${k.name}`))]));
 }
 
 const usedOf = (c) => (c.usedBy && typeof c.usedBy === 'object' ? c.usedBy : {});
 /** What is left of each kind: { kind: n }. */
 export function leftOf(rules, c) {
-    const cap = capacity(rules, c);
-    const u = usedOf(c);
-    // one kind (the old economy, old saves): c.used is the count
-    const names = Object.keys(cap);
-    if (names.length === 1 && Number.isFinite(Number(c.used))) u[names[0]] = Number(c.used);
-    return Object.fromEntries(Object.entries(cap).map(([k, n]) => [k, n - (Number(u[k]) || 0)]));
+  const cap = capacity(rules, c);
+  const u = usedOf(c);
+  // one kind (the old economy, old saves): c.used is the count
+  const names = Object.keys(cap);
+  if (names.length === 1 && Number.isFinite(Number(c.used))) u[names[0]] = Number(c.used);
+  return Object.fromEntries(Object.entries(cap).map(([k, n]) => [k, n - (Number(u[k]) || 0)]));
 }
 /** "1 main, 0 move left" */
 export const leftText = (rules, c) => Object.entries(leftOf(rules, c)).map(([k, n]) => `${Math.max(0, n)} ${k}`).join(', ');
 
 function add(c, kind, n) {
-    const base = { ...usedOf(c) };
-    // one kind: c.used may have been set by hand
-    if (Object.keys(base).length <= 1 && Number.isFinite(Number(c.used)) && (!Object.keys(base).length || base[kind] !== undefined)) base[kind] = Number(c.used);
-    c.usedBy = { ...base, [kind]: (Number(base[kind]) || 0) + n };
-    c.used = Object.values(c.usedBy).reduce((s, x) => s + (Number(x) || 0), 0);
+  const base = { ...usedOf(c) };
+  // one kind: c.used may have been set by hand
+  if (Object.keys(base).length <= 1 && Number.isFinite(Number(c.used)) && (!Object.keys(base).length || base[kind] !== undefined)) base[kind] = Number(c.used);
+  c.usedBy = { ...base, [kind]: (Number(base[kind]) || 0) + n };
+  c.used = Object.values(c.usedBy).reduce((s, x) => s + (Number(x) || 0), 0);
 }
 
 /**
@@ -107,85 +110,85 @@ function add(c, kind, n) {
  * characters: the engine doesn't stop you). Returns { ok, paid: [[kind, n]…], why } — `paid` can be given back (refund).
  */
 export function pay(rules, c, cost, { enforce = true } = {}) {
-    const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
-    if (k.free) return { ok: true, paid: [] };
-    if (k.never) return { ok: false, paid: [], why: 'not allowed' };
-    const left = leftOf(rules, c);
-    if (k.turn) {
-        const cap = capacity(rules, c);
-        const fresh = Object.entries(cap).every(([x, n]) => left[x] >= n);
-        if (!fresh && enforce) return { ok: false, paid: [], why: 'it takes the whole turn' };
-        const paid = Object.entries(left).filter(([, n]) => n > 0);
-        for (const [x, n] of paid) add(c, x, n);
-        return { ok: true, paid };
-    }
-    const E = economyOf(rules);
-    const from = [k.kind, ...((E.uses || {})[k.kind] || [])];
-    let need = k.n;
-    const plan = [];
-    for (const x of from) {
-        const n = Math.min(need, Math.max(0, left[x] ?? 0));
-        if (n > 0) { plan.push([x, n]); need -= n; }
-        if (!need) break;
-    }
-    if (need > 0) {
-        if (enforce) return { ok: false, paid: [], why: `no ${k.kind} left` };
-        plan.push([k.kind, need]); // counted anyway
-    }
-    for (const [x, n] of plan) add(c, x, n);
-    return { ok: true, paid: plan, over: need > 0 };
+  const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
+  if (k.free) return { ok: true, paid: [] };
+  if (k.never) return { ok: false, paid: [], why: 'not allowed' };
+  const left = leftOf(rules, c);
+  if (k.turn) {
+    const cap = capacity(rules, c);
+    const fresh = Object.entries(cap).every(([x, n]) => left[x] >= n);
+    if (!fresh && enforce) return { ok: false, paid: [], why: 'it takes the whole turn' };
+    const paid = Object.entries(left).filter(([, n]) => n > 0);
+    for (const [x, n] of paid) add(c, x, n);
+    return { ok: true, paid };
+  }
+  const E = economyOf(rules);
+  const from = [k.kind, ...((E.uses || {})[k.kind] || [])];
+  let need = k.n;
+  const plan = [];
+  for (const x of from) {
+    const n = Math.min(need, Math.max(0, left[x] ?? 0));
+    if (n > 0) { plan.push([x, n]); need -= n; }
+    if (!need) break;
+  }
+  if (need > 0) {
+    if (enforce) return { ok: false, paid: [], why: `no ${k.kind} left` };
+    plan.push([k.kind, need]); // counted anyway
+  }
+  for (const [x, n] of plan) add(c, x, n);
+  return { ok: true, paid: plan, over: need > 0 };
 }
 
 /** Give back what a pay() took (an action that turned into another one). */
 export function refund(c, paid) {
-    for (const [x, n] of paid || []) add(c, x, -n);
+  for (const [x, n] of paid || []) add(c, x, -n);
 }
 
 /** Take again what a pay() took (put back after a refund). */
 export function charge(c, paid) {
-    for (const [x, n] of paid || []) add(c, x, n);
+  for (const [x, n] of paid || []) add(c, x, n);
 }
 
 /** "no actions left this turn (2 a turn)" / "no main action left this turn (0 main, 1 move left)". */
 export function noneLeftText(rules, c, cost) {
-    const E = economyOf(rules);
-    const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
-    if (E.legacy) return `no actions left this turn (${actionsOf(c)} action${actionsOf(c) === 1 ? '' : 's'} a turn)`;
-    if (k.turn) return `not a whole turn left (${leftText(rules, c)} left)`;
-    return `no ${k.kind || ''} action left this turn (${leftText(rules, c)} left)`.replace('no  action', 'no action');
+  const E = economyOf(rules);
+  const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
+  if (E.legacy) return `no actions left this turn (${actionsOf(c)} action${actionsOf(c) === 1 ? '' : 's'} a turn)`;
+  if (k.turn) return `not a whole turn left (${leftText(rules, c)} left)`;
+  return `no ${k.kind || ''} action left this turn (${leftText(rules, c)} left)`.replace('no action', 'no action');
 }
 
 /** More of the extra kind this turn (a maneuver's self.actions). */
 export function grant(rules, c, n) {
-    const E = economyOf(rules);
-    add(c, E.extra || E.kinds[0].name, -n);
+  const E = economyOf(rules);
+  add(c, E.extra || E.kinds[0].name, -n);
 }
 
 /** A turn starts: nothing used, except what it owes from last turn (of the extra kind). */
 export function resetUse(rules, c, owed = 0) {
-    const E = economyOf(rules);
-    c.usedBy = {};
-    c.used = 0;
-    delete c.overrideUse; // "override resource" is for one turn only
-    if (owed) add(c, E.extra || E.kinds[0].name, owed);
+  const E = economyOf(rules);
+  c.usedBy = {};
+  c.used = 0;
+  delete c.overrideUse; // "override resource" is for one turn only
+  if (owed) add(c, E.extra || E.kinds[0].name, owed);
 }
 
 /** Can `c` still pay `cost` this turn? */
 export function canPay(rules, c, cost) {
-    const copy = { ...c, usedBy: { ...usedOf(c) } };
-    return pay(rules, copy, cost, { enforce: true }).ok;
+  const copy = { ...c, usedBy: { ...usedOf(c) } };
+  return pay(rules, copy, cost, { enforce: true }).ok;
 }
 
 /** Every action id by what it costs, for the LLM: "attack, cast: 1 main; move, retreat, ready: 1 move; hold: free". */
 export function economyCostsText(rules) {
-    const by = new Map();
-    for (const id of allActionIds(rules)) {
-        const eff = effectOf(rules, id);
-        if (!eff) continue;
-        const w = eff.effect === 'posture' ? 'as each posture change says' : costWords(rules, stepCost(rules, eff));
-        by.set(w, [...(by.get(w) || []), id]);
-    }
-    return [...by].map(([w, ids]) => `${ids.join(', ')}: ${w}`).join('; ');
+  const by = new Map();
+  for (const id of allActionIds(rules)) {
+    const eff = effectOf(rules, id);
+    if (!eff) continue;
+    const w = eff.effect === 'posture' ? 'as each posture change says' : costWords(rules, stepCost(rules, eff));
+    by.set(w, [...(by.get(w) || []), id]);
+  }
+  return [...by].map(([w, ids]) => `${ids.join(', ')}: ${w}`).join('; ');
 }
 
 /**
@@ -193,11 +196,11 @@ export function economyCostsText(rules) {
  * The player is held to the rules' economy unless "override resource" is ticked for this turn (c.overrideUse).
  */
 export function gate(rules, c, cost) {
-    const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
-    if (k.free) return { ok: true, free: true, spent: [] };
-    if (k.never) return { ok: !!c.overrideUse, spent: [], why: 'the rules don\'t allow it', never: true };
-    if (canPay(rules, c, k)) return { ok: true, spent: [] };
-    const left = leftOf(rules, c);
-    const spent = k.turn ? Object.keys(left).filter(x => left[x] < capacity(rules, c)[x]) : [k.kind];
-    return { ok: !!c.overrideUse, spent, why: noneLeftText(rules, c, k) };
+  const k = typeof cost === 'object' && cost ? cost : readCost(rules, cost);
+  if (k.free) return { ok: true, free: true, spent: [] };
+  if (k.never) return { ok: !!c.overrideUse, spent: [], why: 'the rules don\'t allow it', never: true };
+  if (canPay(rules, c, k)) return { ok: true, spent: [] };
+  const left = leftOf(rules, c);
+  const spent = k.turn ? Object.keys(left).filter(x => left[x] < capacity(rules, c)[x]) : [k.kind];
+  return { ok: !!c.overrideUse, spent, why: noneLeftText(rules, c, k) };
 }

@@ -316,7 +316,9 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         const kw = [];
         for (const m of Array.isArray(ch.macros) ? ch.macros : []) {
             if (!m?.from || m.row === 'trait' || !isRow(m.from, w)) continue;
-            kw.push(String(m.name || '').toLowerCase(), ...macroArgs(m).map(x => String(x).toLowerCase()));
+            // a damage effect's dice and type are not the attack's keywords: each damage part is matched on its own type
+            const deals = (homebrew.dealEffects || []).includes(String(m.name || '').toLowerCase());
+            kw.push(String(m.name || '').toLowerCase(), ...(deals ? [] : macroArgs(m).map(x => String(x).toLowerCase())));
         }
         if (kw.length) w.keywords = [...new Set(kw.filter(Boolean))];
     }

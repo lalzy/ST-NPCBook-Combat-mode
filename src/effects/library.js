@@ -70,12 +70,21 @@ export function getEffect(name) {
 }
 
 /** What one effect is about, for pickers and prompts: { name, text, params, aliases }. */
-export const effectSummary = (d) => ({
-    name: keyOf(d?.name),
-    text: str(d?.text),
-    params: (Array.isArray(d?.params) ? d.params : []).map(str).filter(Boolean),
-    aliases: (Array.isArray(d?.aliases) ? d.aliases : []).map(keyOf).filter(Boolean),
-});
+export const effectSummary = (d) => {
+    const params = (Array.isArray(d?.params) ? d.params : []).map(str).filter(Boolean);
+    const n = normalizeMacroDef(d);
+    return {
+        name: keyOf(d?.name),
+        text: str(d?.text),
+        params,
+        aliases: (Array.isArray(d?.aliases) ? d.aliases : []).map(keyOf).filter(Boolean),
+        // API 2: what the character sheet needs to show it
+        defaults: n?.defaults || {},
+        kind: n?.kind || '',
+        damageType: n?.damageType || '',
+        ui: n?.ui || { fields: {}, uses: [] },
+    };
+};
 
 /** Problems with one definition (empty when it reads). */
 export function effectProblems(d) {
@@ -188,6 +197,13 @@ export function seedCoreEffects(restore = false) {
     const defaults = templateEffects();
     const seen = new Set(Array.isArray(sc.coreSeen) ? sc.coreSeen : []);
     const todo = restore ? defaults : defaults.filter(d => !seen.has(d.name));
+    // core effects already in the library from before effects had a ui: they get the core's ui (nothing else changes)
+    let touched = false;
+    for (const d of defaults.filter(x => x.ui)) {
+        const own = store().find(x => str(x?.name).toLowerCase() === d.name && !x.ui);
+        if (own) { own.ui = copy(d.ui); touched = true; }
+    }
+    if (touched && !todo.length) changed();
     sc.coreSeen = [...new Set([...seen, ...defaults.map(d => d.name)])];
     if (!todo.length) { saveSettings(); return 0; }
     return importEffects(copy(todo), restore ? 'merge' : 'keep').added;
@@ -202,9 +218,10 @@ export function effectsScopeChanged() {
 /** window.CombatMode.effects: what other extensions (the character sheet) read. */
 export function effectsApi() {
     return {
-        version: 1,
+        // 2: summaries carry defaults, kind ('damage-type'), damageType and ui ({ fields: { param: widget }, uses: [field] })
+        version: 2,
         event: EFFECTS_EVENT,
-        /** [{ name, text, params, aliases }] sorted by name. */
+        /** [{ name, text, params, aliases, defaults, kind, damageType, ui }] sorted by name. */
         list: () => effectList().map(effectSummary),
         /** One effect's summary by name or alias, or null. */
         get: (name) => { const d = getEffect(name); return d ? effectSummary(d) : null; },

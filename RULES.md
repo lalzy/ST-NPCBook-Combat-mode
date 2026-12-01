@@ -624,6 +624,23 @@ The first time this version runs, the `macros` of every stored Combat and charac
 | `pools` | `{}` | `{ resource name: formula }`: added to that resource (now and its maximum) when the fight starts (a blessing or ritual done before the fight). `"FP"` or the first resource's name for FP. |
 | `conditions` | `[]` | Conditions the effect **brings with it** (each the same shape as the rules' `conditions`): a `burn` effect with its own *Burning*, a `fear` effect with its own *Frightened*. They are there in every fight whose effects library has the effect, so an effect needs no rules to work. A rules condition of the same name wins. |
 
+### Damage effects (effects API 2)
+Three more fields on an effect definition:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `kind` | `""` | `damage-type`: the effect names a damage type. It does nothing on its own; it is picked as the type of a `damage` effect (or of `resist`, `weak`, `immune`). |
+| `damageType` | the name without `damage-` | For a `damage-type` effect: the type word it stands for (`damage-cold` → `cold`). |
+| `ui` | `{}` | What the character sheet shows for it. `fields`: `{ param: widget }`, one input per param (`dice`, `damageType`, `number`, `text`, `condition`, `attribute`, `skill`, `resource`). `uses`: ability blocks it brings with it when picked (`successRoll`, `vsRoll`, `resist`, `dc`, `save`, `hitType`, `target`, `delivery`, `cost`). |
+
+The core library has `damage-cut`, `damage-pierce`, `damage-blunt`, `damage-fire`, `damage-cold`, `damage-shock`, `damage-poison`, `damage-arcane`, `damage-necrotic` and `damage-holy`, and the effect **`damage <dice> <type>`**. An attack or ability can have any number of `damage` effects, and each is a separate damage part:
+
+- *Sword of cold*, attack *Swing*: `damage 1d8 damage-cut; damage 3 damage-cold`. A hit rolls 1d8 cut and adds 3 cold.
+- A target with `immune damage-cold` (or `immune cold`) takes only the cut. A target immune to cut and cold takes nothing. `resist cold` halves only the cold part.
+- Each part gets its own armor and wound multiplier. Push, knockback and similar on-hit effects happen once (on the first part).
+
+The sheet's own `Damage` field (the older way) still works and is the first part.
+
 **Where a macro is written decides what it applies to.** NPC Book - Character Sheet sends a macro for each entry in a row's **Effects** field and each `{{…}}` in its **notes**, and says which row it is on (`row`): a trait or an item (the character as a whole, and that item's attacks), an ability, or one attack of an item. **A name never does anything**: an item called "Sword of Haste" or a trait called "Extra Attack" has no effect unless its Effects field (or a `{{…}}` in its notes) says so. Effects are optional: a spell such as *Wish* can have none and only notes, which the LLM reads and narrates. A macro written on an ability or one attack **only works on that row**: its `mods` count for that ability or attack only, and it never changes the character as a whole (a `phase` written on a spell doesn't make its caster ethereal: use a condition for that).
 
 **Attack fields** (written directly in the definition, or inside an `attack` object). These apply to the attack or ability the macro is written on (the same item or ability), or, with `only`, to the combatant's attacks whose keywords match.
@@ -638,6 +655,7 @@ The first time this version runs, the `macros` of every stored Combat and charac
 | `heal` | dice text (`"1d6"`, `"2d6+2"`; a param's text goes in as written: `heal 2d6`): the one it hits or is used on heals that much (never above its max). Healed above the down threshold, it is back up. |
 | `restore` | `{ resource: formula }`: those resources of the one it is used on go up by that much (`{ "Fatigue": "5" }`; a count-up resource shows it as that much less used). |
 | `revive` | `true`: wakes the one it is used on if it is down: passed out (over-exerted) it wakes as with the *wake* action; hurt but above the down threshold, it gets up; still at or below it, the log says it is too badly hurt. |
+| `deals` | `[{ "dice": "{dice}", "type": "{type}" }]`: **damage parts**. Each one is its own damage roll with its own damage type (`"1d8"`, or a static `"3"`), checked on its own against the target's immunity, resistance and weakness to that type. The type may be a word (`cold`) or the name of a damage-type effect (`damage-cold`). An ability whose own effect is `none` and that has parts does damage. See *Damage effects* below. |
 | `disarm` | `true`: the one hit drops what is in its primary hand (counting hands). |
 | `knockdown` | `true`: the one hit falls into the rules' `postures.knockdown` posture. |
 | `temporary` | formula (rounds) and `temporaryEnd` (`vanish` · `die`): the combatant with it (a summon's sheet: the *Summoned* trait) is gone after that many rounds: vanish = desummoned (leaves the fight), die = dead. With a summon's own `turns` too, the shorter one counts. |

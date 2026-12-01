@@ -3,18 +3,18 @@
  * whose meaning comes from rule data, never from the code.
  *
  * Definitions come from (later wins on the same name):
- *   1. the character sheet's rules (`macros`, sent with each character as `macroDefs`),
- *   2. this Combat rules pack (`macros`).
+ * 1. the character sheet's rules (`macros`, sent with each character as `macroDefs`),
+ * 2. this Combat rules pack (`macros`).
  *
  * A definition:
- *   { name, aliases: [], params: ["keyword"], defaults: { keyword: "" }, text: "what it does",
- *     actions: formula,          extra actions a turn
- *     actionsTimes: formula,     actions a turn are multiplied by this (haste: "2")
- *     immune: ["{keyword}"],     hits from the other side whose keywords match do nothing
- *     damageTaken: [{ match: "{keyword}", mult: formula }]   injury from matching hits × mult (0.5 resist, 2 vulnerable)
- *     mods: { attack, defense, damage, skill, resist, move, dr, all: formula,     always-on modifiers; damage may hold
- *             dice ("1d6", "{N}d6+2"), rolled with every damage roll; any other key is one defense by its name
- *             ("block": "2" adds 2 to Block only, the defense names come from the game system pack) } }
+ * { name, aliases: [], params: ["keyword"], defaults: { keyword: "" }, text: "what it does",
+ *   actions: formula, extra actions a turn
+ *   actionsTimes: formula, actions a turn are multiplied by this (haste: "2")
+ *   immune: ["{keyword}"], hits from the other side whose keywords match do nothing
+ *   damageTaken: [{ match: "{keyword}", mult: formula }] injury from matching hits × mult (0.5 resist, 2 vulnerable)
+ *   mods: { attack, defense, damage, skill, resist, move, dr, all: formula, always-on modifiers; damage may hold
+ *     dice ("1d6", "{N}d6+2"), rolled with every damage roll; any other key is one defense by its name
+ *     ("block": "2" adds 2 to Block only, the defense names come from the game system pack) } }
  * Formulas use the combat formula language; the params are variables in braces ({TIMES}), as are {HPMAX} {HP} {FPMAX} {FP}.
  * In `immune` / `damageTaken[].match`, {param} is replaced by the text written in the macro.
  */
@@ -22,6 +22,25 @@ import { evalFormula, formulaError, formulaVars } from '../core/formula.js';
 import { normalizeTrigger } from './triggers.js';
 
 export const MACRO_NAME_RX = /^[a-z][a-z0-9-]*$/;
+/** Effect kinds (an effect's `kind`). */
+export const EFFECT_KINDS = ['damage-type'];
+/** How the sheet edits one param of an effect (ui.fields): dice ("2d6", "1d8+2" or a static "3"), a damage type (an
+ * effect of kind damage-type), a number, a word / text, a condition name, an attribute, a skill, a resource. */
+export const UI_WIDGETS = ['dice', 'damageType', 'number', 'text', 'condition', 'attribute', 'skill', 'resource'];
+/** Ability / attack fields an effect uses (ui.uses): shown on the sheet as soon as the effect is picked. */
+export const UI_USES = ['successRoll', 'vsRoll', 'resist', 'dc', 'save', 'hitType', 'target', 'delivery', 'cost'];
+
+/** An effect's ui, cleaned: { fields: { param: widget }, uses: [field] } (params not in fields are text). */
+export function uiOf(u, params = []) {
+  const o = u && typeof u === 'object' && !Array.isArray(u) ? u : {};
+  const F = o.fields && typeof o.fields === 'object' && !Array.isArray(o.fields) ? o.fields : {};
+  const fields = {};
+  for (const p of params) {
+    const w = Object.entries(F).find(([k]) => k.toLowerCase() === p.toLowerCase())?.[1];
+    if (UI_WIDGETS.includes(str(w))) fields[p] = str(w);
+  }
+  return { fields, uses: arr(o.uses).map(str).filter(x => UI_USES.includes(x)) };
+}
 const PARAM_RX = /^[A-Za-z_]+$/;
 export const MACRO_MODS = ['attack', 'defense', 'damage', 'skill', 'resist', 'move', 'dr', 'dice', 'all'];
 /** A mods key that names one defense (block, parry, dodge…). */
@@ -32,99 +51,107 @@ const arr = (v) => (Array.isArray(v) ? v : v === undefined || v === null || v ==
 
 /** A formula that reads; '' when empty or broken (`bad` collects the problems). */
 function formulaOf(v, params, where, bad) {
-    if (v === undefined || v === null) return '';
-    const s = str(v);
-    if (!s) return '';
-    const e = formulaError(s, params);
-    if (e) { bad?.push(`${where} "${s}": ${e}`); return ''; }
-    return s;
+  if (v === undefined || v === null) return '';
+  const s = str(v);
+  if (!s) return '';
+  const e = formulaError(s, params);
+  if (e) { bad?.push(`${where} "${s}": ${e}`); return ''; }
+  return s;
 }
 
 /** One definition, cleaned; null when it has no usable name. `bad` (optional) collects formula problems. */
 /** Built-in formula variables a macro param may not be named after, by the field that has them (case ignored). */
 export const RESERVED_VARS = {
-    scale: ['N', 'LEVEL', 'COST', 'CAST'],
-    area: ['YARDS', 'RADIUS', 'MARGIN'], frag: ['YARDS', 'MARGIN'], push: ['MARGIN', 'DAMAGE', 'INJURY'], damageMargin: ['MARGIN', 'N', 'LEVEL'],
-    on: ['MARGIN', 'DAMAGE', 'INJURY', 'ROLL', 'SUCCESS', 'YARDS', 'DEAD', 'DEFENSE', 'LEVEL', 'COST'],
+  scale: ['N', 'LEVEL', 'COST', 'CAST'],
+  area: ['YARDS', 'RADIUS', 'MARGIN'], frag: ['YARDS', 'MARGIN'], push: ['MARGIN', 'DAMAGE', 'INJURY'], damageMargin: ['MARGIN', 'N', 'LEVEL'],
+  on: ['MARGIN', 'DAMAGE', 'INJURY', 'ROLL', 'SUCCESS', 'YARDS', 'DEAD', 'DEFENSE', 'LEVEL', 'COST'],
 };
 
 export function normalizeMacroDef(d, bad = null) {
-    if (!d || typeof d !== 'object') return null;
-    const name = str(d.name).toLowerCase().replace(/^\{\{|\}\}$/g, '').trim();
-    if (!MACRO_NAME_RX.test(name)) return null;
-    const params = arr(d.params).map(str).filter(p => PARAM_RX.test(p));
-    // a param named like a built-in variable ({N}, {LEVEL}, {DAMAGE}…) would silently read the built-in: refused
-    const A = d.attack && typeof d.attack === 'object' ? d.attack : {};
-    const has = (k) => d[k] !== undefined || A[k] !== undefined;
-    const reserved = Object.entries(RESERVED_VARS).filter(([k]) => has(k)).flatMap(([, v]) => v);
-    const clash = params.filter(p => reserved.includes(p.toUpperCase()));
-    if (clash.length) { if (bad) bad.push(`macros "${name}": param${clash.length > 1 ? 's' : ''} ${clash.map(p => `"${p}"`).join(', ')} ${clash.length > 1 ? 'are' : 'is'} the name of a built-in variable ({${clash[0].toUpperCase()}}); rename ${clash.length > 1 ? 'them' : 'it'} (e.g. "${clash[0]}_value") · this macro is off`); return null; }
-    const defaults = {};
-    const D = d.defaults && typeof d.defaults === 'object' ? d.defaults : {};
-    for (const p of params) {
-        const v = Object.entries(D).find(([k]) => k.toLowerCase() === p.toLowerCase())?.[1];
-        defaults[p] = v === undefined || v === null ? '' : str(v);
-    }
-    const at = `macros "${name}"`;
-    const mods = {};
-    const M = d.mods && typeof d.mods === 'object' ? d.mods : {};
-    // already split (a definition normalized before): keep its dice
-    let damageDice = arr(d.damageDice).filter(x => x && Number(x.sides) >= 2 && !formulaError(str(x.count) || '1', params)).map(x => ({ count: str(x.count) || '1', sides: Number(x.sides) }));
-    for (const k of MACRO_MODS) {
-        let src = M[k];
-        if (k === 'damage' && src !== undefined && src !== null) { const sp = splitDice(str(src), params, `${at} mods.damage`, bad); damageDice = [...damageDice, ...sp.dice]; src = sp.rest; }
-        const f = formulaOf(src, params, `${at} mods.${k}`, bad); if (f) mods[k] = f;
-    }
-    // any other key names a defense (dodge, parry, block… as the game system pack names them): a modifier to that one only
-    for (const [k, v] of Object.entries(M)) {
-        const key = str(k).toLowerCase();
-        if (MACRO_MODS.includes(key) || !DEFENSE_KEY_RX.test(key)) continue;
-        const f = formulaOf(v, params, `${at} mods.${key}`, bad); if (f) mods[key] = f;
-    }
-    const words = (v) => arr(v).map(str).filter(Boolean);
-    const WM = d.woundMult && typeof d.woundMult === 'object' ? d.woundMult : {};
-    const woundMult = {};
-    for (const [k, v] of Object.entries(WM)) { const f = formulaOf(v, params, `${at} woundMult.${k}`, bad); if (f && str(k)) woundMult[str(k).toLowerCase()] = f; }
-    const P = d.pools && typeof d.pools === 'object' ? d.pools : {};
-    const pools = {};
-    for (const [k, v] of Object.entries(P)) { const f = formulaOf(v, params, `${at} pools.${k}`, bad); if (f && str(k)) pools[str(k)] = f; }
-    return {
-        name,
-        aliases: arr(d.aliases).map(a => str(a).toLowerCase()).filter(a => MACRO_NAME_RX.test(a) && a !== name),
-        // mods (and damage dice) only count for attacks / abilities whose keywords match one of these ([] = always)
-        only: words(d.only),
-        // keywords of attacks that get through this combatant's immunities anyway ("affects insubstantial")
-        immuneExcept: words(d.immuneExcept),
-        // a named state (insubstantial, ethereal…): attacks between combatants in different phases do nothing,
-        // unless the attack or its user `affects` the other's phase ("normal" = no phase, "*" = any)
-        phase: str(d.phase),
-        affects: words(d.affects),
-        body: str(d.body),                       // hit-location table: one of the rules' bodies
-        woundMult,                               // damage type → multiplier, replacing the attack's own (injury tolerance)
-        woundMultAt: d.woundMultAt === 'all' ? 'all' : 'base', // all: also replaces location multipliers
-        injuryCap: formulaOf(d.injuryCap, params, `${at} injuryCap`, bad), // most injury one hit can do ({INJURY} too)
-        noWounds: d.noWounds === true,           // no crippling / severing at hit locations
-        // a temporary combatant (a summon): it is gone after this many rounds; temporaryEnd 'vanish' (default) or 'die'
-        temporary: formulaOf(d.temporary, params, `${at} temporary`, bad),
-        temporaryEnd: str(d.temporaryEnd), // may name a param ({end})
-        immuneConditions: arr(d.immuneConditions).map(str).filter(Boolean), // rules conditions it never gets ("Bleeding*": every name starting so)
-        // conditions this effect brings (same shape as rules.conditions); the rules' own of the same name win
-        conditions: arr(d.conditions).filter(x => x && typeof x === 'object' && !Array.isArray(x) && str(x.name)).map(x => structuredClone(x)),
-        pools,                                   // resource name → added to it (current and max) when the fight starts
-        attack: attackFields(d.attack && typeof d.attack === 'object' ? { ...d.attack, ...d } : d, params, at, bad), // fields for the attack it is written on (area, push, scale…)
-        params,
-        defaults,
-        text: str(d.text),
-        actions: formulaOf(d.actions, params, `${at} actions`, bad),
-        actionsTimes: formulaOf(d.actionsTimes, params, `${at} actionsTimes`, bad),
-        immune: arr(d.immune).map(str).filter(Boolean),
-        damageTaken: arr(d.damageTaken).filter(x => x && typeof x === 'object' && str(x.match))
-            .map((x, i) => ({ match: str(x.match), mult: formulaOf(x.mult, params, `${at} damageTaken[${i}].mult`, bad) || '1' })),
-        mods,
-        damageDice,
-        // triggers the character gets (engine/triggers.js): home-brew callbacks and reactions
-        on: arr(d.on).map(t => normalizeTrigger(t)).filter(Boolean),
-    };
+  if (!d || typeof d !== 'object') return null;
+  const name = str(d.name).toLowerCase().replace(/^\{\{|\}\}$/g, '').trim();
+  if (!MACRO_NAME_RX.test(name)) return null;
+  const params = arr(d.params).map(str).filter(p => PARAM_RX.test(p));
+  // a param named like a built-in variable ({N}, {LEVEL}, {DAMAGE}…) would silently read the built-in: refused
+  const A = d.attack && typeof d.attack === 'object' ? d.attack : {};
+  const has = (k) => d[k] !== undefined || A[k] !== undefined;
+  const reserved = Object.entries(RESERVED_VARS).filter(([k]) => has(k)).flatMap(([, v]) => v);
+  const clash = params.filter(p => reserved.includes(p.toUpperCase()));
+  if (clash.length) { if (bad) bad.push(`macros "${name}": param${clash.length > 1 ? 's' : ''} ${clash.map(p => `"${p}"`).join(', ')} ${clash.length > 1 ? 'are' : 'is'} the name of a built-in variable ({${clash[0].toUpperCase()}}); rename ${clash.length > 1 ? 'them' : 'it'} (e.g. "${clash[0]}_value") · this macro is off`); return null; }
+  const defaults = {};
+  const D = d.defaults && typeof d.defaults === 'object' ? d.defaults : {};
+  for (const p of params) {
+    const v = Object.entries(D).find(([k]) => k.toLowerCase() === p.toLowerCase())?.[1];
+    defaults[p] = v === undefined || v === null ? '' : str(v);
+  }
+  const at = `macros "${name}"`;
+  const mods = {};
+  const M = d.mods && typeof d.mods === 'object' ? d.mods : {};
+  // already split (a definition normalized before): keep its dice
+  let damageDice = arr(d.damageDice).filter(x => x && Number(x.sides) >= 2 && !formulaError(str(x.count) || '1', params)).map(x => ({ count: str(x.count) || '1', sides: Number(x.sides) }));
+  for (const k of MACRO_MODS) {
+    let src = M[k];
+    if (k === 'damage' && src !== undefined && src !== null) { const sp = splitDice(str(src), params, `${at} mods.damage`, bad); damageDice = [...damageDice, ...sp.dice]; src = sp.rest; }
+    const f = formulaOf(src, params, `${at} mods.${k}`, bad); if (f) mods[k] = f;
+  }
+  // any other key names a defense (dodge, parry, block… as the game system pack names them): a modifier to that one only
+  for (const [k, v] of Object.entries(M)) {
+    const key = str(k).toLowerCase();
+    if (MACRO_MODS.includes(key) || !DEFENSE_KEY_RX.test(key)) continue;
+    const f = formulaOf(v, params, `${at} mods.${key}`, bad); if (f) mods[key] = f;
+  }
+  const words = (v) => arr(v).map(str).filter(Boolean);
+  const WM = d.woundMult && typeof d.woundMult === 'object' ? d.woundMult : {};
+  const woundMult = {};
+  for (const [k, v] of Object.entries(WM)) { const f = formulaOf(v, params, `${at} woundMult.${k}`, bad); if (f && str(k)) woundMult[str(k).toLowerCase()] = f; }
+  const P = d.pools && typeof d.pools === 'object' ? d.pools : {};
+  const pools = {};
+  for (const [k, v] of Object.entries(P)) { const f = formulaOf(v, params, `${at} pools.${k}`, bad); if (f && str(k)) pools[str(k)] = f; }
+  return {
+    name,
+    // what kind of effect it is: 'damage-type' (a damage type: cold, slash… what immune / resist / weak name), or ''
+    kind: EFFECT_KINDS.includes(str(d.kind).toLowerCase()) ? str(d.kind).toLowerCase() : '',
+    // a damage-type effect's type word (default: its name without "damage-": damage-cold → cold)
+    damageType: str(d.kind).toLowerCase() === 'damage-type' ? (str(d.damageType).toLowerCase() || name.replace(/^damage-/, '')) : '',
+    // what the character sheet shows when the effect is picked (Effects API 2): a field per param, and the ability /
+    // attack fields it uses (see uiOf)
+    ui: uiOf(d.ui, params),
+    aliases: arr(d.aliases).map(a => str(a).toLowerCase()).filter(a => MACRO_NAME_RX.test(a) && a !== name),
+    // mods (and damage dice) only count for attacks / abilities whose keywords match one of these ([] = always)
+    only: words(d.only),
+    // keywords of attacks that get through this combatant's immunities anyway ("affects insubstantial")
+    immuneExcept: words(d.immuneExcept),
+    // a named state (insubstantial, ethereal…): attacks between combatants in different phases do nothing,
+    // unless the attack or its user `affects` the other's phase ("normal" = no phase, "*" = any)
+    phase: str(d.phase),
+    affects: words(d.affects),
+    body: str(d.body), // hit-location table: one of the rules' bodies
+    woundMult, // damage type → multiplier, replacing the attack's own (injury tolerance)
+    woundMultAt: d.woundMultAt === 'all' ? 'all' : 'base', // all: also replaces location multipliers
+    injuryCap: formulaOf(d.injuryCap, params, `${at} injuryCap`, bad), // most injury one hit can do ({INJURY} too)
+    noWounds: d.noWounds === true, // no crippling / severing at hit locations
+    // a temporary combatant (a summon): it is gone after this many rounds; temporaryEnd 'vanish' (default) or 'die'
+    temporary: formulaOf(d.temporary, params, `${at} temporary`, bad),
+    temporaryEnd: str(d.temporaryEnd), // may name a param ({end})
+    immuneConditions: arr(d.immuneConditions).map(str).filter(Boolean), // rules conditions it never gets ("Bleeding*": every name starting so)
+    // conditions this effect brings (same shape as rules.conditions); the rules' own of the same name win
+    conditions: arr(d.conditions).filter(x => x && typeof x === 'object' && !Array.isArray(x) && str(x.name)).map(x => structuredClone(x)),
+    pools, // resource name → added to it (current and max) when the fight starts
+    attack: attackFields(d.attack && typeof d.attack === 'object' ? { ...d.attack, ...d } : d, params, at, bad), // fields for the attack it is written on (area, push, scale…)
+    params,
+    defaults,
+    text: str(d.text),
+    actions: formulaOf(d.actions, params, `${at} actions`, bad),
+    actionsTimes: formulaOf(d.actionsTimes, params, `${at} actionsTimes`, bad),
+    actionCost: str(d.actionCost).toLowerCase(),
+    immune: arr(d.immune).map(str).filter(Boolean),
+    damageTaken: arr(d.damageTaken).filter(x => x && typeof x === 'object' && str(x.match))
+      .map((x, i) => ({ match: str(x.match), mult: formulaOf(x.mult, params, `${at} damageTaken[${i}].mult`, bad) || '1' })),
+    mods,
+    damageDice,
+    // triggers the character gets (engine/triggers.js): home-brew callbacks and reactions
+    on: arr(d.on).map(t => normalizeTrigger(t)).filter(Boolean),
+  };
 }
 
 /** Variables formulas in attack fields may use besides the params (see RULES.md → macros → attack fields). */
@@ -132,100 +159,105 @@ export const ATTACK_VARS = ['YARDS', 'RADIUS', 'MARGIN', 'N', 'LEVEL', 'DAMAGE',
 
 /** "2d6+1 cut", "3d", "5 burn" → { n, sides, add, type } (null when it doesn't read). Dice counts may be formulas in braces. */
 export function parseDamageText(text) {
-    if (text && typeof text === 'object') return Number.isFinite(Number(text.add)) || Number(text.n) > 0 ? { n: Number(text.n) || 0, sides: Number(text.sides) || 6, add: Number(text.add) || 0, type: String(text.type || '').toLowerCase() } : null;
-    const m = /^\s*(?:(\d+)\s*d\s*(\d*))?\s*([+-]\s*\d+)?\s*([a-z][a-z+\-]*)?\s*$/i.exec(String(text || ''));
-    if (!m || (!m[1] && !m[3])) {
-        const flat = /^\s*(\d+)\s*([a-z][a-z+\-]*)?\s*$/i.exec(String(text || ''));
-        return flat ? { n: 0, sides: 6, add: Number(flat[1]), type: (flat[2] || '').toLowerCase() } : null;
-    }
-    return { n: m[1] ? Number(m[1]) : 0, sides: m[2] ? Number(m[2]) : 6, add: m[3] ? Number(m[3].replace(/\s+/g, '')) : 0, type: (m[4] || '').toLowerCase() };
+  if (text && typeof text === 'object') return Number.isFinite(Number(text.add)) || Number(text.n) > 0 ? { n: Number(text.n) || 0, sides: Number(text.sides) || 6, add: Number(text.add) || 0, type: String(text.type || '').toLowerCase() } : null;
+  const m = /^\s*(?:(\d+)\s*d\s*(\d*))?\s*([+-]\s*\d+)?\s*([a-z][a-z+-]*)?\s*$/i.exec(String(text || ''));
+  if (!m || (!m[1] && !m[3])) {
+    const flat = /^\s*(\d+)\s*([a-z][a-z+-]*)?\s*$/i.exec(String(text || ''));
+    return flat ? { n: 0, sides: 6, add: Number(flat[1]), type: (flat[2] || '').toLowerCase() } : null;
+  }
+  return { n: m[1] ? Number(m[1]) : 0, sides: m[2] ? Number(m[2]) : 6, add: m[3] ? Number(m[3].replace(/\s+/g, '')) : 0, type: (m[4] || '').toLowerCase() };
 }
 
 /** The attack fields of a macro definition, cleaned ({} when it has none). */
 function attackFields(d, params, at, bad) {
-    const P = [...params, ...ATTACK_VARS];
-    const f = (v, where) => formulaOf(v, P, `${at} ${where}`, bad);
-    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
-    const words = (v) => arr(v).map(x => str(x).toLowerCase()).filter(Boolean);
-    const rollOf = (r) => (obj(r) && str(r.stat) ? { stat: str(r.stat), mod: f(r.mod, 'roll.mod') } : null);
-    const out = {};
-    const A = obj(d.area);
-    if (A && f(A.radius, 'area.radius')) {
-        out.area = {
-            radius: f(A.radius, 'area.radius'), falloff: f(A.falloff, 'area.falloff') || '1',
-            center: A.center === 'self' ? 'self' : 'target',
-            hits: ['all', 'enemies', 'others'].includes(A.hits) ? A.hits : 'all',
-            defenses: words(A.defenses), defended: A.defended === 'half' ? 'half' : 'none',
-            scatter: f(A.scatter, 'area.scatter'),
-        };
-    }
-    const F = obj(d.frag);
-    if (F && parseDamageText(F.damage) && f(F.radius, 'frag.radius')) {
-        out.frag = { damage: parseDamageText(F.damage), radius: f(F.radius, 'frag.radius'), skill: f(F.skill, 'frag.skill') || '10',
-            hits: f(F.hits, 'frag.hits') || '1', defenses: words(F.defenses) };
-    }
-    const pushes = arr(d.push).map(obj).filter(x => x && f(x.yards, 'push.yards')).map(x => pushOf(x, f, rollOf));
-    if (pushes.length) out.push = pushes;
-    if (f(d.armorDivisor, 'armorDivisor')) out.armorDivisor = f(d.armorDivisor, 'armorDivisor');
-    if (f(d.rof, 'rof')) out.rof = f(d.rof, 'rof');
-    if (f(d.recoil, 'recoil')) out.recoil = f(d.recoil, 'recoil');
-    if (f(d.acc, 'acc')) out.acc = f(d.acc, 'acc');
-    // damage from the margin the attack won by ({MARGIN}), instead of the rules' damageMargin
-    if (f(d.damageMargin, 'damageMargin')) out.damageMargin = f(d.damageMargin, 'damageMargin');
-    // the resource its damage goes to, instead of HP (a second damage track: the first resource / FP, or one by name)
-    if (str(d.track)) out.track = str(d.track);
-    // rules.conditions put on the target when it hits (and isn't resisted / saved against)
-    if (words(d.condition).length) out.condition = arr(d.condition).map(x => str(x)).filter(Boolean);
-    // rules.conditions it ends on what it hits (First Aid stops bleeding): names, "Bleeding*" = every name starting so;
-    // endsMax: at most that many (0 = all of them)
-    if (words(d.ends).length) out.ends = arr(d.ends).map(x => str(x)).filter(Boolean);
-    if (Number(d.endsMax) > 0) out.endsMax = Math.floor(Number(d.endsMax));
-    // armor it ignores: off the target's DR, or off its passive Defense number (packs with an armor class)
-    if (f(d.armorPierce, 'armorPierce')) out.armorPierce = f(d.armorPierce, 'armorPierce');
-    // what it does to the one it hits / is used on, besides damage: HP healed (dice allowed), resources restored
-    // ({ <resource>: formula }), woken up when down, the weapon in hand dropped, knocked down (rules.postures.knockdown)
-    // heal: dice text such as "2d6" or "1d6+2" (a param's text goes in as written: "heal 2d6")
-    if (str(d.heal)) out.heal = str(d.heal);
-    const RS = obj(d.restore);
-    if (RS) { const r = {}; for (const [k, v] of Object.entries(RS)) { const x = f(v, `restore.${k}`); if (x && str(k)) r[str(k)] = x; } if (Object.keys(r).length) out.restore = r; }
-    if (d.revive === true) out.revive = true;
-    if (d.disarm === true) out.disarm = true;
-    if (d.knockdown === true) out.knockdown = true;
-    // the user moves this many yards away from its nearest enemy after using it (a blink, a teleport)
-    if (f(d.blink, 'blink')) out.blink = f(d.blink, 'blink');
-    // yards added to a melee attack's reach (a long weapon, a whip)
-    if (f(d.reachBonus, 'reachBonus')) out.reachBonus = f(d.reachBonus, 'reachBonus');
-    const DL = obj(d.deliver);
-    if (DL && str(DL.skill)) out.deliver = { skill: str(DL.skill), use: DL.use === 'melee' ? 'melee' : 'ranged', turns: Math.max(0, Math.floor(Number(DL.turns) || 0)), defenses: words(DL.defenses) };
-    const SC = obj(d.scale);
-    if (SC && f(SC.max, 'scale.max')) out.scale = { max: f(SC.max, 'scale.max'), cost: f(SC.cost, 'scale.cost'), dice: f(SC.dice, 'scale.dice'), add: f(SC.add, 'scale.add'), turns: f(SC.turns, 'scale.turns') };
-    const MT = obj(d.maintain);
-    if (MT && f(MT.cost, 'maintain.cost')) out.maintain = { cost: f(MT.cost, 'maintain.cost'), every: Math.max(1, Math.floor(Number(MT.every) || 1)), resource: str(MT.resource) };
-    const AD = obj(d.asDefense) || (d.asDefense === true ? {} : null);
-    if (AD) out.asDefense = { against: words(AD.against).filter(x => ['melee', 'ranged'].includes(x)), perTurn: Math.max(0, Math.floor(Number(AD.perTurn ?? 1) || 0)), action: AD.action === true };
-    if (words(d.reaches).length) out.reaches = words(d.reaches);
-    // quick readying / reloading (fast-draw, fast-reload): what readying or reloading this weapon costs instead, after a
-    // roll when there is one; failing it costs onFailure (default the whole turn) and it isn't readied / reloaded
-    for (const k of ['ready', 'reload']) {
-        const Q = obj(d[k]);
-        if (Q) out[k] = { cost: str(Q.cost) || 'free', roll: rollOf(Q.roll), onFailure: str(Q.onFailure) || 'turn' };
-    }
-    const RC = f(d.resistCap, 'resistCap');
-    if (RC) out.resistCap = RC;
-    return out;
+  const P = [...params, ...ATTACK_VARS];
+  const f = (v, where) => formulaOf(v, P, `${at} ${where}`, bad);
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const words = (v) => arr(v).map(x => str(x).toLowerCase()).filter(Boolean);
+  const rollOf = (r) => (obj(r) && str(r.stat) ? { stat: str(r.stat), mod: f(r.mod, 'roll.mod') } : null);
+  const out = {};
+  const A = obj(d.area);
+  if (A && f(A.radius, 'area.radius')) {
+    out.area = {
+      radius: f(A.radius, 'area.radius'), falloff: f(A.falloff, 'area.falloff') || '1',
+      center: A.center === 'self' ? 'self' : 'target',
+      hits: ['all', 'enemies', 'others'].includes(A.hits) ? A.hits : 'all',
+      defenses: words(A.defenses), defended: A.defended === 'half' ? 'half' : 'none',
+      scatter: f(A.scatter, 'area.scatter'),
+    };
+  }
+  const F = obj(d.frag);
+  if (F && parseDamageText(F.damage) && f(F.radius, 'frag.radius')) {
+    out.frag = { damage: parseDamageText(F.damage), radius: f(F.radius, 'frag.radius'), skill: f(F.skill, 'frag.skill') || '10',
+      hits: f(F.hits, 'frag.hits') || '1', defenses: words(F.defenses) };
+  }
+  const pushes = arr(d.push).map(obj).filter(x => x && f(x.yards, 'push.yards')).map(x => pushOf(x, f, rollOf));
+  if (pushes.length) out.push = pushes;
+  if (f(d.armorDivisor, 'armorDivisor')) out.armorDivisor = f(d.armorDivisor, 'armorDivisor');
+  if (f(d.rof, 'rof')) out.rof = f(d.rof, 'rof');
+  if (f(d.recoil, 'recoil')) out.recoil = f(d.recoil, 'recoil');
+  if (f(d.acc, 'acc')) out.acc = f(d.acc, 'acc');
+  // damage from the margin the attack won by ({MARGIN}), instead of the rules' damageMargin
+  if (f(d.damageMargin, 'damageMargin')) out.damageMargin = f(d.damageMargin, 'damageMargin');
+  // the resource its damage goes to, instead of HP (a second damage track: the first resource / FP, or one by name)
+  if (str(d.track)) out.track = str(d.track);
+  // rules.conditions put on the target when it hits (and isn't resisted / saved against)
+  if (words(d.condition).length) out.condition = arr(d.condition).map(x => str(x)).filter(Boolean);
+  // rules.conditions it ends on what it hits (First Aid stops bleeding): names, "Bleeding*" = every name starting so;
+  // endsMax: at most that many (0 = all of them)
+  if (words(d.ends).length) out.ends = arr(d.ends).map(x => str(x)).filter(Boolean);
+  if (Number(d.endsMax) > 0) out.endsMax = Math.floor(Number(d.endsMax));
+  // armor it ignores: off the target's DR, or off its passive Defense number (packs with an armor class)
+  if (f(d.armorPierce, 'armorPierce')) out.armorPierce = f(d.armorPierce, 'armorPierce');
+  // what it does to the one it hits / is used on, besides damage: HP healed (dice allowed), resources restored
+  // ({ <resource>: formula }), woken up when down, the weapon in hand dropped, knocked down (rules.postures.knockdown)
+  // heal: dice text such as "2d6" or "1d6+2" (a param's text goes in as written: "heal 2d6")
+  if (str(d.heal)) out.heal = str(d.heal);
+  const RS = obj(d.restore);
+  if (RS) { const r = {}; for (const [k, v] of Object.entries(RS)) { const x = f(v, `restore.${k}`); if (x && str(k)) r[str(k)] = x; } if (Object.keys(r).length) out.restore = r; }
+  // damage it deals (the damage effect): [{ dice: "1d8+2" | "3", type: a damage-type effect's name or a type word }].
+  // Several on one attack add up (a cold sword: slash damage and cold damage), each with its own type: immunities,
+  // resistances and weaknesses count for each part on its own
+  const deals = arr(d.deals).map(obj).filter(x => x && str(x.dice)).map(x => ({ dice: str(x.dice), type: str(x.type) }));
+  if (deals.length) out.deals = deals;
+  if (d.revive === true) out.revive = true;
+  if (d.disarm === true) out.disarm = true;
+  if (d.knockdown === true) out.knockdown = true;
+  // the user moves this many yards away from its nearest enemy after using it (a blink, a teleport)
+  if (f(d.blink, 'blink')) out.blink = f(d.blink, 'blink');
+  // yards added to a melee attack's reach (a long weapon, a whip)
+  if (f(d.reachBonus, 'reachBonus')) out.reachBonus = f(d.reachBonus, 'reachBonus');
+  const DL = obj(d.deliver);
+  if (DL && str(DL.skill)) out.deliver = { skill: str(DL.skill), use: DL.use === 'melee' ? 'melee' : 'ranged', turns: Math.max(0, Math.floor(Number(DL.turns) || 0)), defenses: words(DL.defenses) };
+  const SC = obj(d.scale);
+  if (SC && f(SC.max, 'scale.max')) out.scale = { max: f(SC.max, 'scale.max'), cost: f(SC.cost, 'scale.cost'), dice: f(SC.dice, 'scale.dice'), add: f(SC.add, 'scale.add'), turns: f(SC.turns, 'scale.turns') };
+  const MT = obj(d.maintain);
+  if (MT && f(MT.cost, 'maintain.cost')) out.maintain = { cost: f(MT.cost, 'maintain.cost'), every: Math.max(1, Math.floor(Number(MT.every) || 1)), resource: str(MT.resource) };
+  const AD = obj(d.asDefense) || (d.asDefense === true ? {} : null);
+  if (AD) out.asDefense = { against: words(AD.against).filter(x => ['melee', 'ranged'].includes(x)), perTurn: Math.max(0, Math.floor(Number(AD.perTurn ?? 1) || 0)), action: AD.action === true };
+  if (words(d.reaches).length) out.reaches = words(d.reaches);
+  // quick readying / reloading (fast-draw, fast-reload): what readying or reloading this weapon costs instead, after a
+  // roll when there is one; failing it costs onFailure (default the whole turn) and it isn't readied / reloaded
+  for (const k of ['ready', 'reload']) {
+    const Q = obj(d[k]);
+    if (Q) out[k] = { cost: str(Q.cost) || 'free', roll: rollOf(Q.roll), onFailure: str(Q.onFailure) || 'turn' };
+  }
+  const RC = f(d.resistCap, 'resistCap');
+  if (RC) out.resistCap = RC;
+  return out;
 }
 
 /** One push (knockback, pull, teleport): { yards, dir, who, roll, onFailure, match }. */
 export function pushOf(x, f, rollOf) {
-    return {
-        yards: f(x.yards, 'push.yards'),
-        dir: ['away', 'toward', 'teleport'].includes(x.dir) ? x.dir : 'away',
-        who: x.who === 'self' ? 'self' : 'target',
-        roll: rollOf(x.roll),
-        onFailure: ['knockdown', 'stun', 'none'].includes(x.onFailure) ? x.onFailure : 'none',
-        match: arr(x.match).map(y => str(y).toLowerCase()).filter(Boolean),
-        when: x.when === 'injury' ? 'injury' : 'hit',
-    };
+  return {
+    yards: f(x.yards, 'push.yards'),
+    dir: ['away', 'toward', 'teleport'].includes(x.dir) ? x.dir : 'away',
+    who: x.who === 'self' ? 'self' : 'target',
+    roll: rollOf(x.roll),
+    onFailure: ['knockdown', 'stun', 'none'].includes(x.onFailure) ? x.onFailure : 'none',
+    match: arr(x.match).map(y => str(y).toLowerCase()).filter(Boolean),
+    when: x.when === 'injury' ? 'injury' : 'hit',
+  };
 }
 
 const DICE_RX = /([+-]?)\s*(\{\s*[A-Za-z_]+\s*\}|\d+)?\s*(?<![A-Za-z_])d\s*(\d+)(?![A-Za-z0-9_])/gi;
@@ -235,78 +267,94 @@ const DICE_RX = /([+-]?)\s*(\{\s*[A-Za-z_]+\s*\}|\d+)?\s*(?<![A-Za-z_])d\s*(\d+)
  * a flat formula. Dice can only be added (a "-1d6" is dropped and reported).
  */
 function splitDice(src, params, where, bad) {
-    const dice = [];
-    const rest = src.replace(DICE_RX, (all, sign, count, sides) => {
-        if (sign === '-') { bad?.push(`${where} "${src}": dice can only be added`); return ' + 0'; }
-        const c = count || '1';
-        if (formulaError(c, params)) { bad?.push(`${where} "${src}": ${formulaError(c, params)}`); return ' + 0'; }
-        if (Number(sides) >= 2) dice.push({ count: c, sides: Number(sides) });
-        return ' + 0';
-    });
-    return { dice, rest: dice.length && /^[\s+0]*$/.test(rest) ? '' : rest };
+  const dice = [];
+  const rest = src.replace(DICE_RX, (all, sign, count, sides) => {
+    if (sign === '-') { bad?.push(`${where} "${src}": dice can only be added`); return ' + 0'; }
+    const c = count || '1';
+    if (formulaError(c, params)) { bad?.push(`${where} "${src}": ${formulaError(c, params)}`); return ' + 0'; }
+    if (Number(sides) >= 2) dice.push({ count: c, sides: Number(sides) });
+    return ' + 0';
+  });
+  return { dice, rest: dice.length && /^[\s+0]*$/.test(rest) ? '' : rest };
 }
 
 /** A list of definitions, cleaned (bad entries dropped). */
 export function normalizeMacroDefs(list, bad = null) {
-    return arr(list).map(d => normalizeMacroDef(d, bad)).filter(Boolean);
+  return arr(list).map(d => normalizeMacroDef(d, bad)).filter(Boolean);
 }
 
 /** name / alias → definition. Later lists win. */
 export function macroTable(...lists) {
-    const out = new Map();
-    for (const list of lists) {
-        for (const d of normalizeMacroDefs(list)) {
-            for (const a of d.aliases) out.set(a, d);
-            out.set(d.name, d);
-        }
+  const out = new Map();
+  for (const list of lists) {
+    for (const d of normalizeMacroDefs(list)) {
+      for (const a of d.aliases) out.set(a, d);
+      out.set(d.name, d);
     }
-    return out;
+  }
+  return out;
 }
 
 /** The arguments written in a macro: its `args`, else its `arg` text split on commas (or spaces when there are none). */
 export function macroArgs(m) {
-    if (Array.isArray(m?.args)) return m.args.map(str).filter(Boolean);
-    const s = str(m?.arg);
-    if (!s) return [];
-    return (s.includes(',') ? s.split(',') : s.split(/\s+/)).map(str).filter(Boolean);
+  if (Array.isArray(m?.args)) return m.args.map(str).filter(Boolean);
+  const s = str(m?.arg);
+  if (!s) return [];
+  return (s.includes(',') ? s.split(',') : s.split(/\s+/)).map(str).filter(Boolean);
 }
 
 /** "{keyword}" → the text written for that param (case ignored). Unknown {names} are left as they are. */
 function fill(template, values) {
-    return str(template).replace(/\{\s*([A-Za-z_]+)\s*\}/g, (all, k) => {
-        const hit = Object.keys(values).find(p => p.toLowerCase() === k.toLowerCase());
-        return hit === undefined ? all : values[hit];
-    }).replace(/\s+/g, ' ').trim();
+  return str(template).replace(/\{\s*([A-Za-z_]+)\s*\}/g, (all, k) => {
+    const hit = Object.keys(values).find(p => p.toLowerCase() === k.toLowerCase());
+    return hit === undefined ? all : values[hit];
+  }).replace(/\s+/g, ' ').trim();
 }
 
 /** A formula with the macro's params put in as numbers ({YARDS} → (3)); other variables are kept for later. */
 function subst(f, values, def) {
-    if (!f) return f;
-    return String(f).replace(/\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (all, k) => {
-        const p = Object.keys(values).find(x => x.toLowerCase() === k.toLowerCase());
-        if (p === undefined) return all;
-        const v = values[p];
-        const n = Number.isFinite(Number(v)) && v !== '' ? Number(v) : (Number(def.defaults?.[p]) || 0);
-        return `(${n})`;
-    });
+  if (!f) return f;
+  return String(f).replace(/\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}/g, (all, k) => {
+    const p = Object.keys(values).find(x => x.toLowerCase() === k.toLowerCase());
+    if (p === undefined) return all;
+    const v = values[p];
+    const n = Number.isFinite(Number(v)) && v !== '' ? Number(v) : (Number(def.defaults?.[p]) || 0);
+    return `(${n})`;
+  });
 }
 /** Attack fields that hold names or words, not formulas: params are put in as the text written in the macro. */
-const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal', 'temporaryEnd']);
+const TEXT_FIELDS = new Set(['track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal', 'temporaryEnd', 'dice', 'type']);
 /** Formula fields with those same names, by their parent field ("frag.skill", "frag.hits" are formulas). */
 const FORMULA_IN = { frag: new Set(['skill', 'hits']), scale: new Set(['cost']), maintain: new Set(['cost']) };
 /** Every formula in an attack-fields object, params put in (as numbers); text fields get the params' text. */
 function substFields(o, values, def, key = '', parent = '') {
-    const text = TEXT_FIELDS.has(key) && !FORMULA_IN[parent]?.has(key);
-    if (typeof o === 'string') return text ? fill(o, values) : subst(o, values, def);
-    if (Array.isArray(o)) return o.map(x => substFields(x, values, def, key, parent));
-    if (o && typeof o === 'object') return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, substFields(v, values, def, k, key)]));
-    return o;
+  const text = TEXT_FIELDS.has(key) && !FORMULA_IN[parent]?.has(key);
+  if (typeof o === 'string') return text ? fill(o, values) : subst(o, values, def);
+  if (Array.isArray(o)) return o.map(x => substFields(x, values, def, key, parent));
+  if (o && typeof o === 'object') return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, substFields(v, values, def, k, key)]));
+  return o;
+}
+
+/**
+ * The damage parts of an attack's fields (deals), read: { n, sides, add, type, more }. A type that names an effect of
+ * kind damage-type ("damage-cold") becomes its type word ("cold"); any other type is kept as written (lower case).
+ */
+function dealTypes(fields, table) {
+  if (!Array.isArray(fields?.deals)) return fields;
+  const deals = fields.deals.map(x => {
+    const p = parseDamageText(x.dice);
+    if (!p) return null;
+    const t = str(x.type).toLowerCase();
+    const d = t ? table.get(t) : null;
+    return { n: p.n, sides: p.sides, add: p.add, type: d?.kind === 'damage-type' ? d.damageType : (t || p.type) };
+  }).filter(Boolean);
+  return { ...fields, deals };
 }
 
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], temporary: 0, temporaryEnd: '' });
+const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], temporary: 0, temporaryEnd: '', dealEffects: [] });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -314,85 +362,98 @@ const emptyEffects = () => ({ triggers: [], actions: 0, actionsTimes: 1, immune:
  * More arguments than params: the definition applies once per group ({{immunity cold fire}} = immune to both).
  */
 export function macroEffects(macros, table, vars = {}) {
-    const fx = emptyEffects();
-    fx.unknown = [];
-    for (const m of Array.isArray(macros) ? macros : []) {
-        const name = str(m?.name).toLowerCase();
-        const def = table.get(name);
-        if (!def) { if (name && !fx.unknown.includes(name)) fx.unknown.push(name); continue; }
-        const args = macroArgs(m);
-        const size = Math.max(1, def.params.length);
-        const groups = [];
-        if (!args.length) groups.push([]);
-        for (let i = 0; i < args.length; i += size) groups.push(args.slice(i, i + size));
-        for (const g of groups) {
-            const values = {};
-            def.params.forEach((p, i) => { values[p] = g[i] !== undefined ? g[i] : def.defaults[p] ?? ''; });
-            const fv = { ...vars };
-            for (const [p, v] of Object.entries(values)) fv[p.toUpperCase()] = Number.isFinite(Number(v)) && v !== '' ? Number(v) : (Number(def.defaults[p]) || 0);
-            const ev = (f, d) => { const v = evalFormula(f, fv); return v === null ? d : v; };
-            if (def.actions) fx.actions += Math.floor(ev(def.actions, 0));
-            if (def.actionsTimes) fx.actionsTimes *= Math.max(0, ev(def.actionsTimes, 1));
-            for (const t of def.immune) { const k = fill(t, values).toLowerCase(); if (k && !fx.immune.includes(k)) fx.immune.push(k); }
-            for (const x of def.damageTaken) { const k = fill(x.match, values).toLowerCase(); if (k) fx.damageTaken.push({ match: k, mult: Math.max(0, ev(x.mult, 1)), from: def.name }); }
-            const only = (def.only || []).map(k => fill(k, values).toLowerCase()).filter(Boolean);
-            const mods = {}, dice = [];
-            for (const [k, f] of Object.entries(def.mods)) mods[k] = ev(f, 0);
-            for (const dd of def.damageDice || []) { const n = Math.floor(ev(dd.count, 0)); if (n > 0) dice.push({ n, sides: dd.sides, from: def.name }); }
-            // written on an ability or one attack (the sheet's `row`): it is that attack's, never the whole character's
-            // (a {{phase}} in a spell's notes doesn't make its caster insubstantial; a condition the spell puts on does)
-            // triggers: the character's, wherever the macro is written (a reaction spell on an ability is still its own)
-            for (const t of def.on || []) fx.triggers.push({ ...substFields(t, values, def), src: str(m?.from) || def.name, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { row: str(m.from) } : {}) });
-            if (ROW_ONLY.includes(m?.row)) {
-                if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name, self: str(m.from) });
-                if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: substFields(def.attack, values, def), self: true });
-                fx.list.push({ name: def.name, args: g, from: str(m?.from), text: def.text ? fill(def.text, values) : '' });
-                continue;
-            }
-            if (only.length) { if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name }); }
-            else {
-                for (const [k, v] of Object.entries(mods)) fx.mods[k] = (fx.mods[k] || 0) + v;
-                fx.damageDice.push(...dice);
-            }
-            for (const k of def.immuneExcept || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneExcept.includes(x)) fx.immuneExcept.push(x); }
-            if (def.phase) fx.phase = fill(def.phase, values).toLowerCase();
-            for (const k of def.affects || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.affects.includes(x)) fx.affects.push(x); }
-            if (def.body) fx.body = fill(def.body, values).toLowerCase();
-            for (const [k, f] of Object.entries(def.woundMult || {})) fx.woundMult[fill(k, values).toLowerCase()] = Math.max(0, ev(f, 1));
-            if (def.woundMultAt === 'all') fx.woundMultAt = 'all';
-            if (def.injuryCap) fx.injuryCaps.push(subst(def.injuryCap, values, def));
-            if (def.noWounds) fx.noWounds = true;
-            if (def.temporary) { const n = Math.floor(ev(def.temporary, 0)); if (n > 0 && (!fx.temporary || n < fx.temporary)) { fx.temporary = n; fx.temporaryEnd = fill(def.temporaryEnd, values).toLowerCase() === 'die' ? 'die' : 'vanish'; } }
-            for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
-            for (const [k, f] of Object.entries(def.pools || {})) fx.pools[k] = (fx.pools[k] || 0) + Math.round(ev(f, 0));
-            if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: substFields(def.attack, values, def) });
-            const shown = def.text ? fill(def.text, values).replace(/\{\s*([A-Za-z_]+)\s*\}/g, (a, k) => (k.toUpperCase() in fv ? String(fv[k.toUpperCase()]) : a)) : '';
-            fx.list.push({ name: def.name, args: g, from: str(m?.from), text: shown });
-        }
+  const fx = emptyEffects();
+  fx.unknown = [];
+  for (const m of Array.isArray(macros) ? macros : []) {
+    const name = str(m?.name).toLowerCase();
+    const def = table.get(name);
+    if (!def) { if (name && !fx.unknown.includes(name)) fx.unknown.push(name); continue; }
+    const args = macroArgs(m);
+    const size = Math.max(1, def.params.length);
+    const groups = [];
+    if (!args.length) groups.push([]);
+    for (let i = 0; i < args.length; i += size) groups.push(args.slice(i, i + size));
+    for (const g of groups) {
+      const values = {};
+      def.params.forEach((p, i) => { values[p] = g[i] !== undefined ? g[i] : def.defaults[p] ?? ''; });
+      // a damage-type param that names a damage-type effect ("damage-cold") is its type word ("cold"): what an attack's
+      // damage part is matched on (immune cold, resist cold…)
+      for (const p of def.params) {
+        if (def.ui?.fields?.[p] !== 'damageType') continue;
+        const d = table.get(str(values[p]).toLowerCase());
+        if (d?.kind === 'damage-type') values[p] = d.damageType;
+      }
+      const fv = { ...vars };
+      for (const [p, v] of Object.entries(values)) fv[p.toUpperCase()] = Number.isFinite(Number(v)) && v !== '' ? Number(v) : (Number(def.defaults[p]) || 0);
+      const ev = (f, d) => { const v = evalFormula(f, fv); return v === null ? d : v; };
+      const only = (def.only || []).map(k => fill(k, values).toLowerCase()).filter(Boolean);
+      if (def.actions) fx.actions += Math.floor(ev(def.actions, 0));
+      if (def.actionsTimes) fx.actionsTimes *= Math.max(0, ev(def.actionsTimes, 1));
+      if (def.actionCost) {
+        const ac = fill(def.actionCost, values).toLowerCase();
+        if (ac) fx.actionCosts.push({ from: str(m?.from) || def.name, only, cost: ac, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { self: str(m.from) } : {}) });
+      }
+      for (const t of def.immune) { const k = fill(t, values).toLowerCase(); if (k && !fx.immune.includes(k)) fx.immune.push(k); }
+      for (const x of def.damageTaken) { const k = fill(x.match, values).toLowerCase(); if (k) fx.damageTaken.push({ match: k, mult: Math.max(0, ev(x.mult, 1)), from: def.name }); }
+      const mods = {}, dice = [];
+      for (const [k, f] of Object.entries(def.mods)) mods[k] = ev(f, 0);
+      for (const dd of def.damageDice || []) { const n = Math.floor(ev(dd.count, 0)); if (n > 0) dice.push({ n, sides: dd.sides, from: def.name }); }
+      // written on an ability or one attack (the sheet's `row`): it is that attack's, never the whole character's
+      // (a {{phase}} in a spell's notes doesn't make its caster insubstantial; a condition the spell puts on does)
+      // triggers: the character's, wherever the macro is written (a reaction spell on an ability is still its own)
+      for (const t of def.on || []) fx.triggers.push({ ...substFields(t, values, def), src: str(m?.from) || def.name, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { row: str(m.from) } : {}) });
+      if (ROW_ONLY.includes(m?.row)) {
+        if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name, self: str(m.from) });
+        if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: dealTypes(substFields(def.attack, values, def), table), self: true });
+        if (def.attack?.deals && !fx.dealEffects.includes(def.name)) fx.dealEffects.push(def.name);
+        fx.list.push({ name: def.name, args: g, from: str(m?.from), text: def.text ? fill(def.text, values) : '' });
+        continue;
+      }
+      if (only.length) { if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name }); }
+      else {
+        for (const [k, v] of Object.entries(mods)) fx.mods[k] = (fx.mods[k] || 0) + v;
+        fx.damageDice.push(...dice);
+      }
+      for (const k of def.immuneExcept || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneExcept.includes(x)) fx.immuneExcept.push(x); }
+      if (def.phase) fx.phase = fill(def.phase, values).toLowerCase();
+      for (const k of def.affects || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.affects.includes(x)) fx.affects.push(x); }
+      if (def.body) fx.body = fill(def.body, values).toLowerCase();
+      for (const [k, f] of Object.entries(def.woundMult || {})) fx.woundMult[fill(k, values).toLowerCase()] = Math.max(0, ev(f, 1));
+      if (def.woundMultAt === 'all') fx.woundMultAt = 'all';
+      if (def.injuryCap) fx.injuryCaps.push(subst(def.injuryCap, values, def));
+      if (def.noWounds) fx.noWounds = true;
+      if (def.temporary) { const n = Math.floor(ev(def.temporary, 0)); if (n > 0 && (!fx.temporary || n < fx.temporary)) { fx.temporary = n; fx.temporaryEnd = fill(def.temporaryEnd, values).toLowerCase() === 'die' ? 'die' : 'vanish'; } }
+      for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
+      for (const [k, f] of Object.entries(def.pools || {})) fx.pools[k] = (fx.pools[k] || 0) + Math.round(ev(f, 0));
+      if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: dealTypes(substFields(def.attack, values, def), table) });
+      if (def.attack?.deals && !fx.dealEffects.includes(def.name)) fx.dealEffects.push(def.name);
+      const shown = def.text ? fill(def.text, values).replace(/\{\s*([A-Za-z_]+)\s*\}/g, (a, k) => (k.toUpperCase() in fv ? String(fv[k.toUpperCase()]) : a)) : '';
+      fx.list.push({ name: def.name, args: g, from: str(m?.from), text: shown });
     }
-    return fx;
+  }
+  return fx;
 }
 
 /** Home-brew effects of a Roll Dice source character in a fight with these Combat rules. */
 export function combatantMacros(ch, rules, vars = {}) {
-    const table = macroTable(ch?.macroDefs, rules?.macros);
-    return macroEffects(ch?.macros, table, vars);
+  const table = macroTable(ch?.macroDefs, rules?.macros);
+  return macroEffects(ch?.macros, table, vars);
 }
 
 /** The words an attack or ability can be matched on: its name, the sheet's text for it, damage type, ability kind and effect. */
 export function attackKeywords(w) {
-    if (!w) return '';
-    // how it reaches: "ranged" / "melee" (an ability's use too: "utility"), so `only` lists can name them
-    const reach = w.ability && w.use ? w.use : w.ranged === true ? 'ranged' : w.ranged === false ? 'melee' : '';
-    // never its name or any notes text: only what it is by rule (damage type, delivery, ability kind and effect) and the
-    // effects / {{macros}} written on it (w.keywords, see combatants.js)
-    const parts = [w.damage?.type, ...(w.damage?.extra || []).map(x => x.type), w.ability, w.ability ? w.fx : '', reach, w.offHand ? 'off-hand' : '', w.unarmed ? 'unarmed' : '', ...(Array.isArray(w.keywords) ? w.keywords : [])];
-    return ` ${parts.map(str).join(' ').toLowerCase().replace(/[^a-z0-9+\-]+/g, ' ')} `;
+  if (!w) return '';
+  // how it reaches: "ranged" / "melee" (an ability's use too: "utility"), so `only` lists can name them
+  const reach = w.ability && w.use ? w.use : w.ranged === true ? 'ranged' : w.ranged === false ? 'melee' : '';
+  // never its name or any notes text: only what it is by rule (damage type, delivery, ability kind and effect) and the
+  // effects / {{macros}} written on it (w.keywords, see combatants.js)
+  const parts = [w.damage?.type, ...(w.damage?.extra || []).map(x => x.type), w.ability, w.ability ? w.fx : '', reach, w.offHand ? 'off-hand' : '', w.unarmed ? 'unarmed' : '', ...(Array.isArray(w.keywords) ? w.keywords : [])];
+  return ` ${parts.map(str).join(' ').toLowerCase().replace(/[^a-z0-9+-]+/g, ' ')} `;
 }
 
 const has = (words, k) => {
-    const phrase = k.replace(/[^a-z0-9+\-]+/g, ' ').trim();
-    return !!phrase && (phrase === '*' || words.includes(` ${phrase} `));
+  const phrase = k.replace(/[^a-z0-9+-]+/g, ' ').trim();
+  return !!phrase && (phrase === '*' || words.includes(` ${phrase} `));
 };
 
 /**
@@ -401,28 +462,28 @@ const has = (words, k) => {
  * phase / body / woundMultAt win; lists add up; wound multipliers by type are replaced.
  */
 export function formOf(c) {
-    const H = c?.homebrew || {};
-    const out = {
-        phase: H.phase || '', affects: [...(H.affects || [])], immune: [...(H.immune || [])], immuneExcept: [...(H.immuneExcept || [])],
-        damageTaken: [...(H.damageTaken || [])], woundMult: { ...(H.woundMult || {}) }, woundMultAt: H.woundMultAt || 'base',
-        body: H.body || '', noWounds: !!H.noWounds, injuryCaps: [...(H.injuryCaps || [])], reach: 0,
-    };
-    for (const x of Array.isArray(c?.conditions) ? c.conditions : []) {
-        const f = x.form;
-        if (!f) continue;
-        if (f.phase) out.phase = f.phase;
-        if (f.affects) out.affects.push(...f.affects);
-        if (f.immune) out.immune.push(...f.immune);
-        if (f.immuneExcept) out.immuneExcept.push(...f.immuneExcept);
-        if (f.damageTaken) out.damageTaken.push(...f.damageTaken);
-        if (f.woundMult) Object.assign(out.woundMult, f.woundMult);
-        if (f.woundMultAt) out.woundMultAt = f.woundMultAt;
-        if (f.body) out.body = f.body;
-        if (f.noWounds) out.noWounds = true;
-        if (f.injuryCap) out.injuryCaps.push(f.injuryCap);
-        if (f.reach) out.reach += f.reach;
-    }
-    return out;
+  const H = c?.homebrew || {};
+  const out = {
+    phase: H.phase || '', affects: [...(H.affects || [])], immune: [...(H.immune || [])], immuneExcept: [...(H.immuneExcept || [])],
+    damageTaken: [...(H.damageTaken || [])], woundMult: { ...(H.woundMult || {}) }, woundMultAt: H.woundMultAt || 'base',
+    body: H.body || '', noWounds: !!H.noWounds, injuryCaps: [...(H.injuryCaps || [])], reach: 0,
+  };
+  for (const x of Array.isArray(c?.conditions) ? c.conditions : []) {
+    const f = x.form;
+    if (!f) continue;
+    if (f.phase) out.phase = f.phase;
+    if (f.affects) out.affects.push(...f.affects);
+    if (f.immune) out.immune.push(...f.immune);
+    if (f.immuneExcept) out.immuneExcept.push(...f.immuneExcept);
+    if (f.damageTaken) out.damageTaken.push(...f.damageTaken);
+    if (f.woundMult) Object.assign(out.woundMult, f.woundMult);
+    if (f.woundMultAt) out.woundMultAt = f.woundMultAt;
+    if (f.body) out.body = f.body;
+    if (f.noWounds) out.noWounds = true;
+    if (f.injuryCap) out.injuryCaps.push(f.injuryCap);
+    if (f.reach) out.reach += f.reach;
+  }
+  return out;
 }
 
 /** The phase a combatant is in ('normal' when none). */
@@ -434,31 +495,31 @@ export const phaseOf = (c) => formOf(c).phase || 'normal';
  * else why not.
  */
 export function phaseBlock(a, t, w) {
-    if (!a || !t || a === t) return '';
-    const pa = phaseOf(a), pt = phaseOf(t);
-    if (pa === pt) return '';
-    const reach = [...formOf(a).affects, ...(w?.hb?.reaches || [])];
-    if (reach.includes('*') || reach.includes(pt)) return '';
-    return pt !== 'normal' ? `${t.id} is ${pt}` : `${a.id} is ${pa}`;
+  if (!a || !t || a === t) return '';
+  const pa = phaseOf(a), pt = phaseOf(t);
+  if (pa === pt) return '';
+  const reach = [...formOf(a).affects, ...(w?.hb?.reaches || [])];
+  if (reach.includes('*') || reach.includes(pt)) return '';
+  return pt !== 'normal' ? `${t.id} is ${pt}` : `${a.id} is ${pa}`;
 }
 
 /** The immunity of `t` that matches attack `w` ('' when none). Attacks with one of `t`'s immuneExcept keywords get through. */
 export function immunityTo(t, w) {
-    const F = formOf(t);
-    const list = F.immune;
-    if (!list.length) return '';
-    const words = attackKeywords(w);
-    if (F.immuneExcept.some(k => has(words, k))) return '';
-    return list.find(k => k === '*' || has(words, k)) || '';
+  const F = formOf(t);
+  const list = F.immune;
+  if (!list.length) return '';
+  const words = attackKeywords(w);
+  if (F.immuneExcept.some(k => has(words, k))) return '';
+  return list.find(k => k === '*' || has(words, k)) || '';
 }
 
 /** Injury multiplier on `t` from its damageTaken entries that match `w`: { mult, why } (mult 1 when none). */
 export function damageTakenMult(t, w) {
-    const list = formOf(t).damageTaken;
-    if (!list.length) return { mult: 1, why: '' };
-    const words = attackKeywords(w);
-    const hits = list.filter(x => x.match === '*' || has(words, x.match));
-    return { mult: hits.reduce((m, x) => m * x.mult, 1), why: hits.map(x => `${x.from} ${x.match}`).join(', ') };
+  const list = formOf(t).damageTaken;
+  if (!list.length) return { mult: 1, why: '' };
+  const words = attackKeywords(w);
+  const hits = list.filter(x => x.match === '*' || has(words, x.match));
+  return { mult: hits.reduce((m, x) => m * x.mult, 1), why: hits.map(x => `${x.from} ${x.match}`).join(', ') };
 }
 
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
@@ -473,11 +534,11 @@ const isNamed = (k, w) => { const n = weaponKeyOf(k); return !!n && (n === weapo
 
 /** Is attack `w` the row `name` (a macro written on it): its own name, the start of it, or its item. */
 export function isRow(name, w) {
-    const a = weaponKeyOf(name), b = weaponKeyOf(w?.name);
-    if (!a || !w) return false;
-    return a === b || b.startsWith(`${a} `) || (!!w.item && weaponKeyOf(w.item) === a);
+  const a = weaponKeyOf(name), b = weaponKeyOf(w?.name);
+  if (!a || !w) return false;
+  return a === b || b.startsWith(`${a} `) || (!!w.item && weaponKeyOf(w.item) === a);
 }
-const weaponKeyOf = (s) => str(s).toLowerCase().replace(/\b(attack|damage)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+const weaponKeyOf = (s) => str(s).toLowerCase().replace(/(attack|damage)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 /** Does a scoped macro entry count for attack `w`? (its `only`, and the row it is written on) */
 const scopeHits = (x, w) => !!w && onlyMatches(x.only, w) && (!x.self || isRow(x.self, w));
 
@@ -486,18 +547,18 @@ const scopeHits = (x, w) => !!w && onlyMatches(x.only, w) && (!x.self || isRow(x
  * (`only`) that match attack `w`, plus the fight's situations (c.situations, set by applySituations).
  */
 export function macroMod(c, stat, w = null) {
-    return macroParts(c, stat, w).reduce((n, x) => n + x.n, 0);
+  return macroParts(c, stat, w).reduce((n, x) => n + x.n, 0);
 }
 
 /** macroMod as named parts ([{ label, n }], zeros left out), for the roll's shown math. */
 export function macroParts(c, stat, w = null) {
-    const out = [];
-    const add = (label, n) => { if (n) out.push({ label, n }); };
-    add('effects', modOf(c?.homebrew?.mods, stat));
-    for (const x of c?.homebrew?.scoped || []) if (scopeHits(x, w)) add(x.from || 'effects', modOf(x.mods, stat));
-    for (const x of c?.situations || []) if (onlyMatches(x.only, w)) add(x.name || 'situation', modOf(x.mods, stat));
-    add(c?.fatigue?.bands?.length ? String(c.fatigue.bands.join(', ')) : 'fatigue', modOf(c?.fatigue?.mods, stat)); // low-FP effects (rules.fatigue)
-    return out;
+  const out = [];
+  const add = (label, n) => { if (n) out.push({ label, n }); };
+  add('effects', modOf(c?.homebrew?.mods, stat));
+  for (const x of c?.homebrew?.scoped || []) if (scopeHits(x, w)) add(x.from || 'effects', modOf(x.mods, stat));
+  for (const x of c?.situations || []) if (onlyMatches(x.only, w)) add(x.name || 'situation', modOf(x.mods, stat));
+  add(c?.fatigue?.bands?.length ? String(c.fatigue.bands.join(', ')) : 'fatigue', modOf(c?.fatigue?.mods, stat)); // low-FP effects (rules.fatigue)
+  return out;
 }
 
 /**
@@ -505,31 +566,41 @@ export function macroParts(c, stat, w = null) {
  * `mods.skill` (and `all`) that apply to it. Passing conditions, situations and fatigue are left out.
  */
 export function levelOf(c, w) {
-    let v = Number(w?.skill) || 0;
-    v += modOf(c?.homebrew?.mods, 'skill');
-    for (const x of c?.homebrew?.scoped || []) if (scopeHits(x, w)) v += modOf(x.mods, 'skill');
-    return v;
+  let v = Number(w?.skill) || 0;
+  v += modOf(c?.homebrew?.mods, 'skill');
+  for (const x of c?.homebrew?.scoped || []) if (scopeHits(x, w)) v += modOf(x.mods, 'skill');
+  return v;
 }
 
 /** Damage dice from scoped macros that match attack `w`. */
 export const scopedDice = (c, w) => (c?.homebrew?.scoped || []).filter(x => scopeHits(x, w)).flatMap(x => x.damageDice || []);
 
+/** Action economy cost override from effects (e.g. double-spells -> 'minor' for spells), or ''. */
+export function actionCostFor(c, eff, w = null) {
+  if (!c || !['attack', 'ability'].includes(eff?.effect)) return '';
+  let hit = '';
+  for (const x of c?.homebrew?.actionCosts || []) {
+    if (w ? (onlyMatches(x.only, w) && (!x.self || isRow(x.self, w))) : !x.only?.length) hit = x.cost;
+  }
+  return hit;
+}
+
 /** The attack fields that apply to weapon / ability `w` of a combatant (macros written on it, or with a matching `only`). */
 export function attackFieldsFor(fx, w, sameName) {
-    const out = {};
-    for (const x of fx?.attackFx || []) {
-        const mine = x.from && (sameName(x.from, w.name) || isRow(x.from, w));
-        // written on one row (an ability, an attack): that row only, and its `only` too
-        if (x.self ? !(mine && onlyMatches(x.only, w)) : !(mine || (x.only.length && onlyMatches(x.only, w)))) continue;
-        // lists add up (two effects that each put on or end a condition); the rest: the later one wins
-        for (const [k, v] of Object.entries(x.fields)) out[k] = ['push', 'condition', 'ends'].includes(k) && out[k] ? [...out[k], ...v] : v;
-    }
-    return out;
+  const out = {};
+  for (const x of fx?.attackFx || []) {
+    const mine = x.from && (sameName(x.from, w.name) || isRow(x.from, w));
+    // written on one row (an ability, an attack): that row only, and its `only` too
+    if (x.self ? !(mine && onlyMatches(x.only, w)) : !(mine || (x.only.length && onlyMatches(x.only, w)))) continue;
+    // lists add up (two effects that each put on or end a condition); the rest: the later one wins
+    for (const [k, v] of Object.entries(x.fields)) out[k] = ['push', 'condition', 'ends', 'deals'].includes(k) && out[k] ? [...out[k], ...v] : v;
+  }
+  return out;
 }
 
 /** Short text of a combatant's macros for the LLM / log, e.g. "haste (actions ×2), immunity cold". */
 export function macroSummary(c) {
-    return (c?.homebrew?.list || []).map(x => `${x.name}${x.args.length ? ` ${x.args.join(' ')}` : ''}${x.text ? ` (${x.text})` : ''}`).join(', ');
+  return (c?.homebrew?.list || []).map(x => `${x.name}${x.args.length ? ` ${x.args.join(' ')}` : ''}${x.text ? ` (${x.text})` : ''}`).join(', ');
 }
 
 export { formulaVars };
