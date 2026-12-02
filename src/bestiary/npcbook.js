@@ -46,6 +46,13 @@ function register(api) {
                 return card;
             },
             open: (id) => { if (getCard(id)) openBestiary(id); },
+            // a chat character's extension data pushed up to its Bestiary card (NPC Book pushExtToTemplate)
+            putExt: (id, extId, data) => {
+                const card = getCard(id);
+                if (!card) return;
+                putCard({ ...card, ext: { ...(card.ext || {}), [extId]: data } });
+                refreshBestiary();
+            },
         },
         // A section of its own (before NPC Book's example) plus an enemy in the example, not a line among the clothing rules.
         transformInstructions: (text, { autoCreate } = {}) => (enabled() && autoCreate !== false ? addEnemyRules(text, ctx().name1) : undefined),

@@ -13,6 +13,7 @@ import { usableDefenses, bestDefense } from './lookup.js';
 import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll } from './resolve.js';
 import { rollDie } from './dice.js';
 import { levelOf } from './homebrew.js';
+import { spotPos, spotOf } from './geometry.js';
 import { signed } from '../core/text.js';
 
 
@@ -47,20 +48,23 @@ export function areaAttack(st, a, t, w, step = {}) {
     const F = w.hb.frag || null;
     const vars = { ...formulaVars(a), N: Number(w.power) || 0, LEVEL: levelOf(a, w) };
     const selfCentred = A?.center === 'self';
-    let center = selfCentred || !t ? a.pos : t.pos;
+    // aimed at a spot (an ability that can target anywhere): `spot` yards from the user, toward the target
+    const spot = selfCentred ? null : spotOf(w, step);
+    let center = spot !== null ? spotPos(st, a, step.target ? t : null, spot) : selfCentred || !t ? a.pos : t.pos;
+    const atText = spot !== null ? `a spot ${spot} yd away` : selfCentred || !t ? 'around itself' : `${t.id}'s spot`;
     // the roll: at the spot (no defense), or the ability's own roll when it is centred on the user
     // an ability with a DC isn't rolled by its user (like a one-target one): everyone caught saves against the DC instead
     const dc = !!(w.ability && hasDc(w));
     let placed = null; // the margin of the placement roll ({MARGIN} for damage), when there is one
     let placedRoll = null;
     if (!(w.ability && (w.hits === 'auto' || dc))) {
-        const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (selfCentred || !t ? 0 : rangeMod(st, w, Math.abs(a.pos - t.pos)));
+        const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (spot !== null ? rangeMod(st, w, spot) : selfCentred || !t ? 0 : rangeMod(st, w, Math.abs(a.pos - t.pos)));
         a.aimed = false; a.aimTurns = 0;
         const r = check(st, w.skill + bonus, { extra: diceMod(a, w.ability ? 'skill' : 'attack', w, selfCentred ? null : t) });
         placed = r.margin;
         placedRoll = { total: r.total, margin: r.margin, success: r.success };
         a.lastRoll = lastRollOf(r);
-        log(st, `${a.id} ${w.name} → ${selfCentred || !t ? 'around itself' : `${t.id}'s spot`}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+        log(st, `${a.id} ${w.name} → ${atText}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
         if (!r.success) {
             const sc = A?.scatter || '';
             if (!sc) return;
@@ -69,7 +73,7 @@ export function areaAttack(st, a, t, w, step = {}) {
             center = round1(center + dir * yards);
             log(st, `${w.name} goes wide: lands ${yards} yd ${dir < 0 ? 'short of' : 'past'} the spot`);
         }
-    } else log(st, `${a.id} ${w.name}${selfCentred ? ' around itself' : t ? ` at ${t.id}'s spot` : ''}`);
+    } else log(st, `${a.id} ${w.name}${selfCentred ? ' around itself' : spot !== null || t ? ` at ${atText}` : ''}`);
     const from = { pos: center, id: 'the blast' };
     if (A) {
         const radius = Math.max(0, num(A.radius, vars, 0));

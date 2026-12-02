@@ -280,3 +280,29 @@ test('after the fight: the arrows shot and the kind last loaded go back to the s
     try { spentBack(st); } finally { window.NPCBookSheet = before; }
     assert.deepEqual(calls, [['qty', 'ash', 'Fire arrows', 1], ['loaded', 'ash', 'Longbow', 'arrow', 'Fire arrows']]);
 });
+
+test('Do it is off for an empty weapon (Unloaded) and for a Reload of a full one (Fully loaded)', async () => {
+    const { playerView, weaponBlock } = await import('../src/ui/views/player.js');
+    const doBtn = (st, form) => /<button[^>]*data-act="do"[^>]*>[\s\S]*?<\/button>/.exec(playerView(st, form))?.[0] || '';
+    const st = duel(archer('ash', 'Arrows', [{ item: 'Arrows', left: 5 }, FIRE]), plain('bo'), 20);
+    const bow = by(st, 'ash').weapons.find(w => w.name === 'Longbow Attack');
+    const atk = { actor: 'ash', action: 'attack', target: 'bo', weapon: 'Longbow Attack' };
+    const rl = { actor: 'ash', action: 'reload', target: 'bo', weapon: 'Longbow Attack' };
+    // loaded 1/1: shoot yes; reload with the same arrows no, with fire arrows yes (switching)
+    assert.doesNotMatch(doBtn(st, atk), /disabled/);
+    assert.match(doBtn(st, { ...rl, ammo: 'Arrows' }), /disabled[\s\S]*Fully loaded/);
+    assert.equal(weaponBlock(st, by(st, 'ash'), { ...rl, ammo: 'Fire arrows' }), null);
+    // empty 0/1: shoot no (Unloaded), reload yes
+    bow.loaded = 0;
+    assert.match(doBtn(st, atk), /disabled[\s\S]*Unloaded/);
+    assert.doesNotMatch(doBtn(st, { ...rl, ammo: 'Arrows' }), /disabled/);
+    // a 5-shot magazine: 4/5 may reload, 5/5 may not
+    bow.shots = 5; bow.loaded = 4;
+    assert.equal(weaponBlock(st, by(st, 'ash'), { ...rl, ammo: 'Arrows' }), null);
+    bow.loaded = 5;
+    assert.equal(weaponBlock(st, by(st, 'ash'), { ...rl, ammo: 'Arrows' }).label, 'Fully loaded');
+    // nothing of its type carried: Unloaded, and nothing to load
+    const st2 = duel(archer('ash', '', []), plain('bo'), 20);
+    assert.match(doBtn(st2, atk), /disabled[\s\S]*Unloaded/);
+    assert.equal(weaponBlock(st2, by(st2, 'ash'), rl).label, 'No arrow to load');
+});

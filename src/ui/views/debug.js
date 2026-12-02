@@ -39,7 +39,7 @@ export function diagnose(e, st) {
     }
     const rv = st?.review;
     if (rv && !e.error && rv.raw) {
-        if (rv.format === 'prose') out.push('The reply had no NARRATION: / PLAN: / REACTIONS: headers, so it was read as loose prose. Only sentences that name a combatant become steps.');
+        if (rv.format === 'prose') out.push('The reply had no NARRATION: / PLAN: headers, so it was read as loose prose. Only sentences that name a combatant become steps.');
         if (rv.next === 'enemy' && !rv.steps.length) out.push('No plan steps were found in the reply.');
         if (rv.unparsed?.length) out.push(`${rv.unparsed.length} line(s) could not be understood (see Parse).`);
     }
@@ -58,11 +58,10 @@ function parseBlock(st) {
     if (!rv || st.phase !== 'review') return '<div class="gc-muted gc-small">No reply is being reviewed right now.</div>';
     const flagLines = [];
     for (const s of rv.steps || []) for (const f of s.flags || []) flagLines.push(`step ${s.uid} (${s.actor || '?'} ${s.action || '?'}): [${f.level}] ${f.msg}`);
-    for (const r of rv.reactions || []) for (const f of r.flags || []) flagLines.push(`reaction ${r.uid} (${r.actor || '?'} ${r.trigger || '?'}): [${f.level}] ${f.msg}`);
     return `
-      <div class="gc-small">Read as: <b>${esc(rv.format || (rv.raw ? '?' : 'nothing (no reply)'))}</b> · narration ${rv.narration ? `${rv.narration.length} chars` : 'empty'} · ${rv.steps.length} step(s) · ${rv.reactions.length} reaction(s) · ${rv.unparsed?.length || 0} line(s) not understood · ${rv.blocking ? 'blocked' : 'not blocked'}</div>
+      <div class="gc-small">Read as: <b>${esc(rv.format || (rv.raw ? '?' : 'nothing (no reply)'))}</b> · narration ${rv.narration ? `${rv.narration.length} chars` : 'empty'} · ${rv.steps.length} step(s) · ${rv.unparsed?.length || 0} line(s) not understood · ${rv.blocking ? 'blocked' : 'not blocked'}</div>
       <div class="gc-sub">Steps</div>${pre(JSON.stringify((rv.steps || []).map(({ flags, ...s }) => s), null, 2))}
-      <div class="gc-sub">Reactions</div>${pre(JSON.stringify((rv.reactions || []).map(({ flags, ...r }) => r), null, 2))}
+
       <div class="gc-sub">Lines not understood</div>${pre((rv.unparsed || []).join('\n') || '(none)')}
       <div class="gc-sub">Validation flags</div>${pre(flagLines.join('\n') || '(none)')}`;
 }

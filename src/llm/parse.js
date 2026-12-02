@@ -1,12 +1,11 @@
 /**
- * Turn an LLM reply into { narration, steps, reactions }.
- * Accepts the requested NARRATION/PLAN/REACTIONS format, and also loose prose such as
+ * Turn an LLM reply into { narration, steps }.
+ * Accepts the requested NARRATION/PLAN format, and also loose prose such as
  *   "I want to use goblin#2, it will shoot at Bob with its bow, then immediately move closer."
- *   "If Bob attacks, block with the shield."   "goblin#1: {defend: shield, player-retreat: grapple}"
+ * Reactions are not part of a reply: they come from each character's reaction table (src/reactions).
  * Nothing here checks the sheets; validate.js does that.
  */
 import { locationIn } from '../engine/locations.js';
-import { TRIGGERS } from '../core/constants.js';
 import { rx } from '../core/text.js';
 import { findWeapon, effectOf, POSTURE_ACTION } from '../engine/lookup.js';
 import { packOf } from '../engine/system.js';
@@ -245,11 +244,16 @@ function parsePiece(piece, lc, act, env, prevActor, structured) {
         const mates = mentions.filter(m => m.id !== actor && env.byId(m.id)?.side === a.side);
         target = aimOf(ab) === 'self' ? null : (mates.find(m => m.index > act.index) || mates[0])?.id || null;
     }
+    // an ability with charges: one target a charge, in the order they are named ("at goblin#1, goblin#2, goblin#1")
+    const pool = ab?.multi ? (['ally', 'self'].includes(aimOf(ab)) ? mentions.filter(m => env.byId(m.id)?.side === a.side) : others) : [];
+    const targets = pool.filter(m => m.index > act.index).map(m => m.id);
     const ym = /(\d+(?:\.\d+)?)\s*(?:yd|yds|yards?)\b/i.exec(piece);
     // a posture change: the posture its words named, else a posture name written in the step ("posture prone")
     const posture = env.effect(act.id) === 'posture' ? act.posture || postureInText(env.postures, lc) : null;
     if (posture) weapon = null;
-    return { actor, action: act.id, target, weapon, yards: ym ? Number(ym[1]) : null, raw: piece.trim(), ...(posture ? { posture } : {}) };
+    // an ability that can target anywhere: "cast Fireball 8 yd toward goblin" is a spot 8 yd away, toward goblin
+    const spot = ab?.anywhere && ym ? { spot: Number(ym[1]) } : {};
+    return { actor, action: act.id, target, weapon, yards: ym && !('spot' in spot) ? Number(ym[1]) : null, raw: piece.trim(), ...spot, ...(posture ? { posture } : {}), ...(targets.length > 1 ? { targets } : {}) };
 }
 
 /** The posture named in lowercase text (its name, else one of its words), longest first. */
@@ -257,104 +261,6 @@ function postureInText(list, lc) {
     const hits = [];
     for (const p of list || []) for (const w of [p.name, ...p.words]) if (nameRx(w).test(lc)) hits.push({ p, len: w.length });
     return hits.sort((a, b) => b.len - a.len)[0]?.p.name || null;
-}
-
-// ── reactions ──────────────────────────────────────────────────────────
-
-/** The pack's defense names, or "no defense": the words a reaction defends with. */
-const defWord = (names) => new RegExp(`(?<![a-z])(${[...names.map(rx), 'no defen[cs]e', 'none', 'nothing'].join('|')})(?![a-z])`);
-
-function reactionAction(cons, env) {
-    const lc = stripMentions(cons, env.matchers);
-    const dm = defWord(env.defenses).exec(lc);
-    const acts = actionsOutsideNames(lc, findActions(lc, env.vocab), env);
-    if (dm && (!acts.length || dm.index <= acts[0].index)) {
-        return { action: /^(no|none|nothing)/.test(dm[1]) ? 'none' : dm[1], arg: cleanArg(lc.slice(dm.index + dm[0].length)) };
-    }
-    if (acts.length) return { action: acts[0].id, arg: cleanArg(afterWord(lc, acts[0])) };
-    const word = cleanArg(lc).split(' ')[0] || '';
-    return { action: word.replace(/[^a-z_]/g, ''), arg: '' };
-}
-
-function findTrigger(lc) {
-    for (const t of TRIGGERS) {
-        for (const a of t.aliases) {
-            const m = new RegExp(`(?<![a-z])${rx(a)}`).exec(lc);
-            if (m) return { id: t.id, index: m.index };
-        }
-    }
-    return null;
-}
-
-function pickReactionActor(cond, cons, trig, env) {
-    const llm = (id) => env.byId(id)?.controller === 'llm';
-    const lcCond = cond.toLowerCase();
-    const ifAt = /(?<![a-z])(if|when|whenever|should)(?![a-z])/.exec(lcCond)?.index ?? trig.index;
-    const mC = findCombatants(lcCond, env.matchers);
-    const lead = mC.filter(m => m.index < ifAt && llm(m.id));
-    if (lead.length) return lead[lead.length - 1].id;
-    const inCons = findCombatants(cons.toLowerCase(), env.matchers).find(m => llm(m.id));
-    if (inCons) return inCons.id;
-    if (trig.id === 'if_ally_down') {
-        const ally = mC.find(m => llm(m.id))?.id;
-        const rest = env.llmSide.filter(c => c.id !== ally);
-        if (rest.length === 1) return rest[0].id;
-    }
-    return env.prefixActor || env.defaultActor;
-}
-
-function parseReaction(text, env) {
-    const line = text.replace(BULLET, '').trim();
-    if (!line) return null;
-    let cond, cons;
-    const arrow = /\s*(?:->|→|=>|-&gt;|=&gt;)\s*/.exec(line);
-    // no arrow, but a trigger id: "seraphina if_attacked [dodge]", "goblin if_hp_below 4 flee", "x if_attacked: block (shield)"
-    const tid = arrow ? null : new RegExp(`(?<![a-z])(?:${TRIGGERS.map(t => t.id).join('|')})(?![a-z_])(?:\\s*[:=]?\\s*\\d+)?`, 'i').exec(line);
-    if (arrow) { cond = line.slice(0, arrow.index); cons = line.slice(arrow.index + arrow[0].length); }
-    else if (tid) { cond = line.slice(0, tid.index + tid[0].length); cons = line.slice(tid.index + tid[0].length); }
-    else {
-        const m = /^(.*?(?<![a-z])(?:if|when|whenever|should)(?![a-z])[^,:]*?)\s*[,:]\s*(.+)$/i.exec(line)
-            || /^(.*?)\bthen\b\s*(.+)$/i.exec(line)
-            || /^([^:]+):\s*(.+)$/.exec(line);
-        if (!m) return null;
-        cond = m[1]; cons = m[2];
-    }
-    // brackets / quotes the LLM copied from the format: "[dodge]", "(block shield)", "<flee>"
-    cons = cons.replace(/[[\]()<>"`*]/g, ' ').replace(/^\s*[:=,;-]+\s*/, '').replace(/\s+/g, ' ').trim();
-    if (!cons) return null;
-    const lcCond = cond.toLowerCase();
-    const trig = findTrigger(lcCond);
-    if (!trig) return null;
-    const value = trig.id === 'if_hp_below' ? Number((/(\d+)/.exec(lcCond.slice(trig.index)) || [])[1]) : null;
-    const llm = (id) => env.byId(id)?.controller === 'llm';
-    const mentions = findCombatants(lcCond, env.matchers);
-    // "user if_attacked -> dodge": the line is about one of the player's own combatants (the validator sets it aside)
-    const ifAt = /(?<![a-z])(if|when|whenever|should)(?![a-z])/.exec(lcCond)?.index ?? trig.index;
-    const lead = mentions.filter(m => m.index < ifAt);
-    const ownSide = lead.length && !lead.some(m => llm(m.id)) ? lead[lead.length - 1].id : null;
-    const target = ownSide || trig.id === 'if_ally_down' ? null : mentions.find(m => !llm(m.id))?.id || null;
-    const actor = ownSide || pickReactionActor(cond, cons, trig, env);
-    const { action, arg } = reactionAction(cons, env);
-    return { actor: actor || null, trigger: trig.id, value: Number.isFinite(value) ? value : null, action, arg, target, raw: line };
-}
-
-/** "{defend: shield, player-retreat: grapple}" */
-function parseBraces(line, env) {
-    const out = [];
-    const re = /\{([^}]*)\}/g;
-    let m;
-    while ((m = re.exec(line))) {
-        const head = line.slice(0, m.index).toLowerCase();
-        const lead = findCombatants(head, env.matchers).filter(h => env.byId(h.id)?.controller === 'llm').pop();
-        const prefixActor = lead ? lead.id : null;
-        for (const pair of m[1].split(',')) {
-            const [k, v] = pair.split(/[:=]/).map(s => (s || '').trim());
-            if (!k || !v) continue;
-            const r = parseReaction(`if ${k.replace(/[-_]/g, ' ')} -> ${v}`, { ...env, prefixActor });
-            if (r) { r.raw = `${k}: ${v}`; out.push(r); }
-        }
-    }
-    return out;
 }
 
 // ── sections ───────────────────────────────────────────────────────────
@@ -373,7 +279,8 @@ function splitSections(text) {
             if (m[2].trim()) sec[cur].push(m[2]);
         } else sec[cur].push(line);
     }
-    return found ? { narration: sec.narration.join('\n').trim(), plan: sec.plan, reactions: sec.reactions } : null;
+    // a REACTIONS section (not asked for any more) is left out
+    return found ? { narration: sec.narration.join('\n').trim(), plan: sec.plan } : null;
 }
 
 const EMPTY_LINE = /^\s*(?:[-*•]\s*)?(?:\(?none\)?|n\/a|nothing|-+)?\s*\.?\s*$/i;
@@ -396,21 +303,14 @@ export function parseReply(text, st) {
         effect: (id) => (effectOf(st.rules, id)?.effect || null),
         postures: st.rules.postures?.list || [],
     };
-    const out = { narration: '', steps: [], reactions: [], unparsed: [], raw, next: st.next };
-    // {{user}} (an unfilled macro) means the player; written as "user" so it isn't read as a {…} reaction block
+    const out = { narration: '', steps: [], unparsed: [], raw, next: st.next };
+    // {{user}} (an unfilled macro) means the player
     // [countdown N: text | end | summon Name N]: a deadline the story sets now (started when the reply is accepted)
     const cds = parseCountdowns(raw);
     if (cds.length) out.countdowns = cds;
     const work = raw.replace(CD_RX, '').replace(/\{\{\s*user\s*\}\}/gi, 'user');
     const sec = splitSections(work);
-    out.format = sec ? 'sections' : 'prose'; // debug: NARRATION/PLAN/REACTIONS headers found, or loose prose
-
-    const addReactionLine = (line, strict) => {
-        if (/\{[^}]*\}/.test(line)) { out.reactions.push(...parseBraces(line, env)); return; }
-        const r = parseReaction(line, env);
-        if (r) out.reactions.push(r);
-        else if (strict) out.unparsed.push(line.trim());
-    };
+    out.format = sec ? 'sections' : 'prose'; // debug: NARRATION/PLAN headers found, or loose prose
 
     if (sec) {
         out.narration = sec.narration;
@@ -423,14 +323,10 @@ export function parseReply(text, st) {
             }
             if (out.steps.length === before) out.unparsed.push(line.trim());
         }
-        for (const line of sec.reactions) {
-            if (EMPTY_LINE.test(line)) continue;
-            addReactionLine(line, true);
-        }
     } else {
         out.narration = raw;
         for (const s of sentences(work)) {
-            if (/\{[^}]*\}/.test(s) || /^\W*(if|when|whenever|should)\b/i.test(s)) { addReactionLine(s, false); continue; }
+            if (/^\W*(if|when|whenever|should)\b/i.test(s)) continue; // a condition: reactions come from the tables
             let actor = null;
             for (const cl of clauses(s)) {
                 for (const st2 of parseStep(cl, env, actor, false)) {
@@ -453,6 +349,5 @@ export function parseReply(text, st) {
     // extra energy for abilities that scale ("cast Fireball at orc power 3")
     for (const s of out.steps) { const pm = /\bpower\s*:?\s*(\d+)/i.exec(s.raw || ''); if (pm) s.power = Number(pm[1]); }
     out.steps.forEach((s, i) => { s.uid = `s${i + 1}`; s.off = false; });
-    out.reactions.forEach((r, i) => { r.uid = `r${i + 1}`; r.off = false; });
     return out;
 }

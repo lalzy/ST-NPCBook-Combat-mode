@@ -32,27 +32,29 @@ To access combat select the Combat-mode ![Combat-mode in wand menu](https://gith
 ![combat setup image](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image3.png?raw=true)
 Here you select which characters or enemies are figthing and the overall conditions. Most of this will be pre-set by the LLM but since it can hallucinate you should double-check it.
 
+**Note:** you can define reactions before combat by going into the Bestiary book, or the NPCbook/NPC-card and set the reaction table in advance, or have the LLM generate it for you.
+
 Enemies are shown to the right of the NPC listing:
 ![image of the changed NPC Bar](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image1.png?raw=true)
 
 
+![image of: combat turn - setup](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image4.png?raw=true)
+Next is the reaction setup. This uses the pre-defined setup of the NPC/enemies defined on creation (or post-creation). If any are missing you can define them here or have the LLM define them. Reactions are what the character(s) will do when certain situations occur (if the combat system allow for it, and they have the capability to do so, i.e; they hold a shield and have enough fatigue they will block).
+
 ## The combat loop
 **For this example we will assume this order player->enemy->ally.  Where the ally is controlled by the LLM.**
 
-![image of: combat turn - setup](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image4.png?raw=true)
-1. Setup. The LLM will decide on a set of reaction parameters that will trigger if the conditions happen for each of it's characters. (example; if player enters attack-range, do a reaction-attack, if player attacks, do a defense). These reactions will occur automatically mechanically, so you should oversee and make sure the reactions make sense.
-
 ![image of: combat turn - player-turn](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image5.png?raw=true)
-2. Player's turn. You pick the action you want to make then press do it. For the default ruleset you have a primary action (attack, use ability) and a minor action (move, change posture). You can use a minor action in-exchange for a primary one, which means you can move twice.
+1. Player's turn. You pick the action you want to make then press do it. For the default ruleset you have a primary action (attack, use ability) and a minor action (move, change posture). You can use a minor action in-exchange for a primary one, which means you can move twice.
 
 ![image of: combat turn - enemy-turn](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image6.png?raw=true)
-3. The LLM decides what it wants to do for it's turn (for enemies and allies) and then executes it, shown as a combat-log:
+2. The LLM decides what it wants to do for it's turn (for enemies and allies) and then executes it, shown as a combat-log:
 ![image of: combat turn - enemy-turn result](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image7.png?raw=true)
 
 **note that if user is controlling allies it'll work same as with user-turn**
 
 ![image of: combat turn - enemy-turn result](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image8.png?raw=true)
-5. End of combat - Once all combatants have been incapacitated (on either-side) the end of combat screen wil open and an end-state will be narrated. Once closed this summary will be sent to the LLM as a user-message and it'll continue the narrative from there.
+3. End of combat - Once all combatants have been incapacitated (on either-side) the end of combat screen wil open and an end-state will be narrated. Once closed this summary will be sent to the LLM as a user-message and it'll continue the narrative from there.
 
 
 

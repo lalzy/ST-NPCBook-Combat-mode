@@ -62,7 +62,6 @@ export function runPlan(st) {
     // kept so the turn can be run again with fresh rolls, or planned again (rerunTurn / replanTurn)
     { const { history, rerun, ...rest } = st; st.rerun = JSON.stringify(rest); }
     const rv = st.review;
-    st.reactions = (rv.reactions || []).filter(r => !r.off).map(stripReaction);
     rearmReactions(st);
     pushTranscript(st, rv);
     st.review = null;
@@ -77,11 +76,10 @@ export function runPlan(st) {
     settleRunning(st);
 }
 
-/** Accept the reviewed reactions and hand the turn to the player. */
+/** Accept the reviewed narration (if any) and hand the turn to the player. */
 export function startPlayerTurn(st) {
     const rv = st.review;
     if (rv) {
-        st.reactions = (rv.reactions || []).filter(r => !r.off).map(stripReaction);
         pushTranscript(st, rv);
         st.review = null;
     }
@@ -295,15 +293,11 @@ function pushTranscript(st, rv) {
     for (const x of rv.countdowns || []) startCountdown(st, x); // deadlines the LLM's reply set
     if (rv.narration && rv.narration.trim()) st.transcript.push({ who: 'narrator', text: rv.narration.trim() });
     const steps = (rv.steps || []).filter(s => !s.off).map((s, i) => `${i + 1}. ${stepText(s)}`);
-    const reacts = (rv.reactions || []).filter(r => !r.off).map(reactionText);
-    const parts = [];
-    if (steps.length) parts.push(`Plan:\n${steps.join('\n')}`);
-    if (reacts.length) parts.push(`Reactions:\n${reacts.join('\n')}`);
-    if (parts.length) st.transcript.push({ who: 'plan', text: parts.join('\n') });
+    if (steps.length) st.transcript.push({ who: 'plan', text: `Plan:\n${steps.join('\n')}` });
 }
 
 export function stepText(s) {
-    return [s.actor, s.action, s.target && `→ ${s.target}`, s.location && `at the ${s.location}`, s.weapon && `with ${s.weapon}`, s.ammo && `loading ${s.ammo}`, s.power && `power ${s.power}`, s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
+    return [s.actor, s.action, s.spot !== null && s.spot !== undefined ? `→ a spot ${s.spot} yd toward ${s.target || 'the foe'}` : s.targets?.length > 1 ? `→ ${s.targets.join(', ')}` : s.target && `→ ${s.target}`, s.location && `at the ${s.location}`, s.weapon && `with ${s.weapon}`, s.ammo && `loading ${s.ammo}`, s.power && `power ${s.power}`, s.spot === undefined && s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
 }
 
 
@@ -326,10 +320,5 @@ export function reactionSentence(r, st) {
     return `${name}: ${when}, ${verb}${detail}.`;
 }
 
-export function reactionText(r) {
-    const trig = r.trigger === 'if_hp_below' ? `if HP below ${r.value}` : r.trigger.replace('if_', 'if ').replace('_', ' ');
-    return `${r.actor} ${trig}${r.target ? ` (${r.target})` : ''} → ${r.action}${r.arg ? ` ${r.arg}` : ''}`;
-}
 
-const stripStep = ({ actor, action, target, weapon, yards, mod, location, power, posture }) => ({ actor, action, target: target || null, weapon: weapon || null, yards: yards || null, mod: mod || 0, location: location || null, ...(Number(power) > 0 ? { power: Number(power) } : {}), ...(posture ? { posture } : {}) });
-const stripReaction = ({ actor, trigger, value, action, arg, target }) => ({ actor, trigger, value: value ?? null, action, arg: arg || '', target: target || null, fired: false });
+const stripStep = ({ actor, action, target, targets, weapon, yards, spot, mod, location, power, posture }) => ({ actor, action, target: target || null, weapon: weapon || null, yards: yards || null, mod: mod || 0, location: location || null, ...(Number(power) > 0 ? { power: Number(power) } : {}), ...(posture ? { posture } : {}), ...(spot !== null && spot !== undefined && spot !== '' ? { spot: Number(spot) } : {}), ...(Array.isArray(targets) && targets.length ? { targets: [...targets] } : {}) });

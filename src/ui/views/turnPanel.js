@@ -81,7 +81,7 @@ export function turnPanelView(st, ui) {
             body = '<h3>Enemy turn done</h3>' + resultsBlock(st)
                 + (st.rerun ? `<div class="gc-row-end gc-rerun"><span class="gc-grow gc-muted gc-small">Not what you wanted? Run the same plan again with new rolls, or have the LLM plan the turn again.</span>${button('rerun', `${icon('rotate-right')} Run the turn again`, { cls: 'gc-btn-small' })}${button('replan', `${icon('comments')} Plan it again`, { cls: 'gc-btn-small' })}</div>` : '')
                 + situationsBox(st)
-                + nextBar('Next turn: the LLM narrates this and pre-plans reactions for your turn.');
+                + nextBar('Next turn: the LLM narrates this, then your turn starts.');
             break;
         case 'over':
             body = `<h3>Combat over</h3>${finaleBlock(st)}${helplessBlock(st)}${resultsBlock(st)}

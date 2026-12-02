@@ -8,10 +8,11 @@ import { noteLiveConditions } from './effects.js';
 import { startCountdown } from './scenario.js';
 
 /**
- * A new fight. first: who starts when turns go by side. ambush: 'player' | 'enemy' | '' — with a turn order
+ * A new fight. reactions: the LLM's combatants' reactions ([{ actor, trigger, value, action, arg, target, fired }],
+ * src/reactions). first: who starts when turns go by side. ambush: 'player' | 'enemy' | '' — with a turn order
  * (rules.initiative), the ambushing side gets one turn before the order starts; by side, it simply goes first.
  */
-export function createCombat({ title, scene, combatants, rules, first, ambush = '', countdowns = [], pack = null, situations = null }) {
+export function createCombat({ title, scene, combatants, rules, first, ambush = '', countdowns = [], pack = null, situations = null, reactions = [] }) {
     const amb = ambush === 'player' || ambush === 'enemy' ? ambush : '';
     const st = {
         v: 1,
@@ -31,7 +32,7 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         lastResults: [],            // engine lines from the previous turn, sent to the LLM
         queue: [],
         pending: null,              // { type: 'defend', attacker, target, weapon }
-        reactions: [],              // active reactions for the current player turn
+        reactions,                  // the LLM's combatants' reactions for the whole fight (their reaction tables)
         review: null,               // parsed LLM reply awaiting the user's check
         rules,
         pack,                       // the game system pack this fight plays by (Roll Dice); null = an old fight (see packOf)

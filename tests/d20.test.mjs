@@ -9,6 +9,7 @@ import { forceDice, clearForcedDice } from '../src/engine/dice.js';
 import { playerAction, startPlayerTurn, setReview } from '../src/engine/turns.js';
 import { defenseNumber, afterHpChange } from '../src/engine/resolve.js';
 import { buildPrompt } from '../src/llm/prompt.js';
+import { reactionsFor, actionChoices } from '../src/reactions/table.js';
 import { parseReply } from '../src/llm/parse.js';
 import { validateReview } from '../src/engine/validate.js';
 import { proposeCheck, narrativeAction, checkTarget } from '../src/engine/narrative.js';
@@ -42,8 +43,8 @@ function d20Combat(rules = {}) {
         { name: GOBLIN.name, ch: GOBLIN, side: 'enemy', controller: 'llm', pos: 1 },
     ]);
     const combatants = entries.map(e => buildCombatant(e.ch, e, r, pack));
-    const st = createCombat({ title: 'Ambush', scene: 'Road', combatants, rules: r, pack, first: 'player' });
-    setReview(st, validateReview(st, parseReply('NARRATION:\nGo.\nREACTIONS:\n- goblin if_attacked -> attack', st)));
+    const reactions = reactionsFor({ list: [{ trigger: 'if_attacked', action: 'attack' }] }, 'goblin');
+    const st = createCombat({ title: 'Ambush', scene: 'Road', combatants, rules: r, pack, first: 'player', reactions });
     startPlayerTurn(st);
     return st;
 }
@@ -92,14 +93,13 @@ test('d20: death threshold is a Combat rule, not part of the pack', () => {
     assert.equal(g.status, 'dead');
 });
 
-test('d20: the LLM prompt shows AC and offers no defense reactions', () => {
+test('d20: the LLM prompt shows AC; a reaction table offers no defenses (the pack has none)', () => {
     const st = d20Combat();
     const p = buildPrompt(st);
     assert.match(p, /goblin \(Goblin\) · YOURS · ok · HP 9\/9 · Move 6 · AC 14/);
-    assert.match(p, /\[Defenses\] none: attacks are rolled against the target's AC/);
-    const rv = validateReview(st, parseReply('NARRATION: x\nREACTIONS:\n- goblin if_attacked -> dodge', st));
-    // the d20 pack names no defenses, so "dodge" is not a defense of this game: an unknown action
-    assert.ok(rv.reactions[0].flags.some(f => f.level === 'error' && /Unknown action "dodge"/.test(f.msg)));
+    assert.doesNotMatch(p, /REACTIONS|\[Triggers\]/, 'reactions are not asked for each turn');
+    const choices = actionChoices(st.rules, st.pack);
+    assert.deepEqual(choices.filter(c => c.defense).map(c => c.value), ['none']);
 });
 
 test('d20: free-form contest rolls d20 + modifiers against the normal DC, resisted with a stat modifier', () => {

@@ -492,3 +492,45 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 .gc-fx-editor .gc-fx-msg { color: var(--warning, #e0a030); min-height: 1.2em; }
 .gc-heldbar { margin-bottom: 2px; }
 .gc-heldbar .gc-res-spent, .gc-heldbar .gc-res-spent b { text-decoration: none; }
+
+/* Reaction tables (src/reactions/editor.js): NPC Book card tab, chat character's Reactions popup, setup step 2 */
+.gc-rt { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.gc-rt-rows { display: flex; flex-direction: column; gap: 4px; }
+.gc-rt-row { display: grid; grid-template-columns: 20px minmax(0, 1.2fr) 60px minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 4px; align-items: center; }
+.gc-rt-row select, .gc-rt-row input.text_pole { margin: 0; min-width: 0; width: 100%; box-sizing: border-box; }
+.gc-rt-row .menu_button { margin: 0; }
+.gc-rt-off { opacity: .45; }
+.gc-rt-say { grid-column: 2 / -1; font-size: .8em; opacity: .7; margin-top: -2px; }
+.gc-rt-empty { color: #f0935f; padding: 8px; border: 1px dashed #f0935f; border-radius: 8px; }
+.gc-rt-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.gc-rt-gen { color: #8ab8f5; border-color: #8ab8f5; }
+.gc-rt-status { font-size: .85em; opacity: .85; }
+@media (max-width: 600px) { .gc-rt-row { grid-template-columns: 20px minmax(0, 1fr) 54px; } .gc-rt-row > select[data-rt="action"], .gc-rt-row > input[data-rt="arg"] { grid-column: 2 / -1; } }
+
+/* Setup, step 2: reactions of the LLM's combatants (ui/reactionsStep.js) */
+.gc-rs { --rs-ally: #5fcf98; --rs-enemy: #f0866f; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.gc-rs h3 { margin: 0; }
+.gc-rs-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px; border: 1px solid #8ab8f5; border-radius: 10px; background: rgba(138, 184, 245, .06); }
+.gc-rs-master { color: #8ab8f5; border-color: #8ab8f5; font-weight: 600; }
+.gc-rs-warn { border-color: #f0935f !important; color: #f0935f; opacity: 1 !important; }
+.gc-rs-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.gc-rs-lane { --c: var(--rs-ally); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.gc-rs-lane.gc-rs-enemy { --c: var(--rs-enemy); }
+.gc-rs-lanehead { font-weight: 700; letter-spacing: .05em; text-transform: uppercase; font-size: .85em; padding-bottom: 4px; border-bottom: 2px solid var(--c); }
+.gc-rs-lanehead i { color: var(--c); }
+.gc-rs-card { border: 1px solid var(--SmartThemeBorderColor, #3a3e48); border-left: 4px solid var(--c); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--c) 6%, transparent); min-width: 0; }
+.gc-rs-card.gc-rs-missing { border-style: dashed; border-left-style: solid; }
+.gc-rs-head { display: flex; gap: 10px; align-items: center; }
+.gc-rs-ava { width: 36px; height: 36px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--c) 35%, #222); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.gc-rs-tag { font-size: .75em; border: 1px solid var(--c); color: var(--c); border-radius: 999px; padding: 1px 8px; }
+.gc-rs-src { font-size: .75em; opacity: .7; }
+.gc-rs-count { font-size: .85em; border: 1px solid var(--SmartThemeBorderColor, #3a3e48); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.gc-rs-none { border-color: #f0935f; color: #f0935f; }
+.gc-rs-busy { color: #8ab8f5; font-size: .85em; white-space: nowrap; }
+.gc-rs-keep { font-size: .8em; opacity: .8; display: flex; gap: 4px; align-items: center; }
+.gc-rs-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--SmartThemeBorderColor, #3a3e48); padding-top: 10px; }
+@media (max-width: 800px) { .gc-rs-lanes { grid-template-columns: 1fr; } }
+
+/* An ability with charges: a target for each charge (views/player.js) */
+.gc-charges { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-end; border: 1px dashed var(--gc-blue); border-radius: 8px; padding: 4px 8px; }
+.gc-charges > span { flex-basis: 100%; }

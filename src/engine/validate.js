@@ -1,18 +1,17 @@
 /**
  * Check a parsed LLM reply against the sheets before anything runs.
- * Adds `flags` to each step / reaction: [{ level: 'error'|'warn', msg, fix?: { field, value, label } }].
+ * Adds `flags` to each step: [{ level: 'error'|'warn', msg, fix?: { field, value, label } }].
  * Errors block "Run plan"; warnings don't. Movement is simulated so reach checks see earlier moves.
  */
-import { TRIGGER_IDS } from '../core/constants.js';
-import { packOf, defenseActions } from './system.js';
-import { dist, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
-import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, costsOf, shortOf, pool } from './lookup.js';
+import { dist, nearestOpponent, moveToward, moveAway, inReach, clampYards, spotOf, spotInReach } from './geometry.js';
+import { effectOf, findWeapon, pickWeapon, pickAbility, canAfford, costsOf, shortOf, pool } from './lookup.js';
 import { stepCost, readCost, pay, leftText, noneLeftText, resetUse } from './economy.js';
 import { isStunned, effMove } from './effects.js';
 import { findPosture, postureCost, postureChoices, costText } from './posture.js';
 import { abilityTarget } from './resolve.js';
 import { phaseBlock } from './homebrew.js';
 import { fxOf } from './effects.js';
+import { chargesOf } from './multi.js';
 
 export function validateReview(st, review) {
   const sim = st.combatants.map(c => ({ ...c, usedBy: { ...(c.usedBy || {}) }, pools: (c.pools || []).map(p => ({ ...p })) }));
@@ -70,7 +69,16 @@ export function validateReview(st, review) {
       if (!tt) { s.flags.push({ level: 'error', msg: `${ab.name} can't be used on ${s.target || 'anyone here'}` }); continue; }
       if (!s.weapon) { s.weapon = ab.name; s.flags.push({ level: 'warn', msg: `Ability assumed: ${ab.name}` }); }
       if (!s.target && tt !== a) { s.target = tt.id; s.flags.push({ level: 'warn', msg: `Target assumed: ${tt.id}` }); }
-      if (tt !== a && !inReach(a, ab, tt)) s.flags.push({ level: 'warn', msg: `Out of range when this runs (${dist(a, tt)} yd): it will fail, and the action is still spent` });
+      const spot = spotOf(ab, s);
+      if (spot !== null && !spotInReach(ab, spot)) s.flags.push({ level: 'warn', msg: `The spot is ${spot} yd away, out of range: it will fail, and the action is still spent` });
+      if (spot === null && tt !== a && !inReach(a, ab, tt)) s.flags.push({ level: 'warn', msg: `Out of range when this runs (${dist(a, tt)} yd): it will fail, and the action is still spent` });
+      // charges (multi.js): each named target must be someone it can be used on; more names than charges are dropped
+      if (Array.isArray(s.targets) && s.targets.length) {
+        const n = chargesOf(a, ab);
+        const bad = s.targets.filter(id => !abilityTarget({ combatants: sim, rules: st.rules }, a, ab, id));
+        if (bad.length) s.flags.push({ level: 'error', msg: `${ab.name} can't be used on ${bad.join(', ')}` });
+        if (s.targets.length > n) s.flags.push({ level: 'warn', msg: `${ab.name} has ${n} charge${n === 1 ? '' : 's'}: only the first ${n === 1 ? 'target' : `${n} targets`} are used` });
+      }
       if (tt !== a && phaseBlock(a, tt, ab) && (fxOf(ab) === 'damage' || tt.side !== a.side)) s.flags.push({ level: 'warn', msg: `${phaseBlock(a, tt, ab)}: ${ab.name} can't reach it, so this step will be skipped` });
       if (!canAfford(a, ab)) s.flags.push({ level: 'warn', msg: short(a, ab) });
       else spend(a, ab);
@@ -107,36 +115,6 @@ export function validateReview(st, review) {
     if (eff.effect === 'move_away' || eff.effect === 'flee') moveAway(a, t || nearestOpponent({ combatants: sim }, a), eff.effect === 'flee' ? effMove(a) : clampYards(s.yards, effMove(a)));
   }
 
-  for (const r of review.reactions) {
-    r.flags = [];
-    const a = get(r.actor);
-    // a reaction for a combatant the player controls: the player picks that defense, so it is set aside
-    if (a && !isLlm(a)) {
-      r.ownSide = true;
-      r.off = true;
-      r.flags.push({ level: 'warn', msg: `${a.name} is yours: you choose their defense when they're attacked, so this reaction is ignored. Pick one of the LLM's combatants to use it.` });
-      continue;
-    }
-    if (r.ownSide) { r.ownSide = false; r.off = false; } // actor changed to an LLM combatant
-    if (r.off) continue;
-    if (!a) { r.flags.push({ level: 'error', msg: r.actor ? `No combatant "${r.actor}"` : 'Which combatant?' }); continue; }
-    if (!isLlm(a)) { r.flags.push({ level: 'error', msg: `${a.id} isn't controlled by the LLM` }); continue; }
-    if (!TRIGGER_IDS.includes(r.trigger)) { r.flags.push({ level: 'error', msg: `Unknown trigger "${r.trigger}"` }); continue; }
-    if (r.trigger === 'if_hp_below' && !Number.isFinite(Number(r.value))) { r.flags.push({ level: 'error', msg: 'HP threshold missing' }); continue; }
-    if (r.target && !get(r.target)) { r.flags.push({ level: 'error', msg: `No combatant "${r.target}"` }); continue; }
-    if (defenseActions(st).includes(r.action) && r.action !== 'none' && packOf(st).defense.model === 'passive') {
-      r.flags.push({ level: 'warn', msg: `This game system has no defense rolls (attacks must reach ${packOf(st).defense.passiveName}), so "${r.action}" does nothing` });
-    } else if (defenseActions(st).includes(r.action)) {
-      if (r.trigger !== 'if_attacked') r.flags.push({ level: 'warn', msg: 'Defenses only apply to "if attacked"' });
-      else if (r.action !== 'none' && !findDefense(a, r.action, r.arg)) r.flags.push({ level: 'warn', msg: `${a.id} has no ${r.action} on its sheet, so its best defense is used` });
-    } else if (!effectOf(st.rules, r.action)) {
-      r.flags.push({ level: 'error', msg: `Unknown action "${r.action}"` });
-    } else if (['attack', 'ability'].includes(effectOf(st.rules, r.action).effect) && r.arg && !findWeapon(a, r.arg)) {
-      const alt = pickWeapon(a, null);
-      r.flags.push({ level: 'error', msg: `${a.id} has no "${r.arg}" on its sheet`, fix: alt ? { field: 'arg', value: alt.name, label: `Use ${alt.name}` } : null });
-    }
-  }
-
-  review.blocking = [...review.steps, ...review.reactions].some(x => !x.off && x.flags.some(f => f.level === 'error'));
+  review.blocking = review.steps.some(x => !x.off && x.flags.some(f => f.level === 'error'));
   return review;
 }

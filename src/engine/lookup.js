@@ -297,6 +297,8 @@ function hbText(w) {
         H.frag ? `fragments ${n(H.frag.radius)} yd` : '',
         ...(H.push || []).map(p => `${p.dir === 'toward' ? 'pulls' : p.dir === 'teleport' ? 'teleports' : 'pushes'} ${p.who === 'self' ? 'the user' : 'the target'}`),
         H.scale ? `power 0-${n(H.scale.max)} ("power N" spends more for more effect)` : '',
+        w.anywhere ? `can target a spot ("cast ${w.name} <yd> yd": that many yards from the user toward the nearest foe; "… <yd> yd toward <id>": toward that one)` : '',
+        w.multi ? `charges ${n(w.multi)} a cast (one target a charge: "cast ${w.name} at <id>, <id>, …")` : '',
         H.deliver ? `two steps: cast to charge it, then use it again to ${H.deliver.use === 'melee' ? 'touch' : 'throw'} it with ${H.deliver.skill}` : '',
         H.asDefense ? 'can be used as a defense' : '',
         w.rof > 1 ? `RoF ${w.rof}${w.pellets ? `×${w.pellets}` : ''}` : '',

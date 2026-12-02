@@ -7,6 +7,8 @@ import { validateReview } from '../src/engine/validate.js';
 import { playerAction, endTurn, setReview, runPlan, defend, startPlayerTurn, editCombatant } from '../src/engine/turns.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { snapshot, undo } from '../src/engine/state.js';
+import { reactionsFor, parseGenerated, actionChoices, normalizeTable } from '../src/reactions/table.js';
+import { packFor } from '../src/engine/system.js';
 
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 
@@ -58,25 +60,25 @@ REACTIONS:
     rv.steps[2].weapon = flag.fix.value;
     validateReview(st, rv);
     assert.equal(rv.blocking, false);
-    assert.deepEqual(rv.reactions.map(r => [r.actor, r.trigger, r.action, r.arg]),
-        [['goblin#1', 'if_attacked', 'block', 'shield'], ['goblin#2', 'if_ally_down', 'flee', '']]);
+    // reactions come from the reaction tables: a REACTIONS section is left out, not read as plan steps
+    assert.equal(rv.reactions, undefined);
+    assert.deepEqual(rv.unparsed, []);
 });
 
-test('loose reactions: if-sentence and brace form', () => {
+test('a reply\'s conditions are not steps: reactions come from the tables', () => {
     const st = makeCombat();
-    const rv = parseReply('The goblin attacks.... Plan: goblin#1 {defend:block shield, player-retreat:grapple}. If goblin#1 goes down, goblin#2 flees.', st);
-    const r = rv.reactions.map(x => [x.actor, x.trigger, x.action, x.arg]);
-    assert.deepEqual(r[0], ['goblin#1', 'if_attacked', 'block', 'shield']);
-    assert.deepEqual(r[1], ['goblin#1', 'if_retreats', 'grapple', '']);
-    assert.deepEqual(r[2], ['goblin#2', 'if_ally_down', 'flee', '']);
-    validateReview(st, rv);
-    assert.match(rv.reactions[1].flags[0].msg, /Unknown action "grapple"/); // until the user's rules pack defines it
+    st.next = 'enemy';
+    const rv = parseReply('goblin#1 attacks bob with its spear. If goblin#1 goes down, goblin#2 flees.', st);
+    assert.deepEqual(rv.steps.map(x => [x.actor, x.action]), [['goblin#1', 'attack']]);
 });
 
 test('full loop: player attack → planned block → Next turn → plan with a pause for defense', () => {
     const st = makeCombat();
-    // opening review: reactions only
-    setReview(st, validateReview(st, parseReply('NARRATION:\nAmbush!\nREACTIONS:\n- goblin#1 if_attacked -> block shield', st)));
+    // the reaction tables, set before the fight: they hold for every turn
+    st.reactions = [
+        ...reactionsFor({ list: [{ trigger: 'if_attacked', action: 'block', arg: 'shield' }] }, 'goblin#1'),
+        ...reactionsFor({ list: [{ trigger: 'if_ally_down', action: 'flee' }] }, 'goblin#2'),
+    ];
     startPlayerTurn(st);
     assert.equal(st.phase, 'player');
 
@@ -94,9 +96,7 @@ test('full loop: player attack → planned block → Next turn → plan with a p
     const rv = validateReview(st, parseReply(`NARRATION: Arrows fly.
 PLAN:
 - goblin#2 attack bob with bow
-- goblin#2 move toward bob
-REACTIONS:
-- goblin#2 if_ally_down -> flee`, st));
+- goblin#2 move toward bob`, st));
     setReview(st, rv);
     assert.equal(rv.blocking, false);
 
@@ -114,7 +114,7 @@ REACTIONS:
 
     endTurn(st);
     assert.equal(st.round, 2);
-    setReview(st, validateReview(st, parseReply('NARRATION: Closer.\nREACTIONS:\n- goblin#2 if_ally_down -> flee\n- goblin#1 if_attacked -> dodge', st)));
+    setReview(st, validateReview(st, parseReply('NARRATION: Closer.', st)));
     startPlayerTurn(st);
 
     // second hit drops goblin#1 → goblin#2 flees (24 + 6 = 30 yd < 50, so still on the field)
@@ -138,10 +138,15 @@ test('out of range fails (the action is spent), undo restores, hand edit to 0 HP
     assert.equal(byId(back, 'goblin#2').status, 'down');
 });
 
-test('hp threshold reads the number after the trigger, not the id', () => {
+test('reaction tables: rows cleaned, generated tables read from JSON, defenses only when attacked', () => {
+    const t = normalizeTable({ list: [{ when: 'if_hp_below', value: '4', do: 'Flee' }, { trigger: 'nonsense', action: 'x' }, { trigger: 'if_attacked', action: 'dodge', off: true }] });
+    assert.deepEqual(t.list, [{ trigger: 'if_hp_below', value: 4, action: 'flee', arg: '', off: false }, { trigger: 'if_attacked', value: null, action: 'dodge', arg: '', off: true }]);
+    assert.deepEqual(reactionsFor(t, 'goblin#1').map(r => [r.actor, r.trigger, r.value, r.action]), [['goblin#1', 'if_hp_below', 4, 'flee']], 'rows that are off are left out');
     const st = makeCombat();
-    const rv = parseReply('REACTIONS:\n- goblin#1 if_hp_below 4 -> flee', st);
-    assert.deepEqual([rv.reactions[0].actor, rv.reactions[0].value], ['goblin#1', 4]);
+    const choices = actionChoices(st.rules, packFor(st.rules, 'classic-3d6'));
+    const got = parseGenerated('Here you go:\n```json\n{"goblin": [{"when": "if_attacked", "do": "block", "detail": "Shield"}, {"when": "if_approached", "do": "block"}, {"when": "if_retreats", "do": "attack"}, {"when": "if_attacked", "do": "teleport"}]}\n```', ['goblin', 'archer'], choices);
+    assert.deepEqual(Object.keys(got), ['goblin'], 'only what it answered');
+    assert.deepEqual(got.goblin.list.map(r => [r.trigger, r.action, r.arg]), [['if_attacked', 'block', 'Shield'], ['if_retreats', 'attack', '']]);
 });
 
 test('combat ends when the last opponent goes down', () => {
@@ -150,29 +155,6 @@ test('combat ends when the last opponent goes down', () => {
     editCombatant(st, 'goblin#1', 'status', 'down');
     editCombatant(st, 'goblin#2', 'status', 'fled');
     assert.equal(st.phase, 'over');
-});
-
-test('reactions without an arrow: bracketed action, colon, plain word, hp number', () => {
-    const st = makeCombat();
-    const rv = parseReply([
-        'NARRATION:', 'They wait.', 'REACTIONS:',
-        '- goblin#1 if_attacked [dodge]',
-        '- goblin#2 if_approached [move]',
-        '- goblin#1 if_retreats: attack',
-        '- goblin#2 if_hp_below 4 flee',
-        '- goblin#1 if_ally_down (retreat)',
-        '- goblin#2 if_attacked -> [block shield]',
-    ].join('\n'), st);
-    assert.deepEqual(rv.unparsed, []);
-    assert.deepEqual(rv.reactions.map(r => [r.actor, r.trigger, r.value, r.action]), [
-        ['goblin#1', 'if_attacked', null, 'dodge'],
-        ['goblin#2', 'if_approached', null, 'move'],
-        ['goblin#1', 'if_retreats', null, 'attack'],
-        ['goblin#2', 'if_hp_below', 4, 'flee'],
-        ['goblin#1', 'if_ally_down', null, 'flee'], // no retreat action: "retreat" is one of flee's words
-        ['goblin#2', 'if_attacked', null, 'block'],
-    ]);
-    assert.equal(rv.reactions[5].arg.toLowerCase(), 'shield');
 });
 
 test('summary without a closing narration still lists the final turn', async () => {

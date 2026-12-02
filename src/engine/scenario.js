@@ -14,6 +14,7 @@ import { hooks } from './hooks.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { buildCombatant, slug } from './combatants.js';
 import { putCondition } from './effects.js';
+import { reactionsFor } from '../reactions/table.js';
 
 let nextId = 1;
 const cid = (st) => { const used = new Set((st.countdowns || []).map(x => x.id)); while (used.has(`cd${nextId}`)) nextId++; return `cd${nextId++}`; };
@@ -104,6 +105,8 @@ export function addCombatant(st, ch, opts = {}) {
         if (Number(opts.turns) > 0 && !(c.leavesIn > 0 && c.leavesIn <= Number(opts.turns))) c.leavesIn = Math.floor(Number(opts.turns));
         if (by) c.summonedBy = by.id;
         st.combatants.push(c);
+        // an LLM combatant brings its reaction table (its card's, through the UI's hook)
+        if (c.controller === 'llm' && hooks.reactions) st.reactions.push(...reactionsFor(hooks.reactions(c), c.id));
         // a turn order: it acts after the one who brought it in (or at the end)
         const I = st.init;
         if (I) {

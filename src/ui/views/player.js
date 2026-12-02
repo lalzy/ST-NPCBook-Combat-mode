@@ -1,7 +1,7 @@
 import { esc } from '../../core/text.js';
 import { options, button, icon } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
-import { opponents, allies, nearestOpponent, inReach } from '../../engine/geometry.js';
+import { opponents, allies, nearestOpponent, inReach, spotInReach } from '../../engine/geometry.js';
 import { helpless } from '../../engine/state.js';
 import { isStunned, conditions, conditionText, effMove } from '../../engine/effects.js';
 import { attrRoles, MODES, rollOptions, checkTarget, weaponText, capsOf, narrativeOf } from '../../engine/narrative.js';
@@ -14,9 +14,19 @@ import { formOf, shownFields, fieldLabel } from '../../engine/forms.js';
 import { economyOf, leftOf, costWords, stepCost, capacity, gate } from '../../engine/economy.js';
 import { locationsOn, locationList } from '../../engine/locations.js';
 import { scaleMax, effectiveWeapon, activeSituations } from '../../engine/abilityRules.js';
-import { pickAmmo, ammoChoice, ammoOptionText, loadedText } from '../../engine/ammo.js';
+import { pickAmmo, ammoChoice, ammoOptionText, loadedText, ammoLeft } from '../../engine/ammo.js';
+import { chargesOf } from '../../engine/multi.js';
 
 export const FREEFORM = 'freeform';
+/** The Target choice of an ability that can target anywhere: a spot on the field (Spot (yd) says where). */
+export const ANYWHERE = '*anywhere';
+
+/** The spot the form aims at (yards from the actor), or null: only with Target "Anywhere" and an ability that can. */
+export function formSpot(st, actor, f) {
+  if (f.target !== ANYWHERE || !actor) return null;
+  const w = effectOf(st.rules, f.action)?.effect === 'ability' ? actor.weapons.find(x => x.name === f.weapon) : null;
+  return w?.anywhere ? Math.max(0, Number(f.spot) || 0) : null;
+}
 
 /** Fill in sensible defaults for the action form. */
 export function normalizeForm(st, form) {
@@ -27,7 +37,7 @@ export function normalizeForm(st, form) {
   const actor = mine.find(c => c.id === f.actor);
   const opp = actor ? [...opponents(st, actor), ...st.combatants.filter(c => c.side !== actor.side && helpless(c))] : [];
   const mates = actor ? [actor, ...allies(st, actor), ...st.combatants.filter(c => c.side === actor.side && c.status === 'down')] : [];
-  if (!opp.some(o => o.id === f.target) && !mates.some(o => o.id === f.target)) f.target = actor ? nearestOpponent(st, actor)?.id || '' : '';
+  if (f.target !== ANYWHERE && !opp.some(o => o.id === f.target) && !mates.some(o => o.id === f.target)) f.target = actor ? nearestOpponent(st, actor)?.id || '' : '';
   // the weapon field offers only what fits the action (offeredWeapons); a pick that doesn't fit is dropped, and an
   // empty pick is made here: the one used last, else what the engine would pick, else the first. What is shown
   // selected is always what Do it sends (no "previous used" entry).
@@ -56,9 +66,23 @@ export function normalizeForm(st, form) {
       } else f.ammo = ammoChoice(rw, f.ammo).item;
     } else delete f.ammo;
   }
+  // Target "Anywhere" only for an ability that can target anywhere; else back to the nearest foe
+  if (f.target === ANYWHERE && formSpot(st, actor, f) === null) f.target = actor ? nearestOpponent(st, actor)?.id || '' : '';
   // Move's +/− (toward / away): kept between this actor's actions in a turn, back to + on its next turn
   if (f.dir !== '-' || f.dirTurn !== dirTurn(st, f.actor)) { f.dir = '+'; delete f.dirTurn; }
   return f;
+}
+
+/**
+ * An ability with charges (multi.js) picked: the target of each charge, [] otherwise. Charge 1 is the form's target;
+ * the others are the form's `charges` picks (else the same target).
+ */
+export function chargeList(st, actor, f) {
+  const eff = effectOf(st.rules, f.action)?.effect;
+  const w = actor && eff === 'ability' ? actor.weapons.find(x => x.name === f.weapon) : null;
+  const n = w && f.target !== ANYWHERE ? chargesOf(actor, effectiveWeapon(st, actor, w, Number(f.power) || 0)) : 1;
+  if (n <= 1) return [];
+  return Array.from({ length: n }, (_, i) => (i === 0 ? f.target : f.charges?.[i] || f.target));
 }
 
 /** A Reload list entry: "Shortbow · 0/1 loaded · Fire arrows". */
@@ -110,7 +134,9 @@ export function playerView(st, form, ui = {}) {
   // what it costs, and whether the actor still has it (the rules' own action resources)
   const g = free ? null : actionGate(st, actor, f, eff);
   const cost = g && !g.free ? costWords(st.rules, g.cost) : '';
+  const canAnywhere = eff?.effect === 'ability' && !!actor.weapons.find(x => x.name === f.weapon)?.anywhere;
   const targets = [
+    ...(canAnywhere ? [{ value: ANYWHERE, label: 'Anywhere (a spot)' }] : []),
     ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${Math.abs(o.pos - actor.pos)} yd)` })),
     ...st.combatants.filter(c => c.side !== actor.side && helpless(c)).map(o => ({ value: o.id, label: `${o.id} (${o.status}, helpless) (${Math.abs(o.pos - actor.pos)} yd)` })),
     { value: actor.id, label: `${actor.id} (self)` },
@@ -131,7 +157,7 @@ export function playerView(st, form, ui = {}) {
   const attackChoices = (byItem.get(pickedItem) || []).map(w => ({ value: w.name, label: `${attackOf(w)} · ${valueText(st, w.skill)}` }));
   const weapons = [...blank, ...offered.map(w => ({
     value: w.name,
-    label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
+    label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${(w.uses || []).map(u => ` · ${u.cost} ${u.resource} (${pool(actor, u.resource).cur} left)`).join('')}${chargesOf(actor, w) > 1 ? ` · ${chargesOf(actor, w)} charges` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
       : eff?.effect === 'reload' ? reloadText(w.name, w)
         : eff?.effect === 'ready' ? w.name
           : `${w.name} · ${valueText(st, w.skill)}${w.shots && !(Number(w.loaded) > 0) ? ' · empty' : ''}`,
@@ -142,7 +168,14 @@ export function playerView(st, form, ui = {}) {
   // an optional field the player added can be taken off again
   const rm = (x) => (fm.fields.includes(x) ? '' : `<button type="button" class="gc-icon-btn gc-field-rm" data-act="form-rm" data-field="${x}" aria-label="Remove ${L(x)}" title="Remove">${icon('xmark')}</button>`);
   const field = {
-    target: () => `<label>${L('target')}${rm('target')}<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>`,
+    target: () => {
+      // an ability with charges: a target for each charge (like shots, each its own attack)
+      const charges = chargeList(st, actor, f);
+      // Target "Anywhere" (an ability that can target anywhere): the spot, in yards from the user toward the foes
+      const spotField = f.target === ANYWHERE ? `<label>Spot (yd)<input class="text_pole" type="number" min="0" step="1" data-form="spot" value="${esc(f.spot ?? '')}" placeholder="0" title="${esc(`A spot this many yards from ${actor.id}, toward the nearest foe`)}"></label>` : '';
+      if (!charges.length) return `<label>${L('target')}${rm('target')}<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>${spotField}`;
+      return `<div class="gc-charges"><span class="gc-muted gc-small">${icon('bolt')} ${charges.length} charges · a target for each</span>${charges.map((id, i) => `<label>Charge ${i + 1}<select class="text_pole" ${i === 0 ? 'data-form="target"' : `data-charge="${i}"`}>${options(targets, id)}</select></label>`).join('')}</div>`;
+    },
     posture: () => `<label>${L('posture')}${rm('posture')}<select class="text_pole" data-form="posture">${options([{ value: '', label: `(now ${actor.posture?.name || '?'})` }, ...pChoices.map(x => ({ value: x.name, label: `${x.name} · ${costText(x.cost, st.rules)}` }))], f.posture || '')}</select></label>`,
     weapon: () => (grouped
       ? `<label>${L('weapon')}${rm('weapon')}<select class="text_pole" data-form="item">${options(itemChoices, pickedItem)}</select></label>${eff?.effect === 'attack' && attackChoices.length > 1 ? `<label>Attack<select class="text_pole" data-form="weapon">${options(attackChoices, f.weapon)}</select></label>` : ''}`
@@ -163,11 +196,16 @@ export function playerView(st, form, ui = {}) {
     if (free || !['attack', 'ability'].includes(eff?.effect)) return '';
     const w = actor.weapons.find(x => x.name === (f.weapon || lastUsed));
     const t = st.combatants.find(c => c.id === f.target);
+    const spot = formSpot(st, actor, f);
+    if (w && spot !== null) return spotInReach(w, spot) ? '' : `${w.name} can't reach a spot ${spot} yd away (${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}). Doing it anyway spends the action and fails.`;
     if (!w || !t || t === actor || inReach(actor, w, t)) return '';
     return `${w.name} can't reach ${t.id}: ${reachText(actor, w, t)}. Doing it anyway spends the action and fails.`;
   })();
+  const blocked = free ? null : weaponBlock(st, actor, f, eff);
   const doBtn = !g ? '' : g.need
     ? button('do', `${icon('hand-pointer')} ${esc(g.need)}`, { cls: 'gc-do', disabled: true })
+    : blocked
+      ? button('do', `${icon('ban')} ${esc(blocked.label)}`, { cls: 'gc-do gc-do-blocked', disabled: true, title: blocked.why })
     : !g.enough && !g.ok
       ? button('do', `${icon('ban')} ${esc(g.spentLabel)}`, { cls: 'gc-do gc-do-spent', disabled: true, title: `${actor.id} has ${g.why}. Tick "Override resource" to do it anyway.` })
       : !g.enough
@@ -229,6 +267,34 @@ export function actionGate(st, actor, f, eff = effectOf(st.rules, f.action)) {
   const kinds = r.spent.length ? r.spent : [];
   const spentLabel = r.never ? 'Not allowed' : economyOf(st.rules).legacy ? 'Action spent' : kinds.length ? `${kinds.map(k => k[0].toUpperCase() + k.slice(1)).join(' + ')} spent` : 'Not enough left';
   return { cost, free: !!r.free, ok: r.ok, enough: r.ok && !r.why, why: r.why || '', spentLabel };
+}
+
+/**
+ * Why Do it can't be pressed for the picked weapon, or null: an attack with an empty weapon (no shots left, or an ammo
+ * type with nothing loaded): "Unloaded"; a Reload of a weapon that is full (shots loaded = its capacity, and no other
+ * kind of ammo picked): "Fully loaded"; a Reload with nothing to load: "No arrow to load". { label, why }
+ */
+export function weaponBlock(st, actor, f, eff = effectOf(st.rules, f.action)) {
+  const w = actor && f.weapon ? actor.weapons.find(x => x.name === f.weapon) : null;
+  if (!w || w.ability || !eff) return null;
+  if (eff.effect === 'attack') {
+    if (w.shots && !(Number(w.loaded) > 0)) return { label: 'Unloaded', why: `${w.name} is empty (0/${w.shots}): reload it first.` };
+    if (w.ammo && !w.ammo.item) return { label: 'Unloaded', why: `${w.name} has no ${w.ammo.type} loaded: reload it first.` };
+    return null;
+  }
+  if (eff.effect !== 'reload') return null;
+  if (w.ammo) {
+    const per = Number(w.ammo.per) || 1;
+    const pick = ammoChoice(w, f.ammo)?.item || '';
+    if (!pick) return { label: `No ${w.ammo.type} to load`, why: `${actor.id} carries no ${w.ammo.type} for ${w.name}.` };
+    if (ammoLeft(actor, pick) < per) return { label: `Out of ${pick}`, why: `${actor.id} has no ${pick} left.` };
+    const switching = pick.toLowerCase() !== String(w.ammo.item || '').toLowerCase();
+    if (switching) return null;
+    if (w.shots ? Number(w.loaded) >= Number(w.shots) : true) return { label: 'Fully loaded', why: `${w.name} is already loaded${w.shots ? ` (${Number(w.loaded) || 0}/${w.shots})` : ''} with ${w.ammo.item}. Pick another kind of ammo to switch.` };
+    return null;
+  }
+  if (w.shots && Number(w.loaded) >= Number(w.shots)) return { label: 'Fully loaded', why: `${w.name} is already loaded (${Number(w.loaded) || 0}/${w.shots}).` };
+  return null;
 }
 
 /** The action menu: each action with what it costs, and marked when the actor can't pay for it now. */
@@ -321,10 +387,10 @@ export function situationsBox(st) {
 }
 
 function reactionsBox(st) {
-  if (!st.reactions.length) return '<p class="gc-muted gc-small">No reactions planned. The LLM\'s combatants use their best defense when attacked.</p>';
+  if (!st.reactions.length) return '<p class="gc-muted gc-small">No reactions set. The LLM\'s combatants use their best defense when attacked.</p>';
   return `
     <div class="gc-reactions">
-      <b>Reactions the LLM planned for this turn</b>
+      <b>Reactions of the LLM's combatants (set before the fight)</b>
       <div class="gc-muted gc-small">They fire on their own while you act, without asking the LLM again.</div>
       ${st.reactions.map((r, i) => `
         <div class="gc-reaction${r.fired ? ' gc-off' : ''}">

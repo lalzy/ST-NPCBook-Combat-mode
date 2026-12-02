@@ -9,13 +9,14 @@ import { pickAmmo, ammoChoice, ammoLeft, loadAmmo } from './ammo.js';
 import { rollDice, rollDie, sum } from './dice.js';
 import { check, describeRoll, packOf, defenseActions, statMod, rollVars, lastRollOf } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
-import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
+import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
 import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf, maintainOf } from './abilityRules.js';
 import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown } from './wounds.js';
 import { areaAttack, hasArea } from './area.js';
+import { chargesOf, chargeTargets } from './multi.js';
 import { findPosture, postureCost, postureEntry, postureText } from './posture.js';
 import { economyOf, readCost, stepCost, pay, refund, grant, canPay, costWords, leftText, noneLeftText, lowerCost } from './economy.js';
 import { handsMode, handsFor, heldName, handOf, takeInHand, takeInOffHand, dropFromHand, shieldsOf } from './held.js';
@@ -69,6 +70,51 @@ function runTask(st, task) {
   if (task.t === 'step') execStep(st, task.step, task.source || 'plan');
   else if (task.t === 'reaction') execReaction(st, task);
   else if (task.t === 'trigger') { const c = byId(st, task.subject); if (c) runTriggers(st, task.stage, { subject: c }); }
+  else if (task.t === 'charge') runCharge(st, task);
+}
+
+/** One charge of an ability with charges (multi.js), at its own target. */
+function runCharge(st, { actor, w, target, n, step }) {
+  const a = byId(st, actor);
+  if (!a || !active(a)) return;
+  const t = abilityTarget(st, a, w, target);
+  if (!t) { log(st, `${w.name} charge ${n}: no valid target (${target})`); return; }
+  if (t !== a && !inReach(a, w, t)) { log(st, `${w.name} charge ${n} at ${t.id}: out of range (${reachText(a, w, t)})`); return; }
+  hitWith(st, a, t, w, step);
+}
+
+/** What an attack or ability `w` (paid, rolled where it needs to be) does to target `t`. */
+function hitWith(st, actor, t, w, step, finishing = false) {
+  // area attacks (macro area / frag): everyone near the spot it lands on
+  if (hasArea(w)) { areaAttack(st, actor, t, w, step); return; }
+  // aimed at a spot with no area: whoever stands there (within half a yard) is the target
+  const spot = spotOf(w, step);
+  if (spot !== null) {
+    const at = spotPos(st, actor, step.target ? t : null, spot);
+    const there = st.combatants.filter(c => c !== actor && ['ok', 'down'].includes(c.status) && Math.abs(c.pos - at) <= 0.5)
+      .sort((a, b) => Math.abs(a.pos - at) - Math.abs(b.pos - at))[0];
+    if (!there) { log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: nobody there`); return; }
+    log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: ${there.id} stands there`);
+    t = there;
+  }
+  // always hits: no roll, no defense, no resistance
+  if (w.hits === 'auto' && (w.ability || t.side !== actor.side)) {
+    log(st, `${actor.id} ${w.name} → ${t.id === actor.id ? 'self' : t.id}: hits automatically`);
+    if (immune(st, actor, t, w)) return;
+    if (fxOf(w) === 'damage') applyDamage(st, actor, t, w);
+    else applyEffect(st, actor, t, w);
+    // its conditions too (macro attack field `condition`), like any hit
+    hitConditions(st, actor, t, w, 0);
+    return;
+  }
+  if (finishing) {
+    log(st, `${actor.id} ${w.name} → ${t.id} (${t.status}, helpless): no roll, no defense`);
+    applyDamage(st, actor, t, w);
+    return;
+  }
+  if (w.ability && hasDc(w) && t.side !== actor.side) saveAbility(st, actor, t, w);
+  else if (w.ability && (!defendable(w) || t.side === actor.side)) directAbility(st, actor, t, w, step.mod);
+  else attack(st, actor, t, w, step.mod, step.location);
 }
 
 /** Run a paused unit again (a queue task, or the answer to a defense). */
@@ -137,7 +183,7 @@ export function execStep(st, step, source) {
   // low-HP rolls made when acting (doing nothing needs none)
   if (eff.effect !== 'none' && source !== 'chain' && !actHpRolls(st, actor)) { checkOver(st); return; }
   // casting over several turns: "cast" with nothing named goes on with it; any other action gives it up
-  if (actor.charging && eff.effect === 'ability' && !step.weapon) step = { ...step, weapon: actor.charging.weapon, target: step.target || actor.charging.target, location: step.location || actor.charging.location };
+  if (actor.charging && eff.effect === 'ability' && !step.weapon) step = { ...step, weapon: actor.charging.weapon, target: step.target || actor.charging.target, location: step.location || actor.charging.location, spot: step.spot ?? actor.charging.spot ?? null };
   if (actor.charging && counts && eff.effect !== 'ability') { log(st, `${actor.id} stops casting ${actor.charging.weapon}`); actor.charging = null; }
   let target = step.target ? byId(st, step.target) : nearestOpponent(st, actor);
   // fixed on one combatant (a condition with `fixed`: berserk…): attacks, harmful abilities and moves go at it; no getting away
@@ -224,11 +270,15 @@ export function execStep(st, step, source) {
       if (!w.ability && handsMode(st.rules) && handOf(actor, raw) === 'off') w = { ...w, offHand: true };
       // a coating on the weapon (an oil, a venom: a condition's weapon fields) goes on this attack
       if (!w.ability) w = coatedWeapon(actor, raw, w);
-      const t = w.ability ? abilityTarget(st, actor, w, step.target) : target;
+      // aimed at a spot with no target named (Target "Anywhere"): it needs nobody to aim at
+      const t = (w.ability ? abilityTarget(st, actor, w, step.target) : target) || (spotOf(w, step) !== null && !step.target ? actor : null);
       const finishing = source === 'player' && t && !w.ability && helpless(t); // a blow on a helpless foe: no roll, no defense
       if (!t || (!w.ability && !active(t) && !finishing)) { skip(`${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''}`); return; }
       // out of range: it is still tried, so the turn (the action) is spent, but it fails (no roll, its own cost not paid)
-      if (t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name} at ${t.id}: out of range (${reachText(actor, w, t)}) · fails, the action is spent`); actor.charging = null; return; }
+      // aimed at a spot (an ability that can target anywhere): the spot's distance is what must be in range
+      const spot = spotOf(w, step);
+      if (spot !== null && !spotInReach(w, spot)) { log(st, `${actor.id} ${w.name} at ${spot} yd: out of range (${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}) · fails, the action is spent`); actor.charging = null; return; }
+      if (spot === null && t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name} at ${t.id}: out of range (${reachText(actor, w, t)}) · fails, the action is spent`); actor.charging = null; return; }
       // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
       if (held && w.hb?.deliver) { deliverCharge(st, actor, t, w, held, step); return; }
       if (!canAfford(actor, w, st)) { const sh = shortOf(actor, w, st); skip(`${actor.id} ${w.name}: ${sh.pool.kind === 'ammo' ? 'out of' : 'not enough'} ${sh.pool.name} (needs ${sh.need}, has ${sh.pool.cur})`); actor.charging = null; return; }
@@ -236,8 +286,8 @@ export function execStep(st, step, source) {
       if (w.ability && Number(w.castTime) > 1) {
         const ch = actor.charging;
         if (!ch) {
-          actor.charging = { weapon: w.name, target: t.id, location: step.location || null, done: 1, turn: Number(st.turnNo) || 0, power: w.power || 0 };
-          log(st, `${actor.id} begins casting ${w.name}${t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
+          actor.charging = { weapon: w.name, target: t.id, location: step.location || null, done: 1, turn: Number(st.turnNo) || 0, power: w.power || 0, ...(spot !== null ? { spot } : {}) };
+          log(st, `${actor.id} begins casting ${w.name}${spot !== null ? ` at a spot ${spot} yd away` : t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
           return;
         }
         if (ch.turn === (Number(st.turnNo) || 0)) { skip(`${actor.id} is already concentrating on ${w.name} this turn`); return; }
@@ -249,7 +299,7 @@ export function execStep(st, step, source) {
       // two-step abilities: this roll charges it, the next action delivers it
       if (w.ability && w.hb?.deliver) { chargeAbility(st, actor, w, step.mod); return; }
       // a target in a phase this attack can't reach: nothing is rolled or paid (phases, rules.conditions / macros)
-      { const ph = t !== actor ? phaseBlock(actor, t, w) : ''; if (ph && (fxOf(w) === 'damage' || t.side !== actor.side)) { skip(`${ph}: ${actor.id}'s ${w.name} can't reach ${t.id}`); return; } }
+      { const ph = t !== actor && spot === null ? phaseBlock(actor, t, w) : ''; if (ph && (fxOf(w) === 'damage' || t.side !== actor.side)) { skip(`${ph}: ${actor.id}'s ${w.name} can't reach ${t.id}`); return; } }
       // triggers 'declare': before anything is paid (mod: + to the roll; cancel: it doesn't happen)
       // {LEVEL}: the ability's level, {COST}: what it costs in all, {N}: its extra energy steps
       const useVars = { LEVEL: levelOf(actor, w), COST: costsOf(w).reduce((n, x) => n + (Number(x.cost) || 0), 0), N: Number(w.power) || 0 };
@@ -269,26 +319,16 @@ export function execStep(st, step, source) {
           if (!(raw.loaded > 0)) log(st, `${actor.id}'s ${raw.name} is empty (reload: ${raw.reload} turn${raw.reload === 1 ? '' : 's'})`);
         }
       }
-      // area attacks (macro area / frag): everyone near the spot it lands on
-      if (hasArea(w)) { areaAttack(st, actor, t, w, step); return; }
-      // always hits: no roll, no defense, no resistance
-      if (w.hits === 'auto' && (w.ability || t.side !== actor.side)) {
-        log(st, `${actor.id} ${w.name} → ${t.id === actor.id ? 'self' : t.id}: hits automatically`);
-        if (immune(st, actor, t, w)) return;
-        if (fxOf(w) === 'damage') applyDamage(st, actor, t, w);
-        else applyEffect(st, actor, t, w);
-        // its conditions too (macro attack field `condition`), like any hit
-        hitConditions(st, actor, t, w, 0);
+      // an ability with charges: cast (and paid) once, then each charge at its own target, one after the other (a
+      // charge at the player's side can wait for a defense like any attack)
+      const n = spot === null ? chargesOf(actor, w) : 1;
+      if (n > 1) {
+        const ids = chargeTargets(step, n, t.id);
+        log(st, `${actor.id} ${w.name}: ${n} charges → ${ids.join(', ')}`);
+        enqueueNow(st, ids.map((id, i) => ({ t: 'charge', actor: actor.id, w, target: id, n: i + 1, step })));
         return;
       }
-      if (finishing) {
-        log(st, `${actor.id} ${w.name} → ${t.id} (${t.status}, helpless): no roll, no defense`);
-        applyDamage(st, actor, t, w);
-        return;
-      }
-      if (w.ability && hasDc(w) && t.side !== actor.side) saveAbility(st, actor, t, w);
-      else if (w.ability && (!defendable(w) || t.side === actor.side)) directAbility(st, actor, t, w, step.mod);
-      else attack(st, actor, t, w, step.mod, step.location);
+      hitWith(st, actor, t, w, step, finishing);
       return;
     }
     case 'maneuver': {

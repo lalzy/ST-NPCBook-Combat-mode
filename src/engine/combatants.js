@@ -189,6 +189,13 @@ function attackOption(r, dmg, rules) {
         w.dc = r.dc === null || r.dc === undefined || r.dc === '' || !Number.isFinite(Number(r.dc)) ? null : Number(r.dc);
         w.save = r.save === 'half' ? 'half' : 'none';
         if (r.effect) w.effect = String(r.effect);
+        // [+] Charges: one cast gives this many charges ({LEVEL}, {N} the extra power), each at its own target
+        if (String(r.targets ?? '').trim()) w.multi = String(r.targets).trim();
+        // [+] Can target anywhere (the sheet's rules allow it): aimed at a spot on the line, a number of yards away
+        if (r.anywhere === true) w.anywhere = true;
+        // [+] Item in its cost (the sheet's rules allow material costs): inventory items used up by each cast
+        const mats = (Array.isArray(r.materials) ? r.materials : []).filter(m => m && String(m.item || '').trim() && Number(m.qty ?? 1) > 0);
+        if (mats.length) w.uses = mats.map(m => ({ resource: String(m.item).trim(), cost: Number(m.qty ?? 1), ammo: true }));
     }
     return w;
 }
@@ -452,6 +459,11 @@ export function itemPools(ch) {
             if (!out.some(p => p.name.toLowerCase() === String(r.charges.pool).trim().toLowerCase())) {
                 out.push({ name: String(r.charges.pool).trim(), cur: left, max, start: left, kind: 'charges', item: String(r.item || '').trim(), attack: String(r.name || ''), recharge: String(r.charges.recharge || '') });
             }
+        }
+        // an ability's material cost: the inventory items it uses up (tracked even when none is carried: then it can't be cast)
+        if (r.ability) for (const m of Array.isArray(r.materials) ? r.materials : []) {
+            const left = Math.max(0, Math.floor(Number(m?.left) || 0));
+            add(m?.item, left, Math.max(left, 1), 'ammo');
         }
         if (r.ability && r.charges && typeof r.charges === 'object') {
             const left = r.charges.left === null || r.charges.left === undefined || r.charges.left === '' ? null : Math.max(0, Number(r.charges.left) || 0);

@@ -12,6 +12,8 @@ import { getCard } from '../bestiary/store.js';
 import { enemyFlag, looksLikeEnemy } from '../bestiary/claim.js';
 import { options, icon } from './html.js';
 import { openArena } from './arena.js';
+import { reactionsStep } from './reactionsStep.js';
+import { startPlayerTurn } from '../engine/turns.js';
 
 /** The four lanes in the setup. party + ally fight together (team 'player'); enemy is team 'enemy'; neutral = not in the fight (left out of combat). */
 export const SIDES = [
@@ -184,293 +186,304 @@ export async function openSetup({ scene = '', include = null, countdowns = [] } 
         countdowns: (Array.isArray(countdowns) ? countdowns : []).map(x => ({ text: x.text || '', turns: Number(x.turns) || 1, end: !!x.end, summon: x.summon ? { name: x.summon.name || '', count: Number(x.summon.count) || 1 } : null })) };
     const ordered = rules.initiative?.mode && rules.initiative.mode !== 'side';
 
-    const html = `
-      <div class="gc-setup gc-su">
-        <h3>Set up the fight</h3>
-        <div class="gc-muted gc-small gc-su-system">Game system: <b>${esc(pack.name)}</b> · change it for this chat in Extensions → Roll Dice → Game system</div>
-        <div class="gc-su-top">
-          <label class="gc-block">Scene <small class="gc-muted">(the LLM sees this)</small>
-            <textarea id="gc_scene" class="text_pole" rows="2" placeholder="e.g. A goblin ambush on the forest road">${esc(scene)}</textarea>
-          </label>
-          <div class="gc-su-opts">
-            <label class="gc-block gc-su-dk">Ambush:
-              <select id="gc_ambush_dk" class="text_pole">${options(AMBUSH, '')}</select>
-            </label>
-            ${ordered ? `<label class="gc-block gc-su-mb">Ambush <small class="gc-muted">(turn order: ${esc(rules.initiative.mode === 'roll' ? `rolled${rules.initiative.stat ? ` + ${rules.initiative.stat}` : ''}` : `by ${rules.initiative.stat || 'order'}`)})</small>
-              <select id="gc_ambush" class="text_pole">${options([{ value: '', label: 'No ambush: turn order from the start' }, { value: 'player', label: 'Your side ambushes (one free turn first)' }, { value: 'enemy', label: 'Enemies ambush (one free turn first)' }], '')}</select>
-            </label>` : `<label class="gc-block gc-su-mb">Who acts first
-              <select id="gc_first" class="text_pole">${options([{ value: 'player', label: 'Your side' }, { value: 'enemy', label: 'Enemies (ambush)' }], 'player')}</select>
-            </label>`}
-            ${(rules.situations || []).length ? `<fieldset class="gc-block gc-su-situations"><legend>Situations <small class="gc-muted">(from the rules; can be changed during the fight)</small></legend>
-              ${rules.situations.map((x, i) => `<label class="checkbox_label" title="${esc(x.text)}"><input type="checkbox" data-situation="${i}"${x.on ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}
-            </fieldset>` : ''}
-            <fieldset class="gc-block gc-su-countdowns"><legend>Countdowns <small class="gc-muted">(something happens after N rounds; enforced by the engine${(rules.countdowns || []).length ? `; the rules add ${rules.countdowns.length} more` : ''})</small></legend>
-              <div id="gc_cds"></div>
-              <div class="menu_button" id="gc_cd_add">Add countdown</div>
-            </fieldset>
-            <label class="gc-block gc-su-mb">Allies are played by
-              <select id="gc_allyctl" class="text_pole">${options([{ value: 'llm', label: 'The LLM (it plans for them too)' }, { value: 'user', label: 'Me (I act for them on my turn)' }], 'llm')}</select>
-            </label>
-          </div>
-        </div>
-        <div class="gc-su-tools">
-          <span class="gc-muted gc-small gc-grow">Pick a side for each character. <b>LLM guess</b> shows where NPC Book, the Bestiary or the story LLM put them. Change anything that's wrong.</span>
-          <div class="menu_button" id="gc_su_reset">Back to LLM guesses</div>
-        </div>
-        <div class="gc-su-lanes" id="gc_lanes"></div>
-        <div class="gc-su-foot" id="gc_checks" aria-live="polite"></div>
-        <div class="gc-su-dkfoot gc-su-dk">
-          <div class="gc-su-foot gc-su-dkchecks" data-checks aria-live="polite"></div>
-          <label class="gc-su-dkally">Allies played by
-            <select id="gc_allyctl_dk" class="text_pole">${options([{ value: 'llm', label: 'The LLM' }, { value: 'user', label: 'Me' }], 'llm')}</select>
-          </label>
-          <button type="button" class="menu_button" id="gc_su_cancel">Cancel</button>
-          <button type="button" class="menu_button gc-su-start" id="gc_su_start">Start combat</button>
-        </div>
-        <p class="gc-muted gc-small gc-su-note">Your party starts at 0 yd. Foes only exist for this fight. HP, FP, Move and DR come from the sheet where it has them, so check them under Stats. FP is spent by abilities with an FP cost; 0 = not tracked.</p>
-      </div>`;
+    // the setup, then the reactions step; Back from that one shows the setup again
+    for (;;) {
+        const html = `
+          <div class="gc-setup gc-su">
+            <h3>Set up the fight</h3>
+            <div class="gc-muted gc-small gc-su-system">Game system: <b>${esc(pack.name)}</b> · change it for this chat in Extensions → Roll Dice → Game system</div>
+            <div class="gc-su-top">
+              <label class="gc-block">Scene <small class="gc-muted">(the LLM sees this)</small>
+                <textarea id="gc_scene" class="text_pole" rows="2" placeholder="e.g. A goblin ambush on the forest road">${esc(model.scene)}</textarea>
+              </label>
+              <div class="gc-su-opts">
+                <label class="gc-block gc-su-dk">Ambush:
+                  <select id="gc_ambush_dk" class="text_pole">${options(AMBUSH, model.ambush || (model.first === 'enemy' ? 'enemy' : ''))}</select>
+                </label>
+                ${ordered ? `<label class="gc-block gc-su-mb">Ambush <small class="gc-muted">(turn order: ${esc(rules.initiative.mode === 'roll' ? `rolled${rules.initiative.stat ? ` + ${rules.initiative.stat}` : ''}` : `by ${rules.initiative.stat || 'order'}`)})</small>
+                  <select id="gc_ambush" class="text_pole">${options([{ value: '', label: 'No ambush: turn order from the start' }, { value: 'player', label: 'Your side ambushes (one free turn first)' }, { value: 'enemy', label: 'Enemies ambush (one free turn first)' }], model.ambush)}</select>
+                </label>` : `<label class="gc-block gc-su-mb">Who acts first
+                  <select id="gc_first" class="text_pole">${options([{ value: 'player', label: 'Your side' }, { value: 'enemy', label: 'Enemies (ambush)' }], model.first)}</select>
+                </label>`}
+                ${(rules.situations || []).length ? `<fieldset class="gc-block gc-su-situations"><legend>Situations <small class="gc-muted">(from the rules; can be changed during the fight)</small></legend>
+                  ${rules.situations.map((x, i) => `<label class="checkbox_label" title="${esc(x.text)}"><input type="checkbox" data-situation="${i}"${model.situations.includes(x.name) ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}
+                </fieldset>` : ''}
+                <fieldset class="gc-block gc-su-countdowns"><legend>Countdowns <small class="gc-muted">(something happens after N rounds; enforced by the engine${(rules.countdowns || []).length ? `; the rules add ${rules.countdowns.length} more` : ''})</small></legend>
+                  <div id="gc_cds"></div>
+                  <div class="menu_button" id="gc_cd_add">Add countdown</div>
+                </fieldset>
+                <label class="gc-block gc-su-mb">Allies are played by
+                  <select id="gc_allyctl" class="text_pole">${options([{ value: 'llm', label: 'The LLM (it plans for them too)' }, { value: 'user', label: 'Me (I act for them on my turn)' }], model.allyCtl)}</select>
+                </label>
+              </div>
+            </div>
+            <div class="gc-su-tools">
+              <span class="gc-muted gc-small gc-grow">Pick a side for each character. <b>LLM guess</b> shows where NPC Book, the Bestiary or the story LLM put them. Change anything that's wrong.</span>
+              <div class="menu_button" id="gc_su_reset">Back to LLM guesses</div>
+            </div>
+            <div class="gc-su-lanes" id="gc_lanes"></div>
+            <div class="gc-su-foot" id="gc_checks" aria-live="polite"></div>
+            <div class="gc-su-dkfoot gc-su-dk">
+              <div class="gc-su-foot gc-su-dkchecks" data-checks aria-live="polite"></div>
+              <label class="gc-su-dkally">Allies played by
+                <select id="gc_allyctl_dk" class="text_pole">${options([{ value: 'llm', label: 'The LLM' }, { value: 'user', label: 'Me' }], model.allyCtl)}</select>
+              </label>
+              <button type="button" class="menu_button" id="gc_su_cancel">Cancel</button>
+              <button type="button" class="menu_button gc-su-start" id="gc_su_start">Start combat</button>
+            </div>
+            <p class="gc-muted gc-small gc-su-note">Your party starts at 0 yd. Foes only exist for this fight. HP, FP, Move and DR come from the sheet where it has them, so check them under Stats. FP is spent by abilities with an FP cost; 0 = not tracked.</p>
+          </div>`;
 
-    const popup = new c.Popup(html, c.POPUP_TYPE.CONFIRM, '', { okButton: 'Start combat', cancelButton: 'Cancel', wide: true, large: true });
-    const showing = popup.show();
-    const dlg = popup.dlg;
-    // Phones: a full-screen dialog that scrolls (style.css), and SillyTavern's swipe gestures keep out of it
-    dlg.classList.add('gc-su-dialog');
-    for (const ev of ['touchstart', 'touchmove', 'touchend']) dlg.addEventListener(ev, (e) => { if (phone() || dlg.classList.contains('gc-su-desk')) e.stopPropagation(); }, { passive: true });
-    const lanes = dlg.querySelector('#gc_lanes');
-    // window wider than tall: desktop design; taller than wide: mobile design (switches when the window is resized)
-    const shape = () => {
-        const desk = landscape();
-        dlg.classList.toggle('gc-su-desk', desk);
-        dlg.classList.toggle('gc-su-portrait', !desk && !phone());
-    };
-    shape();
-    // redraw the cards only when crossing the phone width (not on every resize: a phone keyboard opening resizes the window)
-    let wasPhone = phone();
-    const onResize = () => { shape(); if (phone() !== wasPhone) { wasPhone = phone(); endTouch(); render(); } };
-    window.addEventListener('resize', onResize);
-    const showChecks = () => {
-        const html = checksHtml(model);
-        dlg.querySelector('#gc_checks').innerHTML = html;
-        // desktop footer: one line; the "enemy only by guess" warnings are counted (each card shows its own guess)
-        const ic = { ok: 'check', bad: 'xmark', warn: 'triangle-exclamation', note: 'pen' };
-        const lines = setupChecks(model).lines;
-        const warns = lines.filter(l => l.level === 'warn' && / only by guess /.test(l.text));
-        const staleWarns = lines.filter(l => l.level === 'warn' && !/ only by guess /.test(l.text));
-        const short = lines.filter(l => l.level !== 'warn').map(l => `<span class="gc-su-check gc-su-check-${l.level}">${icon(ic[l.level])} ${esc(l.text)}</span>`).join('')
-            + (warns.length ? `<span class="gc-su-check gc-su-check-warn" title="${esc(warns.map(w => w.text).join('\n'))}">${icon('triangle-exclamation')} ${warns.length} enem${warns.length === 1 ? 'y' : 'ies'} only by guess: check ${warns.length === 1 ? 'it' : 'them'}</span>` : '')
-            + staleWarns.map(w => `<span class="gc-su-check gc-su-check-warn">${icon('triangle-exclamation')} ${esc(w.text)}</span>`).join('');
-        dlg.querySelectorAll('[data-checks]').forEach(el => { el.innerHTML = short; });
-    };
-    const render = () => {
-        lanes.innerHTML = lanesHtml(model);
-        // desktop: each lane is as wide as its cards need (style.css .gc-su-desk), so one ally takes one narrow column
-        const n = SIDES.map(s => model.rows.filter(r => r.side === s.id).length);
-        lanes.style.setProperty('--gc-su-cols', n.map(k => (k ? `minmax(270px, ${k}fr)` : 'minmax(170px, .6fr)')).join(' '));
-        showChecks();
-    };
-    const setSide = (i, side, { redraw = true } = {}) => {
-        const r = model.rows[i];
-        if (!r || r.side === side) return;
-        if (r.pos === DEFAULT_POS[r.side]) r.pos = DEFAULT_POS[side];
-        r.side = side;
-        if (side !== 'neutral') r.include = true; // picking a fighting side puts them in the fight
-        if (side === r.guess) r.remember = false;
-        if (redraw) render();
-    };
+        const popup = new c.Popup(html, c.POPUP_TYPE.CONFIRM, '', { okButton: 'Start combat', cancelButton: 'Cancel', wide: true, large: true });
+        const showing = popup.show();
+        const dlg = popup.dlg;
+        // Phones: a full-screen dialog that scrolls (style.css), and SillyTavern's swipe gestures keep out of it
+        dlg.classList.add('gc-su-dialog');
+        for (const ev of ['touchstart', 'touchmove', 'touchend']) dlg.addEventListener(ev, (e) => { if (phone() || dlg.classList.contains('gc-su-desk')) e.stopPropagation(); }, { passive: true });
+        const lanes = dlg.querySelector('#gc_lanes');
+        // window wider than tall: desktop design; taller than wide: mobile design (switches when the window is resized)
+        const shape = () => {
+            const desk = landscape();
+            dlg.classList.toggle('gc-su-desk', desk);
+            dlg.classList.toggle('gc-su-portrait', !desk && !phone());
+        };
+        shape();
+        // redraw the cards only when crossing the phone width (not on every resize: a phone keyboard opening resizes the window)
+        let wasPhone = phone();
+        const onResize = () => { shape(); if (phone() !== wasPhone) { wasPhone = phone(); endTouch(); render(); } };
+        window.addEventListener('resize', onResize);
+        const showChecks = () => {
+            const html = checksHtml(model);
+            dlg.querySelector('#gc_checks').innerHTML = html;
+            // desktop footer: one line; the "enemy only by guess" warnings are counted (each card shows its own guess)
+            const ic = { ok: 'check', bad: 'xmark', warn: 'triangle-exclamation', note: 'pen' };
+            const lines = setupChecks(model).lines;
+            const warns = lines.filter(l => l.level === 'warn' && / only by guess /.test(l.text));
+            const staleWarns = lines.filter(l => l.level === 'warn' && !/ only by guess /.test(l.text));
+            const short = lines.filter(l => l.level !== 'warn').map(l => `<span class="gc-su-check gc-su-check-${l.level}">${icon(ic[l.level])} ${esc(l.text)}</span>`).join('')
+                + (warns.length ? `<span class="gc-su-check gc-su-check-warn" title="${esc(warns.map(w => w.text).join('\n'))}">${icon('triangle-exclamation')} ${warns.length} enem${warns.length === 1 ? 'y' : 'ies'} only by guess: check ${warns.length === 1 ? 'it' : 'them'}</span>` : '')
+                + staleWarns.map(w => `<span class="gc-su-check gc-su-check-warn">${icon('triangle-exclamation')} ${esc(w.text)}</span>`).join('');
+            dlg.querySelectorAll('[data-checks]').forEach(el => { el.innerHTML = short; });
+        };
+        const render = () => {
+            lanes.innerHTML = lanesHtml(model);
+            // desktop: each lane is as wide as its cards need (style.css .gc-su-desk), so one ally takes one narrow column
+            const n = SIDES.map(s => model.rows.filter(r => r.side === s.id).length);
+            lanes.style.setProperty('--gc-su-cols', n.map(k => (k ? `minmax(270px, ${k}fr)` : 'minmax(170px, .6fr)')).join(' '));
+            showChecks();
+        };
+        const setSide = (i, side, { redraw = true } = {}) => {
+            const r = model.rows[i];
+            if (!r || r.side === side) return;
+            if (r.pos === DEFAULT_POS[r.side]) r.pos = DEFAULT_POS[side];
+            r.side = side;
+            if (side !== 'neutral') r.include = true; // picking a fighting side puts them in the fight
+            if (side === r.guess) r.remember = false;
+            if (redraw) render();
+        };
 
-    dlg.querySelector('#gc_scene')?.addEventListener('input', (e) => { model.scene = e.target.value; });
-    // countdowns: text, rounds, what happens (nothing but the text / the fight ends / someone joins)
-    const cdBox = dlg.querySelector('#gc_cds');
-    const drawCds = () => {
-        if (!cdBox) return;
-        cdBox.innerHTML = model.countdowns.map((x, i) => `
-          <div class="gc-su-cd" data-cd="${i}">
-            <input class="text_pole" data-cdk="text" placeholder="e.g. the hostage is shot" value="${esc(x.text)}" aria-label="What happens">
-            <label>in <input class="text_pole" type="number" min="1" step="1" data-cdk="turns" value="${esc(x.turns)}" style="width:4em"> rounds</label>
-            <select class="text_pole" data-cdk="what">${options([{ value: '', label: 'it happens (narrated)' }, { value: 'end', label: 'the fight ends' }, { value: 'summon', label: 'someone joins' }], x.end ? 'end' : x.summon ? 'summon' : '')}</select>
-            ${x.summon ? `<input class="text_pole" data-cdk="sname" placeholder="Bestiary name" value="${esc(x.summon.name)}" aria-label="Who joins"> × <input class="text_pole" type="number" min="1" max="20" data-cdk="scount" value="${esc(x.summon.count)}" style="width:3.5em" aria-label="How many">` : ''}
-            <button type="button" class="menu_button" data-cddel="${i}" title="Remove">${icon('xmark')}</button>
-          </div>`).join('') || '<div class="gc-muted gc-small">None</div>';
-    };
-    drawCds();
-    dlg.querySelector('#gc_cd_add')?.addEventListener('click', () => { model.countdowns.push({ text: '', turns: 3, end: false, summon: null }); drawCds(); showChecks(); });
-    cdBox?.addEventListener('click', (e) => { const b = e.target.closest('[data-cddel]'); if (b) { model.countdowns.splice(Number(b.dataset.cddel), 1); drawCds(); showChecks(); } });
-    const onCd = (e) => {
-        const el = e.target; const k = el?.dataset?.cdk; const row = el?.closest?.('[data-cd]');
-        if (!k || !row) return;
-        const x = model.countdowns[Number(row.dataset.cd)];
-        if (!x) return;
-        if (k === 'text') x.text = el.value;
-        else if (k === 'turns') x.turns = Math.max(1, Math.floor(Number(el.value)) || 1);
-        else if (k === 'sname') x.summon.name = el.value;
-        else if (k === 'scount') x.summon.count = Math.max(1, Math.min(20, Math.floor(Number(el.value)) || 1));
-        else if (k === 'what') { x.end = el.value === 'end'; x.summon = el.value === 'summon' ? (x.summon || { name: '', count: 1 }) : null; drawCds(); }
-        showChecks();
-    };
-    cdBox?.addEventListener('change', onCd);
-    cdBox?.addEventListener('input', (e) => { if (e.target?.dataset?.cdk === 'text' || e.target?.dataset?.cdk === 'sname') onCd(e); });
-    const ambushDk = dlg.querySelector('#gc_ambush_dk');
-    dlg.querySelector('#gc_first')?.addEventListener('change', (e) => { model.first = e.target.value; if (ambushDk) ambushDk.value = model.first === 'enemy' ? 'enemy' : ''; });
-    dlg.querySelector('#gc_ambush')?.addEventListener('change', (e) => { model.ambush = e.target.value; if (ambushDk) ambushDk.value = model.ambush; });
-    // desktop Ambush: overrides the turn order (with a turn order the ambushers get a free turn; by side they go first)
-    ambushDk?.addEventListener('change', (e) => {
-        const v = e.target.value;
-        model.ambush = v;
-        model.first = v === 'enemy' ? 'enemy' : 'player';
-        const a = dlg.querySelector('#gc_ambush'); if (a) a.value = v;
-        const f = dlg.querySelector('#gc_first'); if (f) f.value = model.first;
-    });
-    const setAllyCtl = (v) => {
-        model.allyCtl = v;
-        dlg.querySelectorAll('#gc_allyctl, #gc_allyctl_dk').forEach(el => { el.value = v; });
-        render();
-    };
-    dlg.querySelector('#gc_allyctl')?.addEventListener('change', (e) => setAllyCtl(e.target.value));
-    dlg.querySelector('#gc_allyctl_dk')?.addEventListener('change', (e) => setAllyCtl(e.target.value));
-    dlg.querySelector('#gc_su_cancel')?.addEventListener('click', () => popup.complete(c.POPUP_RESULT.NEGATIVE ?? 0));
-    dlg.querySelector('#gc_su_start')?.addEventListener('click', () => popup.complete(c.POPUP_RESULT.AFFIRMATIVE));
-    dlg.querySelectorAll('[data-situation]').forEach(el => el.addEventListener('change', () => {
-        model.situations = [...dlg.querySelectorAll('[data-situation]')].filter(x => x.checked).map(x => rules.situations[Number(x.dataset.situation)].name);
-    }));
-    dlg.querySelector('#gc_su_reset')?.addEventListener('click', () => {
-        model.rows.forEach((r, i) => { setSide(i, r.guess, { redraw: false }); r.remember = false; });
-        render();
-    });
-    lanes.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-side]');
-        if (b) return setSide(Number(b.dataset.i), b.dataset.side);
-        const u = e.target.closest('[data-undo]');
-        if (u) { const i = Number(u.dataset.undo); setSide(i, model.rows[i].guess); }
-    });
-    // capture phase: also catches change events that don't bubble
-    const onField = (e) => {
-        const el = e.target;
-        const k = el?.dataset?.k;
-        const r = k ? model.rows[Number(el.dataset.i)] : null;
-        if (!r) return;
-        if (k === 'include' || k === 'remember') {
-            r[k] = el.checked;
-            return k === 'include' ? render() : showChecks();
-        }
-        if (k === 'posture') { r.posture = el.value; return; }
-        if (k === 'primary' || k === 'off') {
-            r.held = { ...r.held, [k]: el.value };
-            if (k === 'primary') { const two = r.holdable.find(x => x.name === el.value)?.hands === 2; r.twoHanded = two; if (two || r.held.off === el.value) r.held.off = ''; }
+        dlg.querySelector('#gc_scene')?.addEventListener('input', (e) => { model.scene = e.target.value; });
+        // countdowns: text, rounds, what happens (nothing but the text / the fight ends / someone joins)
+        const cdBox = dlg.querySelector('#gc_cds');
+        const drawCds = () => {
+            if (!cdBox) return;
+            cdBox.innerHTML = model.countdowns.map((x, i) => `
+              <div class="gc-su-cd" data-cd="${i}">
+                <input class="text_pole" data-cdk="text" placeholder="e.g. the hostage is shot" value="${esc(x.text)}" aria-label="What happens">
+                <label>in <input class="text_pole" type="number" min="1" step="1" data-cdk="turns" value="${esc(x.turns)}" style="width:4em"> rounds</label>
+                <select class="text_pole" data-cdk="what">${options([{ value: '', label: 'it happens (narrated)' }, { value: 'end', label: 'the fight ends' }, { value: 'summon', label: 'someone joins' }], x.end ? 'end' : x.summon ? 'summon' : '')}</select>
+                ${x.summon ? `<input class="text_pole" data-cdk="sname" placeholder="Bestiary name" value="${esc(x.summon.name)}" aria-label="Who joins"> × <input class="text_pole" type="number" min="1" max="20" data-cdk="scount" value="${esc(x.summon.count)}" style="width:3.5em" aria-label="How many">` : ''}
+                <button type="button" class="menu_button" data-cddel="${i}" title="Remove">${icon('xmark')}</button>
+              </div>`).join('') || '<div class="gc-muted gc-small">None</div>';
+        };
+        drawCds();
+        dlg.querySelector('#gc_cd_add')?.addEventListener('click', () => { model.countdowns.push({ text: '', turns: 3, end: false, summon: null }); drawCds(); showChecks(); });
+        cdBox?.addEventListener('click', (e) => { const b = e.target.closest('[data-cddel]'); if (b) { model.countdowns.splice(Number(b.dataset.cddel), 1); drawCds(); showChecks(); } });
+        const onCd = (e) => {
+            const el = e.target; const k = el?.dataset?.cdk; const row = el?.closest?.('[data-cd]');
+            if (!k || !row) return;
+            const x = model.countdowns[Number(row.dataset.cd)];
+            if (!x) return;
+            if (k === 'text') x.text = el.value;
+            else if (k === 'turns') x.turns = Math.max(1, Math.floor(Number(el.value)) || 1);
+            else if (k === 'sname') x.summon.name = el.value;
+            else if (k === 'scount') x.summon.count = Math.max(1, Math.min(20, Math.floor(Number(el.value)) || 1));
+            else if (k === 'what') { x.end = el.value === 'end'; x.summon = el.value === 'summon' ? (x.summon || { name: '', count: 1 }) : null; drawCds(); }
+            showChecks();
+        };
+        cdBox?.addEventListener('change', onCd);
+        cdBox?.addEventListener('input', (e) => { if (e.target?.dataset?.cdk === 'text' || e.target?.dataset?.cdk === 'sname') onCd(e); });
+        const ambushDk = dlg.querySelector('#gc_ambush_dk');
+        dlg.querySelector('#gc_first')?.addEventListener('change', (e) => { model.first = e.target.value; if (ambushDk) ambushDk.value = model.first === 'enemy' ? 'enemy' : ''; });
+        dlg.querySelector('#gc_ambush')?.addEventListener('change', (e) => { model.ambush = e.target.value; if (ambushDk) ambushDk.value = model.ambush; });
+        // desktop Ambush: overrides the turn order (with a turn order the ambushers get a free turn; by side they go first)
+        ambushDk?.addEventListener('change', (e) => {
+            const v = e.target.value;
+            model.ambush = v;
+            model.first = v === 'enemy' ? 'enemy' : 'player';
+            const a = dlg.querySelector('#gc_ambush'); if (a) a.value = v;
+            const f = dlg.querySelector('#gc_first'); if (f) f.value = model.first;
+        });
+        const setAllyCtl = (v) => {
+            model.allyCtl = v;
+            dlg.querySelectorAll('#gc_allyctl, #gc_allyctl_dk').forEach(el => { el.value = v; });
+            render();
+        };
+        dlg.querySelector('#gc_allyctl')?.addEventListener('change', (e) => setAllyCtl(e.target.value));
+        dlg.querySelector('#gc_allyctl_dk')?.addEventListener('change', (e) => setAllyCtl(e.target.value));
+        dlg.querySelector('#gc_su_cancel')?.addEventListener('click', () => popup.complete(c.POPUP_RESULT.NEGATIVE ?? 0));
+        dlg.querySelector('#gc_su_start')?.addEventListener('click', () => popup.complete(c.POPUP_RESULT.AFFIRMATIVE));
+        dlg.querySelectorAll('[data-situation]').forEach(el => el.addEventListener('change', () => {
+            model.situations = [...dlg.querySelectorAll('[data-situation]')].filter(x => x.checked).map(x => rules.situations[Number(x.dataset.situation)].name);
+        }));
+        dlg.querySelector('#gc_su_reset')?.addEventListener('click', () => {
+            model.rows.forEach((r, i) => { setSide(i, r.guess, { redraw: false }); r.remember = false; });
+            render();
+        });
+        lanes.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-side]');
+            if (b) return setSide(Number(b.dataset.i), b.dataset.side);
+            const u = e.target.closest('[data-undo]');
+            if (u) { const i = Number(u.dataset.undo); setSide(i, model.rows[i].guess); }
+        });
+        // capture phase: also catches change events that don't bubble
+        const onField = (e) => {
+            const el = e.target;
+            const k = el?.dataset?.k;
+            const r = k ? model.rows[Number(el.dataset.i)] : null;
+            if (!r) return;
+            if (k === 'include' || k === 'remember') {
+                r[k] = el.checked;
+                return k === 'include' ? render() : showChecks();
+            }
+            if (k === 'posture') { r.posture = el.value; return; }
+            if (k === 'primary' || k === 'off') {
+                r.held = { ...r.held, [k]: el.value };
+                if (k === 'primary') { const two = r.holdable.find(x => x.name === el.value)?.hands === 2; r.twoHanded = two; if (two || r.held.off === el.value) r.held.off = ''; }
+                if (e.type === 'change') { r.open = true; render(); }
+                return;
+            }
+            r[k] = k === 'count' ? Math.max(1, Math.min(20, Math.floor(Number(el.value)) || 1)) : Number(el.value);
             if (e.type === 'change') { r.open = true; render(); }
+        };
+        lanes.addEventListener('change', onField, true);
+        lanes.addEventListener('input', onField, true);
+        lanes.addEventListener('toggle', (e) => { const d = e.target?.dataset?.more; if (d !== undefined) model.rows[Number(d)].open = e.target.open; }, true);
+        // Drag a card onto another lane (not on phones: the side buttons on each card do it there).
+        // One pointer-based drag for mouse and touch, no HTML5 drag-and-drop (unreliable with touch):
+        //   mouse: press and move;
+        //   touch: move sideways (lanes scroll up/down, so a sideways move is a drag), or press and hold, then move.
+        // A vertical swipe always scrolls.
+        const INTERACTIVE = 'button, input, select, textarea, label, summary, a';
+        const drag = { i: null, id: null, mouse: false, x0: 0, y0: 0, x: 0, y: 0, on: false, timer: null, ghost: null, card: null };
+        let justDropped = false;
+        const clearDrop = () => lanes.querySelectorAll('.gc-su-drop').forEach(x => x.classList.remove('gc-su-drop'));
+        const laneAt = (x, y) => document.elementFromPoint?.(x, y)?.closest?.('[data-lane]');
+        // the copy is position: fixed inside the dialog; a dialog with a transform makes that relative to the dialog
+        const origin = () => (getComputedStyle(dlg).transform !== 'none' ? dlg.getBoundingClientRect() : { left: 0, top: 0 });
+        const place = () => { const o = origin(); drag.ghost.style.left = `${drag.x - o.left - drag.ghost.offsetWidth / 2}px`; drag.ghost.style.top = `${drag.y - o.top - 18}px`; };
+        const endTouch = () => {
+            clearTimeout(drag.timer);
+            drag.ghost?.remove();
+            drag.card?.classList.remove('gc-su-lifted');
+            document.removeEventListener('pointermove', onMove);
+            document.removeEventListener('pointerup', onUp);
+            document.removeEventListener('pointercancel', endTouch);
+            Object.assign(drag, { i: null, id: null, on: false, timer: null, ghost: null, card: null });
+            clearDrop();
+        };
+        const lift = () => {
+            if (drag.i === null || drag.on || !drag.card?.isConnected) return;
+            const r = drag.card.getBoundingClientRect();
+            const g = drag.card.cloneNode(true);
+            g.classList.add('gc-su-ghost');
+            g.style.width = `${r.width}px`;
+            dlg.appendChild(g);
+            drag.card.classList.add('gc-su-lifted');
+            Object.assign(drag, { ghost: g, on: true });
+            place();
+            if (!drag.mouse) navigator.vibrate?.(15);
+        };
+        function onMove(e) {
+            if (e.pointerId !== drag.id) return;
+            drag.x = e.clientX; drag.y = e.clientY;
+            const dx = Math.abs(drag.x - drag.x0), dy = Math.abs(drag.y - drag.y0);
+            if (!drag.on) {
+                if (drag.mouse ? dx + dy > 5 : (dx > 10 && dx > dy * 1.5)) lift();
+                else if (!drag.mouse && dx + dy > 10) return endTouch(); // a scroll
+                if (!drag.on) return;
+            }
+            e.preventDefault();
+            place();
+            clearDrop();
+            laneAt(drag.x, drag.y)?.classList.add('gc-su-drop');
+        }
+        function onUp(e) {
+            if (e.pointerId !== drag.id) return;
+            if (drag.on) {
+                const l = laneAt(drag.x, drag.y);
+                const i = drag.i;
+                justDropped = true;
+                setTimeout(() => { justDropped = false; }, 0);
+                endTouch();
+                if (l) setSide(i, l.dataset.lane);
+            } else endTouch();
+        }
+        lanes.addEventListener('pointerdown', (e) => {
+            if (phone() || (e.pointerType === 'mouse' && e.button !== 0) || !e.isPrimary) return;
+            const cd = e.target.closest?.('[data-card]');
+            if (!cd || e.target.closest(INTERACTIVE)) return;
+            endTouch();
+            Object.assign(drag, { i: Number(cd.dataset.card), card: cd, id: e.pointerId, mouse: e.pointerType === 'mouse', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
+            if (!drag.mouse) drag.timer = setTimeout(lift, 250); // press and hold
+            document.addEventListener('pointermove', onMove);
+            document.addEventListener('pointerup', onUp);
+            document.addEventListener('pointercancel', endTouch);
+        });
+        // while a card is carried the page must not scroll (touch), and the release is not a click
+        lanes.addEventListener('touchmove', (e) => { if (drag.on) e.preventDefault(); }, { passive: false });
+        lanes.addEventListener('click', (e) => { if (justDropped) { e.stopPropagation(); e.preventDefault(); } }, true);
+        lanes.addEventListener('contextmenu', (e) => { if (drag.i !== null) e.preventDefault(); }); // long press: no menu
+        render();
+
+        const result = await showing;
+        window.removeEventListener('resize', onResize);
+        endTouch();
+        if (result !== c.POPUP_RESULT.AFFIRMATIVE) return;
+
+        if (!setupChecks(model).ok) {
+            toastr.warning('Put at least one character in your party and one enemy in the fight.', 'Combat Mode');
             return;
         }
-        r[k] = k === 'count' ? Math.max(1, Math.min(20, Math.floor(Number(el.value)) || 1)) : Number(el.value);
-        if (e.type === 'change') { r.open = true; render(); }
-    };
-    lanes.addEventListener('change', onField, true);
-    lanes.addEventListener('input', onField, true);
-    lanes.addEventListener('toggle', (e) => { const d = e.target?.dataset?.more; if (d !== undefined) model.rows[Number(d)].open = e.target.open; }, true);
-    // Drag a card onto another lane (not on phones: the side buttons on each card do it there).
-    // One pointer-based drag for mouse and touch, no HTML5 drag-and-drop (unreliable with touch):
-    //   mouse: press and move;
-    //   touch: move sideways (lanes scroll up/down, so a sideways move is a drag), or press and hold, then move.
-    // A vertical swipe always scrolls.
-    const INTERACTIVE = 'button, input, select, textarea, label, summary, a';
-    const drag = { i: null, id: null, mouse: false, x0: 0, y0: 0, x: 0, y: 0, on: false, timer: null, ghost: null, card: null };
-    let justDropped = false;
-    const clearDrop = () => lanes.querySelectorAll('.gc-su-drop').forEach(x => x.classList.remove('gc-su-drop'));
-    const laneAt = (x, y) => document.elementFromPoint?.(x, y)?.closest?.('[data-lane]');
-    // the copy is position: fixed inside the dialog; a dialog with a transform makes that relative to the dialog
-    const origin = () => (getComputedStyle(dlg).transform !== 'none' ? dlg.getBoundingClientRect() : { left: 0, top: 0 });
-    const place = () => { const o = origin(); drag.ghost.style.left = `${drag.x - o.left - drag.ghost.offsetWidth / 2}px`; drag.ghost.style.top = `${drag.y - o.top - 18}px`; };
-    const endTouch = () => {
-        clearTimeout(drag.timer);
-        drag.ghost?.remove();
-        drag.card?.classList.remove('gc-su-lifted');
-        document.removeEventListener('pointermove', onMove);
-        document.removeEventListener('pointerup', onUp);
-        document.removeEventListener('pointercancel', endTouch);
-        Object.assign(drag, { i: null, id: null, on: false, timer: null, ghost: null, card: null });
-        clearDrop();
-    };
-    const lift = () => {
-        if (drag.i === null || drag.on || !drag.card?.isConnected) return;
-        const r = drag.card.getBoundingClientRect();
-        const g = drag.card.cloneNode(true);
-        g.classList.add('gc-su-ghost');
-        g.style.width = `${r.width}px`;
-        dlg.appendChild(g);
-        drag.card.classList.add('gc-su-lifted');
-        Object.assign(drag, { ghost: g, on: true });
-        place();
-        if (!drag.mouse) navigator.vibrate?.(15);
-    };
-    function onMove(e) {
-        if (e.pointerId !== drag.id) return;
-        drag.x = e.clientX; drag.y = e.clientY;
-        const dx = Math.abs(drag.x - drag.x0), dy = Math.abs(drag.y - drag.y0);
-        if (!drag.on) {
-            if (drag.mouse ? dx + dy > 5 : (dx > 10 && dx > dy * 1.5)) lift();
-            else if (!drag.mouse && dx + dy > 10) return endTouch(); // a scroll
-            if (!drag.on) return;
+        // remember the sides the user fixed
+        const fixed = model.rows.filter(r => r.remember && r.side !== r.guess);
+        if (fixed.length) {
+            const s = settings();
+            s.sideMemory ||= {};
+            for (const r of fixed) s.sideMemory[memKey(r.ch)] = r.side;
+            saveSettings();
         }
-        e.preventDefault();
-        place();
-        clearDrop();
-        laneAt(drag.x, drag.y)?.classList.add('gc-su-drop');
-    }
-    function onUp(e) {
-        if (e.pointerId !== drag.id) return;
-        if (drag.on) {
-            const l = laneAt(drag.x, drag.y);
-            const i = drag.i;
-            justDropped = true;
-            setTimeout(() => { justDropped = false; }, 0);
-            endTouch();
-            if (l) setSide(i, l.dataset.lane);
-        } else endTouch();
-    }
-    lanes.addEventListener('pointerdown', (e) => {
-        if (phone() || (e.pointerType === 'mouse' && e.button !== 0) || !e.isPrimary) return;
-        const cd = e.target.closest?.('[data-card]');
-        if (!cd || e.target.closest(INTERACTIVE)) return;
-        endTouch();
-        Object.assign(drag, { i: Number(cd.dataset.card), card: cd, id: e.pointerId, mouse: e.pointerType === 'mouse', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
-        if (!drag.mouse) drag.timer = setTimeout(lift, 250); // press and hold
-        document.addEventListener('pointermove', onMove);
-        document.addEventListener('pointerup', onUp);
-        document.addEventListener('pointercancel', endTouch);
-    });
-    // while a card is carried the page must not scroll (touch), and the release is not a click
-    lanes.addEventListener('touchmove', (e) => { if (drag.on) e.preventDefault(); }, { passive: false });
-    lanes.addEventListener('click', (e) => { if (justDropped) { e.stopPropagation(); e.preventDefault(); } }, true);
-    lanes.addEventListener('contextmenu', (e) => { if (drag.i !== null) e.preventDefault(); }); // long press: no menu
-    render();
 
-    const result = await showing;
-    window.removeEventListener('resize', onResize);
-    endTouch();
-    if (result !== c.POPUP_RESULT.AFFIRMATIVE) return;
-
-    if (!setupChecks(model).ok) {
-        toastr.warning('Put at least one character in your party and one enemy in the fight.', 'Combat Mode');
+        const picked = model.rows.filter(r => r.include);
+        const entries = assignIds(picked.filter(r => r.side !== 'neutral').map(r => ({
+            name: r.ch.name, ch: r.ch, count: Math.max(1, Math.min(20, Math.floor(r.count) || 1)),
+            side: r.side === 'enemy' ? 'enemy' : 'player',
+            role: r.side,
+            controller: r.side === 'party' || (r.side === 'ally' && model.allyCtl === 'user') ? 'user' : 'llm',
+            pos: r.pos || 0, hp: r.hp, fp: r.fp, move: r.move, dr: r.dr, posture: r.posture || '',
+            ...(r.holdable?.length ? { held: { ...r.held, set: true } } : {}),
+        })));
+        const combatants = entries.map(e => buildCombatant(e.ch, e, rules, pack));
+        const fightCds = model.countdowns.filter(x => Number(x.turns) > 0).map(x => ({ text: String(x.text || '').trim() || 'Countdown', turns: x.turns, ...(x.end ? { end: true } : {}), ...(x.summon?.name?.trim() ? { summon: { name: x.summon.name.trim(), count: x.summon.count || 1 } } : {}) }));
+        const title = (model.scene.trim().split(/[.\n]/)[0] || 'Combat').slice(0, 60);
+        // step 2: the reaction tables of the LLM's combatants (Back returns to this setup, as it was left)
+        const step = await reactionsStep(combatants, rules, pack);
+        if (step === 'back') continue;
+        if (!step) return;
+        const st = createCombat({ title, scene: model.scene.trim(), combatants, countdowns: fightCds, rules: structuredClone(rules), pack, first: model.first, ambush: ordered ? model.ambush : '', situations: model.situations, reactions: step.reactions });
+        // the player's side starts: straight to its turn (the reactions are set, so nothing to ask the LLM yet)
+        if (st.next === 'player') startPlayerTurn(st);
+        openArena(st);
         return;
     }
-    // remember the sides the user fixed
-    const fixed = model.rows.filter(r => r.remember && r.side !== r.guess);
-    if (fixed.length) {
-        const s = settings();
-        s.sideMemory ||= {};
-        for (const r of fixed) s.sideMemory[memKey(r.ch)] = r.side;
-        saveSettings();
-    }
-
-    const picked = model.rows.filter(r => r.include);
-    const entries = assignIds(picked.filter(r => r.side !== 'neutral').map(r => ({
-        name: r.ch.name, ch: r.ch, count: Math.max(1, Math.min(20, Math.floor(r.count) || 1)),
-        side: r.side === 'enemy' ? 'enemy' : 'player',
-        role: r.side,
-        controller: r.side === 'party' || (r.side === 'ally' && model.allyCtl === 'user') ? 'user' : 'llm',
-        pos: r.pos || 0, hp: r.hp, fp: r.fp, move: r.move, dr: r.dr, posture: r.posture || '',
-        ...(r.holdable?.length ? { held: { ...r.held, set: true } } : {}),
-    })));
-    const combatants = entries.map(e => buildCombatant(e.ch, e, rules, pack));
-    const fightCds = model.countdowns.filter(x => Number(x.turns) > 0).map(x => ({ text: String(x.text || '').trim() || 'Countdown', turns: x.turns, ...(x.end ? { end: true } : {}), ...(x.summon?.name?.trim() ? { summon: { name: x.summon.name.trim(), count: x.summon.count || 1 } } : {}) }));
-    const title = (model.scene.trim().split(/[.\n]/)[0] || 'Combat').slice(0, 60);
-    openArena(createCombat({ title, scene: model.scene.trim(), combatants, countdowns: fightCds, rules: structuredClone(rules), pack, first: model.first, ambush: ordered ? model.ambush : '', situations: model.situations }));
 }

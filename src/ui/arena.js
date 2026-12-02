@@ -15,7 +15,7 @@ import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePr
 import { askLlm } from '../llm/call.js';
 import { sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
-import { normalizeForm, stepFields, actionGate, dirTurn } from './views/player.js';
+import { normalizeForm, stepFields, actionGate, dirTurn, weaponBlock, chargeList, formSpot, ANYWHERE } from './views/player.js';
 import { effectOf } from '../engine/lookup.js';
 import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised, attackIntent, fallbackIntent, intentOf } from '../engine/narrative.js';
 import { attrName, attrRoll } from '../engine/effects.js';
@@ -29,6 +29,7 @@ import { choiceModal, choiceClick } from './views/choice.js';
 import { desktopView, wantsDesktop, arrangeReview, DESK_SCROLLERS } from './views/desktop.js';
 import { esc } from '../core/text.js';
 import { hooks } from '../engine/hooks.js';
+import { REACTIONS_ID } from '../reactions/table.js';
 import { addCombatant } from '../engine/scenario.js';
 import { characterNamed, pickJoiner } from './joining.js';
 import { debugOn, newDebugEntry, connectionInfo, clearDebug, debugEntries, lastDebugEntry, entryText, rollLog, rollStats, clearRolls } from '../core/debug.js';
@@ -52,6 +53,7 @@ export function openArena(state) {
     st = state;
     ui = freshUi();
     hooks.summon = characterNamed; // summons and countdowns bring characters in from the scene / Bestiary
+    hooks.reactions = (c) => (c.npcId ? window.NPCBook?.getExtData?.(c.npcId, REACTIONS_ID) ?? null : null); // a joiner's own table
     root = document.createElement('div');
     root.id = 'gc_overlay';
     root.setAttribute('role', 'dialog');
@@ -195,7 +197,7 @@ async function ask() {
             let connection = {};
             try { connection = connectionInfo(); } catch (e) { connection = { error: e?.message || String(e) }; }
             dbg = newDebugEntry({
-                purpose: mine.next === 'enemy' ? `round ${mine.round}: narration + enemy PLAN + REACTIONS` : `round ${mine.round}: narration + REACTIONS for the player's turn`,
+                purpose: mine.next === 'enemy' ? `round ${mine.round}: narration + enemy PLAN` : `round ${mine.round}: narration before the player's turn`,
                 systemPromptSource: s.systemPrompt?.trim() ? 'custom (settings)' : 'built-in',
                 systemPrompt, prompt, connection, pending: true,
             });
@@ -216,19 +218,19 @@ async function ask() {
 }
 
 function applyRaw(raw) {
-    const rv = raw ? parseReply(raw, st) : { narration: '', steps: [], reactions: [], unparsed: [], raw: '', next: st.next };
+    const rv = raw ? parseReply(raw, st) : { narration: '', steps: [], unparsed: [], raw: '', next: st.next };
     validateReview(st, rv);
     setReview(st, rv);
     persist();
     render();
 }
 
-const emptyReview = () => ({ narration: '', steps: [], reactions: [], unparsed: [], raw: '', next: st.next, blocking: false });
+const emptyReview = () => ({ narration: '', steps: [], unparsed: [], raw: '', next: st.next, blocking: false });
 
 // ── events ─────────────────────────────────────────────────────────────
 
 function findItem(kind, uid) {
-    const list = kind === 'step' ? st.review.steps : st.review.reactions;
+    const list = st.review.steps;
     return { list, i: list.findIndex(x => x.uid === uid) };
 }
 
@@ -339,11 +341,6 @@ async function onClick(e) {
             st.review.steps.push({ uid: `s${Date.now()}`, actor: actor?.id || '', action: 'attack', target: null, weapon: null, yards: null, off: false, raw: '' });
             return revalidate();
         }
-        case 'add-react': {
-            const actor = st.combatants.find(c => c.controller === 'llm' && c.status === 'ok');
-            st.review.reactions.push({ uid: `r${Date.now()}`, actor: actor?.id || '', trigger: 'if_attacked', value: null, action: String(packOf(st).defense.names?.[0] || 'none').toLowerCase(), arg: '', target: null, off: false, raw: '' });
-            return revalidate();
-        }
         case 'nar-check': {
             const f = normalizeForm(st, ui.form);
             const text = root.querySelector('[data-form="text"]')?.value ?? f.text ?? '';
@@ -367,12 +364,13 @@ async function onClick(e) {
             const actor = st.combatants.find(c => c.id === f.actor);
             // held to the rules' action resources, unless "override resource" is ticked for this turn
             const g = actor ? actionGate(st, actor, f) : null;
-            if (!g || !g.ok) return render();
+            if (!g || !g.ok || weaponBlock(st, actor, f)) return render();
             ui.form = { ...ui.form, posture: '' };
             // only what this action's form shows goes into the step (rules.actionForms: a move has no weapon unless added)
             const show = stepFields(st, f);
             const has = (x) => show.has(x);
-            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') ? f.target || null : null, weapon: has('weapon') ? f.weapon || null : null, ...(has('weapon') && f.ammo ? { ammo: f.ammo } : {}), yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}), ...(has('yards') && f.dir === '-' ? { dir: '-' } : {}) }));
+            const charges = has('target') ? chargeList(st, actor, f) : [];
+            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') && f.target !== ANYWHERE ? f.target || null : null, ...(charges.length ? { targets: charges } : {}), ...(has('target') && formSpot(st, st.combatants.find(c => c.id === f.actor), f) !== null ? { spot: formSpot(st, st.combatants.find(c => c.id === f.actor), f) } : {}), weapon: has('weapon') ? f.weapon || null : null, ...(has('weapon') && f.ammo ? { ammo: f.ammo } : {}), yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}), ...(has('yards') && f.dir === '-' ? { dir: '-' } : {}) }));
             return;
         }
         case 'form-dir': {
@@ -548,6 +546,13 @@ function onChange(e) {
         change(s => { const c = s.combatants.find(x => x.id === d.override); if (c) { if (val) c.overrideUse = true; else delete c.overrideUse; } });
         return;
     }
+    if (d.charge !== undefined) { // the target of one charge of an ability with charges
+        const f = normalizeForm(st, ui.form);
+        const list = [...(f.charges || [])];
+        list[Number(d.charge)] = val;
+        ui.form = { ...f, charges: list };
+        return render();
+    }
     if (d.form) {
         ui.form = { ...normalizeForm(st, ui.form), [d.form]: val };
         // a new action (or actor) starts with its optional fields off again
@@ -559,11 +564,11 @@ function onChange(e) {
     if (d.roster) { change(s => editCombatant(s, d.roster, d.f, val)); return; }
     if (d.rv === 'narr') { st.review.narration = val; persist(); return; }
     if (d.rv === 'raw') { st.review.raw = val; persist(); return; }
-    if (d.rv === 'step' || d.rv === 'react') {
+    if (d.rv === 'step') {
         const { list, i } = findItem(d.rv, d.uid);
         if (i < 0) return;
-        list[i][d.f] = ['yards', 'value'].includes(d.f) ? (val === '' ? null : Number(val)) : (val || null);
-        if (d.f === 'actor' && d.rv === 'step') list[i].weapon = null;
+        list[i][d.f] = d.f === 'yards' ? (val === '' ? null : Number(val)) : (val || null);
+        if (d.f === 'actor') list[i].weapon = null;
         revalidate();
     }
 }

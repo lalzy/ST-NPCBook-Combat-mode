@@ -1,5 +1,4 @@
-import { TRIGGER_IDS } from '../core/constants.js';
-import { packOf, defenseActions } from '../engine/system.js';
+import { packOf } from '../engine/system.js';
 import { defenseNumber, isStowed } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
 import { poolText, fpText, countsUp, allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
@@ -19,10 +18,8 @@ NARRATION:
 PLAN:
 - <actor_id> <action> <target_id> with <weapon or ability> <yards> yd
   (target, weapon and yards are optional)
-  (abilities: "<actor_id> cast <ability name> at <target_id>"; heal / buff abilities may target your own combatants)
-REACTIONS:
-- <actor_id> <trigger> -> <action or defense> <detail if any>
-  (reactions are standing orders for YOUR combatants only, never for the player's side: the player chooses their own defenses)
+  (abilities: "<actor_id> cast <ability name> at <target_id>"; heal / buff abilities may target your own combatants;
+   an ability with charges hits one target per charge: "<actor_id> cast <ability name> at <target_id>, <target_id>, …")
 Example reply (ids, weapons and abilities are made up: use the ones listed in the prompt):
 NARRATION:
 The goblin snarls and lunges while the archer draws back her bowstring.
@@ -30,15 +27,10 @@ PLAN:
 - goblin#1 move bob 5 yd
 - goblin#1 attack bob with Spear
 - archer cast Light-ray at goblin#2
-REACTIONS:
-- goblin#1 if_attacked -> block Shield
-- goblin#2 if_retreats -> attack
-- goblin#2 if_hp_below 4 -> flee
-- archer if_approached -> retreat
-Write every line exactly like this: no square brackets, always "->" between the trigger and what they do.
+Write every line exactly like this: no square brackets.
 You may play combatants on BOTH sides: enemies (marked YOURS) and allies of the player (marked YOURS · ALLY). Play each one in earnest for its own side: allies fight the enemy side with full effort, enemies fight the player's side. Never attack a combatant's own side. Bystanders are present but not fighting: never target them.
 Tactics: give every combatant you play its best useful action each turn. Prefer an attack or offensive ability listed under "can hit now"; casters cast their offensive spells from range instead of waiting. Move closer only when nothing is in reach.
-Write PLAN steps only when your side acts next; they run in the order you list them. Always write REACTIONS: they decide how your combatants respond during the other side's next turn. Use only the ids, actions, weapons, abilities, defenses and triggers listed. Abilities (spells, psionics, powers…) do what their description says (damage, heal, buff, debuff, stun, disarm…); ones with a cost (FP, mana, slots…) need it. A combatant gets one attack, ability or skill use a turn (more when it shows "N actions a turn") and moving is free, unless an [Action economy] line says otherwise. Stunned combatants lose their action; a disarmed one can "ready" to pick its weapon up. When an ability has no automatic effect, the engine only reports whether it worked and you narrate the result. When the story sets a new deadline (reinforcements in 3 rounds, the fuse burns down), add one line to NARRATION: [countdown 3: guards arrive | summon Guard 2], [countdown 4: the bomb goes off | end] (the fight ends then) or [countdown 2: the bridge collapses] (you narrate it); the engine counts it down and enforces it.`;
+Write PLAN steps only when your side acts next; they run in the order you list them. Your combatants' reactions (defenses and the like) are set before the fight and the engine fires them by itself: never write them. Use only the ids, actions, weapons and abilities listed. Abilities (spells, psionics, powers…) do what their description says (damage, heal, buff, debuff, stun, disarm…); ones with a cost (FP, mana, slots…) need it. A combatant gets one attack, ability or skill use a turn (more when it shows "N actions a turn") and moving is free, unless an [Action economy] line says otherwise. Stunned combatants lose their action; a disarmed one can "ready" to pick its weapon up. When an ability has no automatic effect, the engine only reports whether it worked and you narrate the result. When the story sets a new deadline (reinforcements in 3 rounds, the fuse burns down), add one line to NARRATION: [countdown 3: guards arrive | summon Guard 2], [countdown 4: the bomb goes off | end] (the fight ends then) or [countdown 2: the bridge collapses] (you narrate it); the engine counts it down and enforces it.`;
 
 /** The user-turn prompt: situation, last results, allowed vocabulary. */
 export function buildPrompt(st) {
@@ -47,8 +39,8 @@ export function buildPrompt(st) {
     L.push(`[Scene] ${st.scene || st.title}`);
     const turn = Array.isArray(st.turnIds) ? st.turnIds : null; // turn order: only these act now
     L.push(`[Round ${st.round}] Acting next: ${st.next === 'enemy'
-        ? (turn ? `YOUR combatants ${turn.join(', ')} (turn order: no others act now) → write PLAN for them only, and REACTIONS` : 'YOUR side → write PLAN and REACTIONS')
-        : `the other side${turn ? ` (${turn.join(', ')})` : ''} → write REACTIONS only (no PLAN)`}`);
+        ? (turn ? `YOUR combatants ${turn.join(', ')} (turn order: no others act now) → write NARRATION and PLAN for them only` : 'YOUR side → write NARRATION and PLAN')
+        : `the other side${turn ? ` (${turn.join(', ')})` : ''} → write NARRATION only (no PLAN)`}`);
     const story = st.transcript.filter(t => t.who === 'narrator').slice(-2).map(t => t.text);
     if (story.length) L.push(`[Story so far] ${story.join(' ')}`);
     L.push('[What just happened]');
@@ -120,10 +112,6 @@ export function buildPrompt(st) {
     if (modes.length) L.push(`[Action modes] ${modes.join('; ')}`);
     const lim = packOf(st).defense.perTurn || {};
     if (Object.keys(lim).length) L.push(`[Defense limits] each defense a turn: ${Object.entries(lim).map(([k, n]) => `${k} ${n}×`).join(', ')}${Number(st.rules.attacksPerWeapon) ? ` · each weapon attacks ${st.rules.attacksPerWeapon}× a turn` : ''}`);
-    L.push(noDefenseRolls(st)
-        ? `[Defenses] none: attacks are rolled against the target's ${packOf(st).defense.passiveName}, so reactions to being attacked can only be actions (e.g. attack back)`
-        : `[Defenses] ${defenseActions(st).join(', ')}`);
-    L.push(`[Triggers] ${TRIGGER_IDS.map(t => (t === 'if_hp_below' ? 'if_hp_below <n>' : t)).join(', ')}`);
     if (locationsOn(st)) { const list = locationList(st).length ? locationList(st) : Object.values(st.rules.bodies || {}).find(b => b.list?.length)?.list || []; L.push(`[Hit locations] aim an attack with "at <location>" (e.g. "goblin attack bob at ${list[0]?.name || 'torso'} with Axe"); unaimed hits land at random.${locationList(st).length ? ` ${locationList(st).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}` : ''} Combatants with their own body list it.`); }
     const sit = activeSituations(st);
     if (sit.length) L.push(`[Situation] ${sit.map(x => `${x.name}${x.text ? `: ${x.text}` : ''}`).join('; ')}`);

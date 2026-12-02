@@ -15,6 +15,7 @@ import { watchForStartTag, updateTagInstruction } from './src/ui/startDetection.
 import { closeArena, isOpen } from './src/ui/arena.js';
 import { openSetup } from './src/ui/setup.js';
 import { initBestiary } from './src/bestiary/npcbook.js';
+import { initReactions } from './src/reactions/npcbook.js';
 import { openBestiary } from './src/bestiary/modal.js';
 import { debugEntries, lastDebugEntry, clearDebug, startRollLog, rollLog, rollStats, clearRolls } from './src/core/debug.js';
 import { watchDeaths } from './src/ui/deaths.js';
@@ -31,6 +32,7 @@ import { effectsApi, seedCoreEffects, EFFECTS_EVENT } from './src/effects/librar
     watchDeaths(); // the dead leave NPC Book's scene when the combat summary is sent
     updateTagInstruction();
     initBestiary(); // Bestiary of enemies, inside NPC Book's window
+    initReactions(); // reaction tables on NPC Book and Bestiary cards
 
     const c = ctx();
     c.eventSource.on(c.event_types.CHAT_CHANGED, () => {
