@@ -7,14 +7,9 @@ import { settings, saveSettings } from '../core/settings.js';
 /** All Bestiary cards ({ [id]: card }), live. */
 export function bestiary() {
     const s = settings();
-    // each rules template has its own Bestiary; an older install's one Bestiary goes to the template in use
-    if (!s.bestiaryBy || typeof s.bestiaryBy !== 'object' || Array.isArray(s.bestiaryBy)) s.bestiaryBy = {};
+    // each rules template has its own Bestiary
     const id = String(s.rulesTemplates?.active || 'builtin:core');
-    if (!s.bestiaryBy[id] || typeof s.bestiaryBy[id] !== 'object' || Array.isArray(s.bestiaryBy[id])) s.bestiaryBy[id] = {};
-    if (s.bestiary && typeof s.bestiary === 'object' && !Array.isArray(s.bestiary)) {
-        Object.assign(s.bestiaryBy[id], s.bestiary);
-        delete s.bestiary;
-    }
+    if (!s.bestiaryBy[id]) s.bestiaryBy[id] = {};
     return s.bestiaryBy[id];
 }
 

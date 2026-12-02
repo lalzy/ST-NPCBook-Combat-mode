@@ -32,7 +32,7 @@ const hero = (over = {}) => ({
     combat: [
         { group: 'Attack', name: 'Sword Attack', target: 14 },
         { group: 'Damage', kind: 'damage', name: 'Sword Damage', n: 0, sides: 6, add: 6, type: 'cut', mult: 1.5 },
-        { group: 'Attack', name: 'Grenade Attack', target: 14, note: 'thrown' },
+        { group: 'Attack', name: 'Grenade Attack', target: 14, note: 'thrown', ranged: true },
         { group: 'Damage', kind: 'damage', name: 'Grenade Damage', n: 0, sides: 6, add: 12, type: 'cr', mult: 1 },
         { group: 'Defense', name: 'Dodge', target: 9 },
         { group: 'Defense', name: 'Parry (Sword)', target: 10 },
@@ -222,7 +222,7 @@ test('phases: an insubstantial creature and solid ones can not touch each other,
 });
 
 test('fatigue: spending below 0 costs HP, low FP bands give modifiers and can knock out', () => {
-    const MAGE = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Blast', target: 15, ability: 'spell', attack: true, use: 'utility', fx: 'buff', aim: 'self', stat: 'attack', mod: 1, cost: 4 }] });
+    const MAGE = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Blast', target: 15, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'self', stat: 'attack', mod: 1, cost: 4 }] });
     const rules = { fatigue: { min: '-{FPMAX}', hpPerFp: 1, effects: [{ below: '{FPMAX} / 3', mods: { move: '-floor({MOVE} / 2)' }, text: 'very tired' }, { below: '-{FPMAX}', status: 'down' }] } };
     const st = fight({ rules, a: MAGE });
     const h = by(st, 'hero');
@@ -237,13 +237,13 @@ test('fatigue: spending below 0 costs HP, low FP bands give modifiers and can kn
 
 test('ability rules: cost and cast time from formulas on the level; extra energy for more dice; maintenance', () => {
     const SPELLS = hero({ combat: [...hero().combat,
-        { group: 'Abilities', kind: 'roll', name: 'Fire Bolt', target: 20, ability: 'spell', attack: true, use: 'utility', fx: 'damage', aim: 'enemy', cost: 3, castTime: 4 },
+        { group: 'Abilities', kind: 'roll', name: 'Fire Bolt', target: 20, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'enemy', cost: 3, castTime: 4 },
         { group: 'Damage', kind: 'damage', name: 'Fire Bolt Damage', n: 1, sides: 6, add: 0, type: 'burn', mult: 1, ability: 'spell' },
-        { group: 'Abilities', kind: 'roll', name: 'Shield', target: 20, ability: 'spell', attack: true, use: 'utility', fx: 'buff', aim: 'self', stat: 'defense', mod: 2, duration: 2, cost: 2 },
-    ], macros: mac('Fire Bolt', '{{charge 3}}') });
+        { group: 'Abilities', kind: 'roll', name: 'Shield', target: 20, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'self', cost: 2 },
+    ], macros: [...mac('Fire Bolt', '{{charge 3}}'), ...mac('Shield', '{{ward}}')] });
     const rules = {
         abilityRules: [{ match: ['spell'], cost: 'max(0, {COST} - floor(({LEVEL} - 10) / 5))', castTime: 'if({LEVEL} >= 20, ceil({CAST} / 2), {CAST})', maintain: { cost: '1' } }],
-        macros: [{ name: 'charge', params: ['max'], scale: { max: '{MAX}', cost: '{N}', dice: '{N}' } }],
+        macros: [{ name: 'charge', params: ['max'], scale: { max: '{MAX}', cost: '{N}', dice: '{N}' } }, { name: 'ward', condition: 'Shield', conditions: [{ name: 'Shield', turns: 2, mods: { defense: '2' } }] }],
     };
     const st = fight({ rules, a: SPELLS });
     const h = by(st, 'hero');
@@ -265,7 +265,7 @@ test('ability rules: cost and cast time from formulas on the level; extra energy
 
 test('two-step abilities: the cast charges it, the next action throws it with another skill and the target defends', () => {
     const CASTER = hero({ combat: [...hero().combat,
-        { group: 'Abilities', kind: 'roll', name: 'Fireball', target: 14, ability: 'spell', attack: true, use: 'utility', fx: 'damage', aim: 'enemy', cost: 2, ranged: true, range: 50 },
+        { group: 'Abilities', kind: 'roll', name: 'Fireball', target: 14, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'enemy', cost: 2, ranged: true, range: 50 },
         { group: 'Damage', kind: 'damage', name: 'Fireball Damage', n: 0, sides: 6, add: 5, type: 'burn', mult: 1, ability: 'spell' },
         { group: 'Skills', name: 'Innate Attack', target: 13 },
     ], rollables: [{ group: 'Skills', name: 'Innate Attack', target: 13 }], macros: mac('Fireball', '{{missile}}') });
@@ -357,7 +357,7 @@ test('maneuvers: all-out defense gives a second defense, rapid strike makes two 
 test('situations: fight-wide modifiers, scoped to matching abilities, and things they block', () => {
     const rules = { situations: [{ name: 'Rain', text: 'water everywhere', mods: { skill: '2' }, only: ['water'] }, { name: 'No mana', blocks: ['spell'] }] };
     // "water": an effect written on the ability (its name is never a keyword)
-    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Water Jet', target: 12, ability: 'spell', attack: true, use: 'utility', fx: 'buff', aim: 'self', stat: 'attack', mod: 1, cost: 0 }], macros: [{ name: 'water', args: [], from: 'Water Jet', row: 'ability' }] });
+    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Water Jet', target: 12, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'self', stat: 'attack', mod: 1, cost: 0 }], macros: [{ name: 'water', args: [], from: 'Water Jet', row: 'ability' }] });
     const st = fight({ rules, a: CASTER });
     const h = by(st, 'hero');
     setSituation(st, 'Rain', true);
@@ -370,7 +370,7 @@ test('situations: fight-wide modifiers, scoped to matching abilities, and things
 
 test('scoped macro bonuses: a bonus that only counts for spells', () => {
     const rules = { macros: [{ name: 'talent', params: ['n'], only: ['spell'], mods: { skill: '{N}' } }] };
-    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Light', target: 12, ability: 'spell', attack: true, use: 'utility', fx: 'none', aim: 'self', cost: 0 }], macros: mac('Talent', '{{talent 3}}') });
+    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Light', target: 12, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'self', cost: 0 }], macros: mac('Talent', '{{talent 3}}') });
     const st = fight({ rules, a: CASTER });
     const h = by(st, 'hero');
     assert.equal(condMod(h, 'skill', W(h, 'Light')), 3);
@@ -379,7 +379,7 @@ test('scoped macro bonuses: a bonus that only counts for spells', () => {
 });
 
 test('abilities as a defense (blocking spells): offered against attacks, paid when used', () => {
-    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Deflect', target: 15, ability: 'spell', attack: true, use: 'utility', fx: 'none', aim: 'self', cost: 1 }], macros: mac('Deflect', '{{blocking}}') });
+    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Deflect', target: 15, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'self', cost: 1 }], macros: mac('Deflect', '{{blocking}}') });
     const rules = { macros: [{ name: 'blocking', asDefense: { against: ['melee'], perTurn: 1 } }] };
     const st = fight({ rules, a: CASTER });
     const h = by(st, 'hero'), o = by(st, 'orc');
@@ -412,7 +412,7 @@ test('enemy turn: run again from the same plan with new rolls, or plan again', (
 });
 
 test('skip turns: a long cast goes on by itself and goes off when done', () => {
-    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Volcano', target: 15, ability: 'spell', attack: true, use: 'utility', fx: 'none', aim: 'self', cost: 0, castTime: 3600 }] });
+    const CASTER = hero({ combat: [...hero().combat, { group: 'Abilities', kind: 'roll', name: 'Volcano', target: 15, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', aim: 'self', cost: 0, castTime: 3600 }] });
     const st = fight({ rules: { skipTurnsMax: 5000 }, a: CASTER });
     execStep(st, { actor: 'hero', action: 'cast', weapon: 'Volcano' }, 'player');
     assert.equal(by(st, 'hero').charging.done, 1);

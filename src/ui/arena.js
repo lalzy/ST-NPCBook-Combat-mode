@@ -2,7 +2,7 @@
  * Combat mode screen. Owns the open combat, renders it, and turns clicks into engine calls.
  * The main chat is locked while this is open; state is saved to the chat's metadata after every change.
  */
-import { heldBack, chargesBack } from './heldBack.js';
+import { heldBack, chargesBack, spentBack } from './heldBack.js';
 import { MODULE } from '../core/constants.js';
 import { ctx, chatMeta } from '../core/context.js';
 import { settings } from '../core/settings.js';
@@ -13,11 +13,11 @@ import { validateReview } from '../engine/validate.js';
 import { parseReply } from '../llm/parse.js';
 import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePrompt, parseFinale } from '../llm/prompt.js';
 import { askLlm } from '../llm/call.js';
-import { insertIntoInput, sendAsUser } from '../bridge/rolldice.js';
+import { sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
 import { normalizeForm, stepFields, actionGate, dirTurn } from './views/player.js';
 import { effectOf } from '../engine/lookup.js';
-import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised } from '../engine/narrative.js';
+import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised, attackIntent, fallbackIntent, intentOf } from '../engine/narrative.js';
 import { attrName, attrRoll } from '../engine/effects.js';
 import { packOf } from '../engine/system.js';
 import { holdDeaths, dropDeaths } from './deaths.js';
@@ -341,7 +341,7 @@ async function onClick(e) {
         }
         case 'add-react': {
             const actor = st.combatants.find(c => c.controller === 'llm' && c.status === 'ok');
-            st.review.reactions.push({ uid: `r${Date.now()}`, actor: actor?.id || '', trigger: 'if_attacked', value: null, action: 'dodge', arg: '', target: null, off: false, raw: '' });
+            st.review.reactions.push({ uid: `r${Date.now()}`, actor: actor?.id || '', trigger: 'if_attacked', value: null, action: String(packOf(st).defense.names?.[0] || 'none').toLowerCase(), arg: '', target: null, off: false, raw: '' });
             return revalidate();
         }
         case 'nar-check': {
@@ -372,7 +372,7 @@ async function onClick(e) {
             // only what this action's form shows goes into the step (rules.actionForms: a move has no weapon unless added)
             const show = stepFields(st, f);
             const has = (x) => show.has(x);
-            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') ? f.target || null : null, weapon: has('weapon') ? f.weapon || null : null, yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}), ...(has('yards') && f.dir === '-' ? { dir: '-' } : {}) }));
+            change(s => playerAction(s, { actor: f.actor, action: f.action, target: has('target') ? f.target || null : null, weapon: has('weapon') ? f.weapon || null : null, ...(has('weapon') && f.ammo ? { ammo: f.ammo } : {}), yards: has('yards') ? Number(f.yards) || null : null, mod: has('mod') ? Number(f.mod) || 0 : 0, location: has('location') ? f.location || null : null, ...(has('power') && Number(f.power) > 0 ? { power: Number(f.power) } : {}), ...(has('posture') && f.posture ? { posture: f.posture } : {}), ...(has('yards') && f.dir === '-' ? { dir: '-' } : {}) }));
             return;
         }
         case 'form-dir': {
@@ -472,7 +472,7 @@ function onCheckChange(el, key, val) {
     };
     const a = st.combatants.find(c => c.id === ck.actor);
     if (key === 'intent') redo(val, ck.mode);
-    else if (key === 'mode') redo(val === 'attack' ? 'improvised' : (ck.intent === 'improvised' ? 'other' : ck.intent), val);
+    else if (key === 'mode') { const N = st.rules.narrative; redo(val === 'attack' ? attackIntent(N) : (intentOf(N, ck.intent).mode === 'attack' ? fallbackIntent(N) : ck.intent), val); }
     else if (['object', 'thrown', 'size', 'dtype', 'dn', 'dadd'].includes(key) && ck.weapon && a) {
         const w = { ...ck.weapon, n: ck.weapon.damage.n, add: ck.weapon.damage.add };
         if (key === 'object') w.object = String(val).trim() || 'object';
@@ -481,7 +481,7 @@ function onCheckChange(el, key, val) {
         if (key === 'dtype') w.type = val;
         if (key === 'dn') w.n = Number(val);
         if (key === 'dadd') w.add = Number(val);
-        redo('improvised', 'attack', buildImprovised(a, w));
+        redo(ck.intent, 'attack', buildImprovised(a, w, st.rules.narrative));
     } else if (key === 'roll') {
         const a = st.combatants.find(c => c.id === ck.actor);
         const opt = a && rollOptions(a, st).find(o => o.name === val);
@@ -591,20 +591,17 @@ async function endCombat() {
     if (result !== c.POPUP_RESULT.AFFIRMATIVE && result !== 2) return;
     delete chatMeta()[MODULE];
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
-    // what each character holds now goes back to its sheet's Equipment tab
-    heldBack(st);
-    // charges an item's attack used up are stored on the item (they carry past the fight)
-    chargesBack(st);
+    // End & send summary only: what the fight changed goes back to the sheets (End without summary leaves them as they
+    // were): what each character holds, charges an item's attack used up, health / resources left, ammo shot
+    if (result === c.POPUP_RESULT.AFFIRMATIVE) {
+        heldBack(st);
+        chargesBack(st);
+        spentBack(st);
+    }
     // the dead leave NPC Book's scene when this summary is sent (see deaths.js); without a summary nobody does
     if (result === c.POPUP_RESULT.AFFIRMATIVE) holdDeaths(st.combatants); else dropDeaths();
     closeArena({ save: false });
     if (result !== c.POPUP_RESULT.AFFIRMATIVE) return;
     // sent for you: the dead leave the scene on this message (deaths.js), and the LLM answers it
-    try {
-        if (!(await sendAsUser(latest))) { insertIntoInput(latest); toastr.info('Could not send it for you: the summary is in your message box.', 'Combat Mode'); }
-    } catch (e) {
-        console.error('[Combat Mode] sending the summary failed', e);
-        insertIntoInput(latest);
-        toastr.warning('Sending the summary failed: it is in your message box.', 'Combat Mode');
-    }
+    await sendAsUser(latest);
 }

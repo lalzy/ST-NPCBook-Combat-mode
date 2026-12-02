@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { settings, activeRules } from '../src/core/settings.js';
-import { GENERIC_RULES } from './fixtures/generic-rules.mjs';
 import { MODULE } from '../src/core/constants.js';
 
 const withSettings = (stored) => {
@@ -20,14 +19,6 @@ test('a new install: Core rules by id (the default built-in), nothing of its rul
     assert.equal(es[MODULE].rulesTemplates.active, 'builtin:core');
     assert.ok(!('rules' in es[MODULE]));
     assert.deepEqual(es[MODULE].rulesTemplates.items, {});
-});
-
-test('an older install with a stored copy of the old Generic rules: it becomes a template of its own', () => {
-    const old = structuredClone(GENERIC_RULES);
-    const es = withSettings({ rules: old });
-    assert.ok(activeRules().postures.list.length > 0, 'the stored copy is kept');
-    assert.ok(!('rules' in es[MODULE]));
-    assert.notEqual(es[MODULE].rulesTemplates.active, 'builtin:none');
 });
 
 test('the removed Generic built-in, or any unknown id: back on Core; None by its id; your own template is used by its id', () => {

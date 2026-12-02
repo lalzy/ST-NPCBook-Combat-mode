@@ -4,17 +4,18 @@ import { makeCombat } from './fixtures.mjs';
 import { forceDice, clearForcedDice } from '../src/engine/dice.js';
 import { byId } from '../src/engine/state.js';
 import { startPlayerTurn } from '../src/engine/turns.js';
-import { guessIntent, proposeCheck, checkTarget, narrativeAction, applyJudgement, parseJudgement, judgePrompt, LLM_MOD_LIMIT, SITUATION_LIMIT } from '../src/engine/narrative.js';
+import { guessIntent, proposeCheck, checkTarget, narrativeAction, applyJudgement, parseJudgement, judgePrompt, capsOf } from '../src/engine/narrative.js';
+import { NARRATIVE } from '../src/core/narrativeRules.js';
 
 const fight = () => { const st = makeCombat(); startPlayerTurn(st); return st; };
 
 test('intent from the player\'s words', () => {
-    assert.equal(guessIntent('I demand it surrender'), 'surrender');
-    assert.equal(guessIntent('I tie it up with my rope'), 'restrain');
-    assert.equal(guessIntent('I kick sand in its eyes to blind it'), 'feint');
-    assert.equal(guessIntent('I shove him into the river'), 'shove');
-    assert.equal(guessIntent('I try to talk them down'), 'persuade');
-    assert.equal(guessIntent('I sing a song'), 'other');
+    assert.equal(guessIntent('I demand it surrender', NARRATIVE), 'surrender');
+    assert.equal(guessIntent('I tie it up with my rope', NARRATIVE), 'restrain');
+    assert.equal(guessIntent('I kick sand in its eyes to blind it', NARRATIVE), 'feint');
+    assert.equal(guessIntent('I shove him into the river', NARRATIVE), 'shove');
+    assert.equal(guessIntent('I try to talk them down', NARRATIVE), 'persuade');
+    assert.equal(guessIntent('I sing a song', NARRATIVE), 'other');
 });
 
 test('a healthy goblin is hard to scare; a nearly dead one is easy', () => {
@@ -33,7 +34,7 @@ test('situation modifiers are capped', () => {
     const st = fight();
     const ck = proposeCheck(st, 'bob', 'goblin#1', 'I demand it surrender');
     ck.mods = [{ label: 'a', value: 9, on: true }, { label: 'b', value: 9, on: true }];
-    assert.equal(checkTarget(ck), ck.roll.value + SITUATION_LIMIT);
+    assert.equal(checkTarget(ck), ck.roll.value + capsOf(ck).situation);
 });
 
 test('success then failed resistance: the goblin surrenders and the fight can end', () => {
@@ -78,7 +79,7 @@ test('LLM judgement: picks a roll, one modifier clamped', () => {
     const next = applyJudgement(st, ck, j);
     assert.equal(next.roll.name, 'Perception');
     const m = next.mods.find(x => x.llm);
-    assert.equal(m.value, LLM_MOD_LIMIT);
+    assert.equal(m.value, capsOf(next).judge);
     assert.match(m.label, /capped/);
     assert.match(judgePrompt(st, ck), /\[Action\] I demand it surrender/);
 });
@@ -131,8 +132,8 @@ test('LLM judgement can turn it into an improvised attack (engine builds the wea
 
 test('"finish it off" on a downed foe kills it without a roll; a fighting foe can\'t be finished', () => {
     const st = fight();
-    assert.equal(guessIntent('I finish it off'), 'finish');
-    assert.equal(guessIntent('I stab the downed goblin'), 'finish');
+    assert.equal(guessIntent('I finish it off', NARRATIVE), 'finish');
+    assert.equal(guessIntent('I stab the downed goblin', NARRATIVE), 'finish');
     const up = proposeCheck(st, 'bob', 'goblin#1', 'I finish it off');
     assert.match(up.blocked, /still fighting/);
     byId(st, 'goblin#1').status = 'down';
@@ -146,16 +147,15 @@ test('"finish it off" on a downed foe kills it without a roll; a fighting foe ca
 import { feasibility as canTry, parseJudgement as readJudge, applyJudgement as judge } from '../src/engine/narrative.js';
 test('free-form: no supernatural feats without a spell or power on the sheet', () => {
     const plain = { id: 'user', powers: [] }, mage = { id: 'mira', powers: ['Light-ray'] };
-    assert.match(canTry(plain, 'I make a black hole appear behind the goblin'), /no spells, psionics or powers/);
-    assert.equal(canTry(mage, 'I cast a spell at the goblin'), '');
-    assert.equal(canTry({ id: 'old' }, 'I cast a spell'), ''); // fights saved before: the LLM judge decides
+    assert.match(canTry(plain, 'I make a black hole appear behind the goblin', '', NARRATIVE), /no spells, psionics or powers/);
+    assert.equal(canTry(mage, 'I cast a spell at the goblin', '', NARRATIVE), '');
 });
 test('free-form: nobody throws a mountain, but slamming into a wall is fine', () => {
     const a = { id: 'user', powers: [] };
-    assert.match(canTry(a, 'I grab a mountain and throw it at him'), /mountain/);
-    assert.match(canTry(a, 'I hit it', 'boulder'), /boulder/);
-    assert.equal(canTry(a, 'I grab him and slam him into the wall'), '');
-    assert.equal(canTry(a, 'I throw a rock at it'), '');
+    assert.match(canTry(a, 'I grab a mountain and throw it at him', '', NARRATIVE), /mountain/);
+    assert.match(canTry(a, 'I hit it', 'boulder', NARRATIVE), /boulder/);
+    assert.equal(canTry(a, 'I grab him and slam him into the wall', '', NARRATIVE), '');
+    assert.equal(canTry(a, 'I throw a rock at it', '', NARRATIVE), '');
 });
 test('free-form: the judge can rule an action impossible, and it is not rolled', () => {
     const j = readJudge('POSSIBLE: no\nMODE: none\nWHY: User has no magic.');

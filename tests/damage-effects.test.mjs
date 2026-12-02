@@ -91,7 +91,7 @@ test('effect ui: fields per param and the ability fields it uses; damage-type ki
     assert.deepEqual([cold.kind, cold.damageType], ['damage-type', 'cold']);
     assert.deepEqual(normalizeMacroDef({ name: 'x', params: ['a'], ui: { fields: { a: 'bogus' }, uses: ['dc', 'nope'] } }).ui, { fields: {}, uses: ['dc'] });
     const s = effectSummary(CORE_EFFECTS.find(d => d.name === 'heal'));
-    assert.deepEqual(s.ui, { fields: { dice: 'dice' }, uses: ['successRoll', 'target'] });
+    assert.deepEqual(s.ui, { fields: { dice: 'dice' }, uses: ['successRoll', 'target'], aim: 'ally' });
     assert.equal(s.defaults.dice, '1d6');
 });
 
@@ -99,7 +99,7 @@ test('an ability that does nothing by itself (fx none) but has a damage effect d
     const { attack } = await import('../src/engine/resolve.js');
     const r = normalizeRules(RULES);
     const mage = { key: 'npc-book-sheet:mage', sourceId: 'npc-book-sheet', name: 'Mage', hp: 20, move: 6, speed: 6, attrs: { Mind: 5 },
-        combat: [{ group: 'Abilities', name: 'Frost Shard', target: 15, ability: 'spell', use: 'ranged', fx: 'none', hits: 'roll' }],
+        combat: [{ group: 'Abilities', name: 'Frost Shard', target: 15, ability: 'spell', use: 'ranged', hits: 'roll' }],
         macros: [{ name: 'damage', args: ['4', 'damage-cold'], from: 'Frost Shard', row: 'ability' }] };
     const entries = assignIds([
         { name: 'Mage', ch: mage, side: 'player', controller: 'user', pos: 0 },

@@ -64,7 +64,7 @@ REACTIONS:
 
 test('loose reactions: if-sentence and brace form', () => {
     const st = makeCombat();
-    const rv = parseReply('The goblin attacks.... Plan: goblin#1 {defend:shield, player-retreat:grapple}. If goblin#1 goes down, goblin#2 flees.', st);
+    const rv = parseReply('The goblin attacks.... Plan: goblin#1 {defend:block shield, player-retreat:grapple}. If goblin#1 goes down, goblin#2 flees.', st);
     const r = rv.reactions.map(x => [x.actor, x.trigger, x.action, x.arg]);
     assert.deepEqual(r[0], ['goblin#1', 'if_attacked', 'block', 'shield']);
     assert.deepEqual(r[1], ['goblin#1', 'if_retreats', 'grapple', '']);
@@ -126,12 +126,12 @@ REACTIONS:
     clearForcedDice();
 });
 
-test('out of reach is skipped, undo restores, hand edit to 0 HP downs', () => {
+test('out of range fails (the action is spent), undo restores, hand edit to 0 HP downs', () => {
     const st = makeCombat();
     startPlayerTurn(st);
     snapshot(st);
     playerAction(st, { actor: 'bob', action: 'attack', target: 'goblin#2' });
-    assert.match(st.turnLog.at(-1), /out of reach/);
+    assert.match(st.turnLog.at(-1), /out of range/);
     const back = undo(st);
     assert.equal(back.turnLog.length, 1);
     editCombatant(back, 'goblin#2', 'hp', 0);

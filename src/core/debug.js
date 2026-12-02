@@ -41,7 +41,7 @@ export function connectionInfo() {
         maxContext: c.maxContext ?? null,
         responseTokens: null,
     };
-    try { if (typeof c.getChatCompletionModel === 'function') info.chatCompletionModel = c.getChatCompletionModel(); } catch { /* older ST */ }
+    info.chatCompletionModel = c.getChatCompletionModel();
     if (c.mainApi === 'openai' || cc.chat_completion_source) {
         info.chatCompletionSource = cc.chat_completion_source ?? null;
         for (const k of ['reasoning_effort', 'show_thoughts', 'stream_openai', 'openai_max_tokens', 'temp_openai', 'custom_url', 'reverse_proxy']) {

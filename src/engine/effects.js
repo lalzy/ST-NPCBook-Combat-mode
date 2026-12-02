@@ -2,12 +2,10 @@
  * Ability effects beyond damage, and the conditions they leave behind.
  *
  * An ability (an entry in combatant.weapons with `ability`) carries:
- *   use  ranged | melee → an attack roll the target may defend against; utility → a skill roll, no defense
- *   fx   damage | heal | fp | buff | debuff | stun | disarm | haste | poison | bleed | none
+ *   use  ranged | melee → an attack roll the target may defend against (hits: direct / auto → no defense)
  *   aim  enemy | ally | self | any
- *   resist  '' or an attribute (HT, Will…): the target resists in a opposed roll against the caster's margin
- *   stat / mod / duration  for buff, debuff (and duration for stun)
- *   amount {n, sides, add} dice for heal / fp
+ *   resist  '' or an attribute: the target resists in an opposed roll against the caster's margin
+ *   effects  what it does: entries of the effects library (homebrew.js), never a built-in effect kind
  *
  * Conditions live on the combatant: [{ name, kind: buff|debuff|stun|haste|dot|nodefense|manual, stat, mod, turns, source, fresh, amount?,
  *   uses?, untilStart?, clock? }]
@@ -26,7 +24,6 @@ import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { postureMod } from './posture.js';
 import { runTriggers } from './triggers.js';
 
-export const FX = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'haste', 'poison', 'bleed', 'none'];
 export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'dr', 'move', 'dice', 'dice_attack', 'dice_defense', 'dice_resist', 'dice_skill', 'attacked', 'dice_attacked', 'all'];
 /** The kinds of roll a dice_<kind> modifier can name (plain `dice` counts for every roll). */
 export const DICE_KINDS = ['attack', 'defense', 'resist', 'skill'];
@@ -34,11 +31,14 @@ export const DICE_KINDS = ['attack', 'defense', 'resist', 'skill'];
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
 export const STUN_DEFENSE = -2;
 
-/** What a hit does. An ability whose own effect is none but that has damage effects (deals) does damage. */
-export const fxOf = (w) => (w?.ability ? (FX.includes(w.fx) && !(w.fx === 'none' && w.hb?.deals?.length) ? w.fx : 'damage') : 'damage');
-export const aimOf = (w) => (w?.ability && ['enemy', 'ally', 'self', 'any'].includes(w.aim) ? w.aim : (['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)) ? 'ally' : 'enemy'));
-/** Can the target defend (dodge / parry / block) against it? Not when it hits direct (an ability's old 'utility' too). */
-export const defendable = (w) => w?.hits !== 'direct' && (!w?.ability || w.use !== 'utility');
+/** What a hit does: 'damage' (a weapon, or an ability with damage: its sheet damage or damage effects), else 'none' (its effects do the rest). */
+export const fxOf = (w) => (!w?.ability || w.damage || w.hb?.deals?.length ? 'damage' : 'none');
+/** Who an ability is aimed at (an attack: an enemy). */
+export const aimOf = (w) => (w?.ability && ['enemy', 'ally', 'self', 'any'].includes(w.aim) ? w.aim : 'enemy');
+/** Does it help whoever it lands on (aimed at an ally or the user)? */
+export const helpfulOf = (w) => ['ally', 'self'].includes(aimOf(w));
+/** Can the target defend against it (any of the pack's defenses)? Not when it hits direct. */
+export const defendable = (w) => w?.hits !== 'direct';
 
 // ── conditions ─────────────────────────────────────────────────────────
 
@@ -233,6 +233,8 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     if (def.absorb) { const n = Math.max(0, Math.round(perTurnValue(def.absorb, vars).n)); if (n) x.absorb = n; }
     if (target) x.target = target.id || target;
     if (def.on?.length) x.on = structuredClone(def.on); // its triggers, while it lasts
+    // a weapon coating: on the weapon in its primary hand now (else on whatever weapon it uses), hits left
+    if (def.weapon) { x.weapon = { ...structuredClone(def.weapon), item: String(t.inHand?.primary || t.held?.[0] || '') }; if (def.weapon.hits) x.hitsLeft = def.weapon.hits; }
     // kept up by the one who put it on: one at a time (an older one it keeps up ends)
     if (def.concentration && by) {
         for (const o of st.combatants) for (const y of conditions(o).filter(z => z !== x && z.keptBy === by.id)) { o.conditions = conditions(o).filter(z => z !== y); log(st, `${o.id} is no longer ${y.name} (${by.id} keeps up ${def.name} now)`); }
@@ -444,7 +446,7 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             x.count = (Number(x.count) || 0) + 1;
             if (x.count % Math.max(1, Number(x.every) || 1)) continue;
             const b = x.bleed || {};
-            const r = check(st, (b.stat ? attrRoll(st, c, b.stat) : 10) + (Number(b.mod) || 0));
+            const r = check(st, (b.stat ? attrRoll(st, c, b.stat) : st.rules.missingStat) + (Number(b.mod) || 0));
             const lose = r.success ? 0 : Math.max(0, Math.round(evalFormula(r.crit === 'failure' ? (b.critDamage || b.damage) : b.damage, formulaVars(c)) ?? 1));
             const before = c.hp;
             c.hp -= lose;
@@ -511,14 +513,14 @@ export function attrValue(c, key) {
     if (!hit && role && statNames()[role]) hit = Object.keys(a).find(x => statNames()[role].some(n => n.toLowerCase() === x.toLowerCase()));
     if (hit && Number.isFinite(Number(a[hit]))) return Number(a[hit]);
     const sk = (c.skills || []).find(s => s.name.toLowerCase() === lower);
-    return sk ? sk.value : 10;
+    return sk ? sk.value : c.missingStat;
 }
 
 /** How an attribute is named on this combatant's sheet ("DX", "Dex"…), for logs and menus. */
 export function attrName(c, key, pack = null) {
     const role = roleOf(key, pack);
     if (!role) return String(key);
-    return c?.statNames?.[role] || pack?.stats?.[role]?.[0] || statNames(pack)[role][0];
+    return c?.statNames?.[role] || pack?.stats?.[role]?.[0] || statNames(pack)[role]?.[0] || String(key);
 }
 
 /** The number rolled with for an attribute: the score (roll-under packs) or its modifier (d20-style packs). */
@@ -550,72 +552,15 @@ export function resists(st, caster, t, w, margin) {
 
 // ── effects ────────────────────────────────────────────────────────────
 
-/** Upkeep of an ability's lasting effect (ability maintain): { cost, every, resource, caster, duration } or null. */
-const maintained = (a, w) => (w?.maintain ? { ...w.maintain, caster: a.id, duration: w.duration || 3 } : null);
-
-function rollAmount(w) {
-    const a = w.amount || (w.damage ? { n: w.damage.n, sides: w.damage.sides, add: w.damage.add } : null);
-    if (!a) return null;
-    const sides = Number(a.sides) || 6;
-    const dice = rollDice(a.n, sides);
-    return { dice, total: Math.max(0, sum(dice) + (Number(a.add) || 0)), text: Number(a.n) > 0 ? `${a.n}d${sides}${a.add ? signed(a.add) : ''}` : `${Number(a.add) || 0}` };
-}
-
 /**
- * Apply a non-damage effect of ability `w`, used by `a` on `t`. Damage is handled by the caller.
- * Returns true when it handled the effect.
+ * The non-damage part of ability `w`, used by `a` on `t`: its effects (conditions, heal… see hitConditions) do it;
+ * this only logs it. Damage is handled by the caller. Returns true when it handled it.
  */
-export function applyEffect(st, a, t, w, { revive } = {}) {
-    const fx = fxOf(w);
-    switch (fx) {
-        case 'heal': case 'fp': {
-            const r = rollAmount(w);
-            if (!r) { log(st, `${a.id} ${w.name} works on ${t.id} · no dice set on the sheet, adjust ${fx === 'heal' ? 'HP' : 'FP'} by hand`); return true; }
-            const key = fx === 'heal' ? 'hp' : 'fp';
-            const max = fx === 'heal' ? t.maxHp : t.maxFp;
-            const before = Number(t[key]) || 0;
-            t[key] = Math.min(max > 0 ? max : before + r.total, before + r.total);
-            const math = r.dice.length ? `${r.text} = ${r.dice.join(' + ')}${r.total !== sum(r.dice) ? ` → ${r.total}` : ''}` : `${r.total}`; // a flat amount has no dice to show
-            log(st, `${a.id} ${w.name} → ${t.id}: ${math} · ${fx === 'heal' ? 'HP' : 'FP'} ${before} → ${t[key]}${max > 0 ? `/${max}` : ''}`);
-            if (fx === 'heal') revive?.(t);
-            return true;
-        }
-        case 'buff': case 'debuff': {
-            const mod = Number(w.mod) || (fx === 'buff' ? 2 : -2);
-            const x = addCondition(st, t, { name: w.name, kind: fx, stat: w.stat || 'all', mod, turns: w.duration || 3, source: a.id, maintain: maintained(a, w) });
-            log(st, `${t.id} is under ${w.name}: ${signed(x.mod)} ${x.stat} for ${x.turns} turn${x.turns === 1 ? '' : 's'}${x.maintain ? ` (kept up while ${a.id} pays ${x.maintain.cost})` : ''}`);
-            return true;
-        }
-        case 'stun': {
-            stunTarget(st, t, w.duration || 1, a.id);
-            return true;
-        }
-        case 'haste': {
-            const mod = Math.max(1, Number(w.mod) || 1);
-            const x = addCondition(st, t, { name: w.name, kind: 'haste', stat: 'all', mod, turns: w.duration || 3, source: a.id, maintain: maintained(a, w) });
-            log(st, `${t.id} is under ${w.name}: +${mod} action${mod === 1 ? '' : 's'} a turn for ${x.turns} turn${x.turns === 1 ? '' : 's'}`);
-            return true;
-        }
-        case 'poison': case 'bleed': {
-            const amount = w.amount || (w.damage ? { n: w.damage.n, sides: w.damage.sides, add: w.damage.add } : { n: 0, sides: 6, add: 1 });
-            const name = fx === 'poison' ? 'poisoned' : 'bleeding';
-            const x = addCondition(st, t, { name, kind: 'dot', stat: 'all', mod: 0, turns: w.duration || 3, source: a.id, amount });
-            log(st, `${t.id} is ${name} by ${w.name}: ${amountText(x.amount)} damage at the end of each of its turns for ${x.turns} turn${x.turns === 1 ? '' : 's'}`);
-            return true;
-        }
-        case 'disarm': {
-            const lost = disarm(t);
-            log(st, lost ? `${t.id} is disarmed: drops ${lost.name} (use "ready" to pick it up)` : `${t.id} has no weapon to lose`);
-            return true;
-        }
-        case 'none':
-            // a rules condition it puts on is its effect (hitConditions logs it); else the narration decides
-            if (w.hb?.condition?.length || w.hb?.ends?.length) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
-            else log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''} · no automatic effect, the narration (or you) decides what happens`);
-            return true;
-        default:
-            return false;
-    }
+export function applyEffect(st, a, t, w) {
+    if (fxOf(w) !== 'none') return false;
+    if (w.hb && Object.keys(w.hb).length) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
+    else log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''} · no automatic effect, the narration (or you) decides what happens`);
+    return true;
 }
 
 // ── disarm / ready ─────────────────────────────────────────────────────
@@ -628,8 +573,8 @@ export function disarm(t) {
     if (!pool.length) return null;
     const w = pool.reduce((b, x) => (!b || x.skill > b.skill ? x : b), null);
     const key = base(w.name).split(/\s+/).filter(x => x.length > 2);
-    // its parries: the ones from its item (the sheet's `item`), else named after it
-    const defs = t.defenses.filter(d => (w.item && d.item ? d.item === w.item : /parry|block/i.test(d.name) && key.some(k => d.name.toLowerCase().includes(k))));
+    // its defenses: the ones from its item (the sheet's `item`), else the ones named after it ("<defense> (<weapon>)")
+    const defs = t.defenses.filter(d => (w.item && d.item ? d.item === w.item : key.some(k => d.name.toLowerCase().includes(k))));
     t.weapons = t.weapons.filter(x => x !== w);
     t.defenses = t.defenses.filter(d => !defs.includes(d));
     t.disarmed = [...(t.disarmed || []), { weapon: w, defenses: defs }];

@@ -29,6 +29,21 @@ export function economyOf(rules) {
   };
 }
 
+/**
+ * A cost `steps` actions lower (fast reload): a kind's name moves down the economy's kinds list (Core: primary →
+ * minor → free); past the last kind it is free. Costs that aren't one kind ("2 primary", "turn") are kept.
+ */
+export function lowerCost(rules, cost, steps = 0) {
+  const n = Math.max(0, Math.floor(Number(steps) || 0));
+  if (!n) return cost;
+  const m = /^\s*(?:1\s+)?([a-z][a-z0-9_-]*)\s*$/i.exec(String(cost ?? ''));
+  if (!m) return cost;
+  const kinds = economyOf(rules).kinds.map(k => lc(k.name));
+  const i = kinds.indexOf(lc(m[1]));
+  if (i < 0) return cost;
+  return kinds[i + n] || 'free';
+}
+
 /** Is a cost text one the economy reads? (kind names are checked against `names`) */
 export function costOk(v, names) {
   const s = lc(v);
@@ -89,9 +104,6 @@ const usedOf = (c) => (c.usedBy && typeof c.usedBy === 'object' ? c.usedBy : {})
 export function leftOf(rules, c) {
   const cap = capacity(rules, c);
   const u = usedOf(c);
-  // one kind (the old economy, old saves): c.used is the count
-  const names = Object.keys(cap);
-  if (names.length === 1 && Number.isFinite(Number(c.used))) u[names[0]] = Number(c.used);
   return Object.fromEntries(Object.entries(cap).map(([k, n]) => [k, n - (Number(u[k]) || 0)]));
 }
 /** "1 main, 0 move left" */

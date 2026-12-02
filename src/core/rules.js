@@ -8,16 +8,13 @@ import { normalizeTrigger, STAGES } from '../engine/triggers.js';
 const numOr = (v, d) => (v === null || v === '' || v === undefined || !Number.isFinite(Number(v)) ? d : Number(v));
 
 /**
- * The user's saved rules with only the MISSING keys filled from the defaults. Nothing the user set is changed,
- * dropped or migrated: the engine works on normalizeRules() of this, never written back.
+ * The user's saved rules with only the MISSING keys filled from the defaults. Nothing the user set is changed
+ * or dropped: the engine works on normalizeRules() of this, never written back.
  */
 export function fillRules(r) {
     const src = r && typeof r === 'object' && !Array.isArray(r) ? r : {};
     const out = { ...src };
-    for (const [k, v] of Object.entries(DEFAULT_RULES)) if (!(k in out) && k !== 'actionsComplete') out[k] = structuredClone(v);
-    // a template with no actions of its own gets the standard ones, as a whole list; one with only its own extra actions
-    // (saved before actions were rules-only) gets the standard ones in front of them (normalizeRules)
-    if (!('actions' in src)) out.actionsComplete = true;
+    for (const [k, v] of Object.entries(DEFAULT_RULES)) if (!(k in out)) out[k] = structuredClone(v);
     return out;
 }
 
@@ -77,7 +74,7 @@ function maneuverOf(a) {
     return {
         self: modsOf(a.self),
         target: modsOf(a.target),
-        contest: c ? { stat: String(c.stat || 'weapon').trim(), vs: String(c.vs || 'weapon').trim() } : null,
+        contest: c ? { stat: String(c.stat || 'weapon').trim(), vs: String(c.vs || 'weapon').trim(), unarmed: String(c.unarmed || '').trim() } : null,
         then: a.then === 'attack' ? 'attack' : '',
         count: formulaOr(a.count, '', true, ['MARGIN']),     // attacks it makes (then: attack), e.g. rapid strike 2
         each: a.each === 'weapon' ? 'weapon' : '',          // each attack with a different ready weapon (dual weapons)
@@ -202,7 +199,24 @@ function conditionOf(x) {
         until: ['down', 'dead'].includes(x.until) ? x.until : '',
         // triggers (see engine/triggers.js) whoever has it gets while it lasts
         on: list(x.on).map(t => normalizeTrigger(t)).filter(Boolean),
+        // a coating on the weapon its holder has in hand (an oil, a venom): attack fields that weapon's attacks get
+        // while it lasts, for at most `hits` hits (0 = until the condition ends)
+        weapon: weaponCoatOf(x.weapon),
     };
+}
+
+/** A condition's `weapon` (a coating): { only, hits, fields } with the attack fields cleaned, or null. */
+function weaponCoatOf(W) {
+    if (!W || typeof W !== 'object' || Array.isArray(W)) return null;
+    const { only, hits, ...rest } = W;
+    // damage parts name a type word or a damage-type effect ("damage-fire" → "fire")
+    if (Array.isArray(rest.deals)) rest.deals = rest.deals.map(d => (d && typeof d === 'object' ? { ...d, type: String(d.type || '').trim().toLowerCase().replace(/^damage-/, '') } : d));
+    const def = normalizeMacroDefs([{ name: 'weapon-coating', ...rest }])[0];
+    const fields = { ...(def?.attack || {}) };
+    // damage parts read now ({ n, sides, add, type }), as an effect's are when a fight starts
+    if (Array.isArray(fields.deals)) fields.deals = fields.deals.map(d => { const p = parseDamageText(d.dice); return p ? { n: p.n, sides: p.sides, add: p.add, type: String(d.type || p.type || '').toLowerCase() } : null; }).filter(Boolean);
+    if (!Object.keys(fields).length) return null;
+    return { only: words(only), hits: Math.max(0, Math.floor(Number(hits) || 0)), fields };
 }
 
 /** A condition's form fields (all optional): what the character is while it lasts. null when it has none. */
@@ -331,7 +345,7 @@ export function normalizeRules(r) {
     const out = { ...DEFAULT_RULES };
     out.name = String(src.name || DEFAULT_RULES.name);
     out.retreatBonus = retreatOf(src.retreatBonus);
-    for (const k of ['aimBonus', 'minDamage', 'escapeDistance', 'defaultRangedRange', 'defaultMove', 'defaultHp']) {
+    for (const k of ['aimBonus', 'minDamage', 'escapeDistance', 'defaultRangedRange', 'defaultMove', 'defaultHp', 'missingStat']) {
         out[k] = numOr(src[k], DEFAULT_RULES[k]);
     }
     out.fleeEndsFight = src.fleeEndsFight === true;
@@ -427,14 +441,12 @@ export function normalizeRules(r) {
     };
     const CB = src.castBreak && typeof src.castBreak === 'object' ? src.castBreak : {};
     out.castBreak = { stat: String(CB.stat || '').trim(), mod: formulaOr(CB.mod, '', true, ['INJURY']) };
+    // free-form actions: each key the template sets replaces the default's (core/narrativeRules.js)
+    out.narrative = structuredClone({ ...DEFAULT_RULES.narrative, ...(src.narrative && typeof src.narrative === 'object' && !Array.isArray(src.narrative) ? src.narrative : {}) });
     out.critSuccessMax = critOr(src.critSuccessMax);
     out.critFailureMin = critOr(src.critFailureMin);
-    // every action comes from the rules: `actions` is the whole list with actionsComplete, else the standard actions
-    // come first (a template saved before actions were rules-only lists only its own extra ones)
-    const ownActions = (Array.isArray(src.actions) ? src.actions : []).filter(a => a && a.id);
-    const ownIds = new Set(ownActions.map(a => String(a.id).toLowerCase().trim().replace(/\s+/g, '_')));
-    out.actionsComplete = true;
-    out.actions = [...(src.actionsComplete === true ? [] : STANDARD_ACTIONS.filter(a => !ownIds.has(a.id))), ...ownActions]
+    // every action comes from the rules: `actions` is the whole list (rules without the key get the standard actions)
+    out.actions = (Array.isArray(src.actions) ? src.actions : STANDARD_ACTIONS).filter(a => a && a.id)
         .map(a => ({
             id: String(a.id).toLowerCase().trim().replace(/\s+/g, '_'),
             // what the action menu calls it ("Weapon", "Ability"); the id is what the LLM writes

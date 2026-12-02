@@ -19,8 +19,6 @@ export function needSystem() {
     return s;
 }
 
-export const CLASSIC_ID = 'classic-3d6';
-
 /**
  * The pack for a new fight: the chat's pack from Roll Dice, with Combat's own overrides
  * (critSuccessMax / critFailureMin from the Combat rules, when set, replace the pack's critical totals:
@@ -42,11 +40,10 @@ export function packFor(rules, id = null) {
     return p;
 }
 
-/** The fight's pack. Fights saved before packs existed play as a pack with the old Classic 3d6 id when you have one, else the default. */
-export function packOf(st) {
-    if (!st.pack) st.pack = packFor(st.rules, CLASSIC_ID);
-    return st.pack;
-}
+/** The fight's pack (set when the fight starts). */
+export const packOf = (st) => st.pack;
+/** The reaction actions that are defenses: the pack's defense names (lower case) and 'none'. */
+export const defenseActions = (st) => [...(st.pack?.defense?.names || []).map(n => String(n).trim().toLowerCase()).filter(Boolean), 'none'];
 
 export const isOver = (st) => packOf(st).test === 'over';
 /** Does the pack roll custom faces, pools, kept dice or mixed kinds (Roll Dice's extended dice)? */
@@ -78,7 +75,8 @@ export const lastRollOf = (r) => (r ? { symbols: r.symbols || {}, level: r.level
 
 /** How the pack rolls, in a few words ("3d6", "a pool of d6 sized by the skill"): Roll Dice's own text when it has one. */
 export function diceLabel(p) {
-    try { const t = system()?.diceText?.(p); if (t) return t; } catch { /* older Roll Dice */ }
+    const t = system()?.diceText?.(p);
+    if (t) return t;
     return `${p.dice.count}d${p.dice.die}`;
 }
 export const passive = (st) => packOf(st).defense.model === 'passive';
@@ -145,32 +143,17 @@ export function valueText(st, v) {
 
 // ── stats ──────────────────────────────────────────────────────────────
 
-export const ROLES = ['strength', 'agility', 'mind', 'health', 'will', 'perception'];
-const ROLE_FALLBACK = {
-    strength: ['Strength', 'Str'], agility: ['Agility', 'Agi', 'Dexterity', 'Dex'], mind: ['Mind', 'Intellect', 'Int'],
-    health: ['Health', 'Body', 'Constitution', 'Con'], will: ['Will', 'Resolve'], perception: ['Perception', 'Awareness'],
-};
-
-/**
- * Names a sheet may use for each role. The pack defines its roles (any names, any number of them); a role the
- * pack leaves out falls back to common names only when the pack has no stats at all (older fights, tests).
- */
+/** Names a sheet may use for each role: the pack defines its roles (any names, any number of them). */
 export function statNames(pack) {
-    const own = pack?.stats && typeof pack.stats === 'object' ? pack.stats : null;
     const out = {};
-    if (own) {
-        for (const [r, names] of Object.entries(own)) out[r] = [...new Set((names || []).map(String))];
-        for (const r of ROLES) if (!out[r]) out[r] = [];
-        return out;
-    }
-    for (const r of ROLES) out[r] = [...ROLE_FALLBACK[r]];
+    for (const [r, names] of Object.entries(pack?.stats || {})) out[r] = [...new Set((names || []).map(String))];
     return out;
 }
 
 /** The role an attribute name stands for ('' if none). */
 export function roleOf(name, pack) {
     const n = String(name || '').toLowerCase().trim();
-    if (ROLES.includes(n) || (pack?.stats && n in pack.stats)) return n;
+    if (pack?.stats && n in pack.stats) return n;
     for (const [role, names] of Object.entries(statNames(pack))) if (names.some(x => x.toLowerCase() === n)) return role;
     return '';
 }

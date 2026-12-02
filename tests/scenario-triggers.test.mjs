@@ -1,3 +1,4 @@
+import { packFor } from '../src/engine/system.js';
 // Reactions and home-brew callbacks at every stage, condition forms, concentration, countdowns, summons, auto-hit
 // conditions and armor on damage tracks. Every behavior here comes from rule data in the test, none from the engine.
 import test from 'node:test';
@@ -18,6 +19,7 @@ import { setReview, runPlan } from '../src/engine/turns.js';
 import { GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';
 
 const D20 = normalizePack({ id: 'd20-trig', base: GENERIC_D20 });
+const CLASSIC = packFor(normalizeRules({}), 'classic-3d6');
 
 const hero = (over = {}) => ({
     key: 'npc-book-sheet:kara', sourceId: 'npc-book-sheet', name: 'Kara (you)', hp: 20, move: 6, speed: 6, ac: 12,
@@ -81,7 +83,7 @@ test('home-brew callback "defense": defend with another stat (a Will defense), n
     const rules = { hooks: [{ name: 'Will defense', at: 'defense', who: 'self', effect: { defendWith: { stat: 'Will', mod: '0' } } }] };
     const ogre = { key: 'npcbook:ogre', name: 'Ogre', hp: 30, move: 5, dr: 0, attrs: { Will: 14 }, combat: [{ group: 'Melee', name: 'Club', target: 10 }, { kind: 'damage', name: 'Club', n: 1, add: 0, type: 'cr' }, { group: 'Defenses', name: 'Dodge', target: 3 }] };
     const bob = { key: 'npcbook:bob', name: 'Bob (you)', hp: 12, move: 5, dr: 0, combat: [{ group: 'Melee', name: 'Sword', target: 14, note: 'Reach 1' }, { kind: 'damage', name: 'Sword', n: 2, add: 0, type: 'cut' }] };
-    const st = fight(rules, { a: bob, b: ogre, pack: null });
+    const st = fight(rules, { a: bob, b: ogre, pack: CLASSIC });
     forceDice(3, 3, 3, 4, 4, 4); // Bob hits with 9; Will 14 rolls 12: made
     attack(st, by(st, 'bob'), by(st, 'ogre'), weapon(by(st, 'bob'), 'Sword'), 0);
     clearForcedDice();
@@ -92,7 +94,7 @@ test('home-brew callback "defense": defend with another stat (a Will defense), n
 test('"defended" strike back, "damage" override, "condition" cancel, "declare" cancel', () => {
     // a defense that wins also strikes back
     let st = fight({ hooks: [{ name: 'Riposte', at: 'defended', who: 'self', effect: { strike: { roll: false } } }] }, {
-        pack: null,
+        pack: CLASSIC,
         a: { key: 'npcbook:bob', name: 'Bob (you)', hp: 12, move: 5, dr: 0, combat: [{ group: 'Melee', name: 'Sword', target: 14 }, { kind: 'damage', name: 'Sword', n: 1, add: 0, type: 'cut' }] },
         b: { key: 'npcbook:duelist', name: 'Duelist', hp: 12, move: 5, dr: 0, combat: [{ group: 'Melee', name: 'Rapier', target: 14 }, { kind: 'damage', name: 'Rapier', n: 0, add: 4, type: 'imp' }, { group: 'Defenses', name: 'Parry (Rapier)', target: 16 }] },
     });
@@ -260,7 +262,7 @@ test('RULES.md ritual example: a macro trigger at "cast" starts a countdown; the
     hooks.summon = (name) => (name === 'Bound spirit' ? spirit : null);
     try {
         const rules = { macros: [{ name: 'ritual', params: ['turns'], text: 'a ritual: done after {turns} rounds', on: [{ name: 'Ritual', at: 'cast', who: 'self', effect: { countdown: { text: 'the ritual is done', turns: '{TURNS}', effect: { summon: { name: 'Bound spirit' } } } } }] }] };
-        const k = hero({ macros: [{ name: 'ritual', args: ['2'], arg: '2', from: 'Call Spirit', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Call Spirit', target: 5, ability: 'ritual', attack: true, fx: 'none', aim: 'self', hits: 'auto' }, ...hero().combat] });
+        const k = hero({ macros: [{ name: 'ritual', args: ['2'], arg: '2', from: 'Call Spirit', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Call Spirit', target: 5, ability: 'ritual', attack: true, aim: 'self', hits: 'auto' }, ...hero().combat] });
         const st = fight(rules, { a: k });
         execStep(st, { actor: 'kara', action: 'cast', target: 'kara', weapon: 'Call Spirit' }, 'player');
         assert.equal(st.countdowns.length, 1, logText(st));
@@ -275,7 +277,7 @@ test('the roll math shows every modifier by name: posture, conditions, the targe
     // roll under (Classic 3d6)
     const bob = { key: 'npcbook:bob', name: 'Bob (you)', hp: 12, move: 5, dr: 0, posture: 'Lying down', combat: [{ group: 'Melee', name: 'Punch', target: 10 }, { kind: 'damage', name: 'Punch', n: 1, add: -2, type: 'cr' }] };
     const gob = { key: 'npcbook:gob', name: 'Goblin', hp: 10, move: 5, dr: 0, combat: [{ group: 'Melee', name: 'Club', target: 10 }, { kind: 'damage', name: 'Club', n: 1, add: 0, type: 'cr' }] };
-    let st = fight(rules, { a: bob, b: gob, pack: null });
+    let st = fight(rules, { a: bob, b: gob, pack: CLASSIC });
     putCondition(st, null, by(st, 'bob'), 'Blessed');
     forceDice(6, 1, 1);
     attack(st, by(st, 'bob'), by(st, 'goblin'), weapon(by(st, 'bob'), 'Punch'), 0);

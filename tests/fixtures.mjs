@@ -1,3 +1,4 @@
+import { packFor } from '../src/engine/system.js';
 import { normalizeRules } from '../src/core/rules.js';
 import { buildCombatant, assignIds } from '../src/engine/combatants.js';
 import { createCombat } from '../src/engine/state.js';
@@ -38,8 +39,8 @@ export function makeCombat(extraRules = {}) {
         { name: SPEARMAN.name, ch: SPEARMAN, side: 'enemy', controller: 'llm', pos: 1 },
         { name: ARCHER.name, ch: ARCHER, side: 'enemy', controller: 'llm', pos: 30 },
     ]);
-    const combatants = entries.map(e => buildCombatant(e.ch, e, rules));
-    return createCombat({ title: 'Goblin ambush', scene: 'Forest road', combatants, rules, first: 'player' });
+    const combatants = entries.map(e => buildCombatant(e.ch, e, rules, packFor(rules, 'classic-3d6')));
+    return createCombat({ title: 'Goblin ambush', scene: 'Forest road', combatants, rules, pack: packFor(rules, 'classic-3d6'), first: 'player' });
 }
 
 /** A caster sheet shaped like NPC Book Character Sheet output: abilities flagged with `ability`, explicit range/reach, FP cost. */
@@ -65,6 +66,6 @@ export function makeMageCombat() {
         { name: SPEARMAN.name, ch: SPEARMAN, side: 'enemy', controller: 'llm', pos: 20 },
         { name: MAGE.name.replace('Mira', 'Hexer'), ch: { ...MAGE, key: 'npcbook:hexer', name: 'Hexer' }, side: 'enemy', controller: 'llm', pos: 30 },
     ]);
-    const combatants = entries.map(e => buildCombatant(e.ch, e, rules));
-    return createCombat({ title: 'Duel', scene: 'Tower', combatants, rules, first: 'player' });
+    const combatants = entries.map(e => buildCombatant(e.ch, e, rules, packFor(rules, 'classic-3d6')));
+    return createCombat({ title: 'Duel', scene: 'Tower', combatants, rules, pack: packFor(rules, 'classic-3d6'), first: 'player' });
 }

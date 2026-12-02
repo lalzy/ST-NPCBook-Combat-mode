@@ -1,3 +1,4 @@
+import { packFor } from '../src/engine/system.js';
 import { withOldActions } from './fixtures/old-actions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,33 +15,44 @@ import { condMod, isStunned } from '../src/engine/effects.js';
 import { execStep } from '../src/engine/resolve.js';
 
 const byId = (st, id) => st.combatants.find(c => c.id === id);
-const ab = (name, extra) => ({ group: 'Abilities', kind: 'roll', name, target: 14, ability: 'spell', attack: true, ranged: true, range: 1000, reach: null, cost: 0, use: 'utility', ...extra });
+const ab = (name, extra) => ({ group: 'Abilities', kind: 'roll', name, target: 14, ability: 'spell', attack: true, ranged: true, range: 1000, reach: null, cost: 0, use: 'ranged', hits: 'direct', ...extra });
+/** What the cleric's abilities do: effects of the rules (the effects library), never built into the engine. */
+const EFFECTS = [
+    { name: 'mend', params: ['dice'], heal: '{dice}', text: 'heals {dice}' },
+    { name: 'daze', condition: 'Dazed', conditions: [{ name: 'Dazed', turns: 1, noActions: true, mods: { defense: '-2' } }] },
+    { name: 'hex', condition: 'Hexed', conditions: [{ name: 'Hexed', turns: 2, mods: { defense: '-3' } }] },
+    { name: 'bless', condition: 'Blessed', conditions: [{ name: 'Blessed', turns: 2, mods: { all: '2' } }] },
+    { name: 'iron-skin', condition: 'Iron skin', conditions: [{ name: 'Iron skin', turns: 3, mods: { dr: '3' } }] },
+    { name: 'disarm', disarm: true },
+];
+const fx = (name, from, ...args) => ({ name, args, from, row: 'ability' });
 
-/** A healer on the player side, shaped like NPC Book Character Sheet 1.2 output. */
+/** A healer on the player side, shaped like NPC Book Character Sheet output: its abilities' effects come as macros. */
 const CLERIC = {
     key: 'npcbook:cleric', name: 'Ansel', hp: 10, fp: 12, move: 5, dr: 0,
     attrs: { Str: 10, Dex: 10, Int: 13, Con: 11, Will: 13, Per: 13 },
     combat: [
-        ab('Minor Healing', { fx: 'heal', aim: 'ally', amount: { n: 1, add: 1 }, cost: 2 }),
-        ab('Bless', { fx: 'buff', aim: 'ally', stat: 'all', mod: 2, duration: 2 }),
-        ab('Daze', { fx: 'stun', aim: 'enemy', resist: 'Con', duration: 1, use: 'ranged', range: 20 }),
-        ab('Curse', { fx: 'debuff', aim: 'enemy', stat: 'defense', mod: -3, duration: 2, resist: 'Will' }),
-        ab('Snatch', { fx: 'disarm', aim: 'enemy' }),
-        ab('Iron Skin', { fx: 'buff', aim: 'self', stat: 'dr', mod: 3, duration: 3 }),
-        ab('Illusion', { fx: 'none', aim: 'any', effect: 'a phantom wall appears' }),
+        ab('Minor Healing', { aim: 'ally', cost: 2 }),
+        ab('Bless', { aim: 'ally' }),
+        ab('Daze', { aim: 'enemy', resist: 'Con', hits: 'roll', range: 20 }),
+        ab('Curse', { aim: 'enemy', resist: 'Will' }),
+        ab('Snatch', { aim: 'enemy' }),
+        ab('Iron Skin', { aim: 'self' }),
+        ab('Illusion', { aim: 'any', effect: 'a phantom wall appears' }),
         { group: 'Defense', kind: 'roll', name: 'Dodge', target: 8 },
     ],
+    macros: [fx('mend', 'Minor Healing', '1d6+1'), fx('bless', 'Bless'), fx('daze', 'Daze'), fx('hex', 'Curse'), fx('disarm', 'Snatch'), fx('iron-skin', 'Iron Skin')],
 };
 const GOBLIN = { ...SPEARMAN, attrs: { Con: 10, Will: 9 } };
 
 function makeCombat() {
-    const rules = normalizeRules(withOldActions({}));
+    const rules = normalizeRules(withOldActions({ macros: EFFECTS }));
     const entries = assignIds([
         { name: BOB.name, ch: BOB, side: 'player', controller: 'user', pos: 0 },
         { name: CLERIC.name, ch: CLERIC, side: 'player', controller: 'user', pos: 0 },
         { name: GOBLIN.name, ch: GOBLIN, side: 'enemy', controller: 'llm', pos: 1 },
     ]);
-    const st = createCombat({ title: 't', scene: '', combatants: entries.map(e => buildCombatant(e.ch, e, rules)), rules, first: 'player' });
+    const st = createCombat({ title: 't', scene: '', combatants: entries.map(e => buildCombatant(e.ch, e, rules, packFor(rules, 'classic-3d6'))), rules, pack: packFor(rules, 'classic-3d6'), first: 'player' });
     startPlayerTurn(st);
     return st;
 }
@@ -51,7 +63,7 @@ test('effect abilities are read from the sheet', () => {
     const ansel = byId(st, 'ansel');
     assert.equal(ansel.weapons.length, 7);
     const heal = ansel.weapons.find(w => w.name === 'Minor Healing');
-    assert.deepEqual([heal.fx, heal.aim, heal.use, heal.amount], ['heal', 'ally', 'utility', { n: 1, sides: 6, add: 1 }]);
+    assert.deepEqual([heal.aim, heal.use, heal.hits, heal.hb.heal], ['ally', 'ranged', 'direct', '1d6+1']);
     assert.equal(heal.damage, null);
     assert.equal(byId(st, 'goblin').attrs.Con, 10);
 });
@@ -95,7 +107,7 @@ test('stun: resisted by Con in a opposed roll, stunned loses its action, wears o
     assert.ok(st.turnLog.some(l => /goblin is stunned and loses this action/.test(l)));
     endTurn(st);
     assert.ok(!isStunned(gob));
-    assert.ok(st.transcript.at(-1).text.includes('goblin: no longer stunned'));
+    assert.ok(st.transcript.at(-1).text.includes('goblin: Dazed wears off'), st.transcript.at(-1).text);
 });
 
 test('stun resisted when the target wins the contest', () => {
@@ -118,12 +130,12 @@ test('debuff lowers defenses, buff raises attacks, self buff adds DR', () => {
     // Bob attacks at 14+2 = 16; goblin blocks 10-3 = 7
     forceDice(6, 5, 4, 3, 3, 2, 1, 1, 1);
     act(st, { actor: 'bob', action: 'attack', target: 'goblin' });
-    assert.ok(st.turnLog.some(l => /bob Broadsword \(swing\) → goblin \(\+2\): 6 \+ 5 \+ 4 = 15 vs 14 \(Broadsword \(swing\)\) \+ 2 \(Bless\) = 16/.test(l)), st.turnLog.join('\n'));
-    assert.ok(st.turnLog.some(l => /= 8 vs 10 \(Block \(Shield\)\) - 3 \(Curse\) = 7 · failure/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /bob Broadsword \(swing\) → goblin \(\+2\): 6 \+ 5 \+ 4 = 15 vs 14 \(Broadsword \(swing\)\) \+ 2 \(Blessed\) = 16/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /= 8 vs 10 \(Block \(Shield\)\) - 3 \(Hexed\) = 7 · failure/.test(l)), st.turnLog.join('\n'));
     forceDice(3, 3, 3);
     act(st, { actor: 'ansel', action: 'cast', weapon: 'Iron Skin' });
     assert.equal(condMod(byId(st, 'ansel'), 'dr'), 3);
-    assert.match(buildPrompt(st), /conditions: Bless \+2 all \(2\)/);
+    assert.match(buildPrompt(st), /conditions: Blessed[^\n]*\+2 all/);
 });
 
 test('disarm drops the best weapon and its parry; ready picks it back up', () => {
@@ -153,7 +165,7 @@ test('LLM: "heals" with an ally ability targets the ally; manual conditions', ()
     const rv = validateReview(st, parseReply('PLAN:\n- ansel heals bob with minor healing\n- ansel casts daze at goblin\nREACTIONS:\n- ansel if_attacked -> dodge', st));
     assert.deepEqual(rv.steps.map(s => [s.actor, s.action, s.target]), [['ansel', 'cast', 'bob'], ['ansel', 'cast', 'goblin']]);
     assert.ok(rv.steps.every(s => !s.flags.some(f => f.level === 'error')));
-    assert.match(buildPrompt(st), /Minor Healing \(spell, heals 1d6\+1 HP, on ally, no defense, any range, 2 FP\)/);
+    assert.match(buildPrompt(st), /Minor Healing \(spell, [^)]*on ally, no defense[^)]*2 FP\)/);
 
     addManualCondition(st, 'goblin', { name: 'Blinded', kind: 'debuff', stat: 'attack', mod: -6, turns: 2 });
     assert.equal(condMod(byId(st, 'goblin'), 'attack'), -6);

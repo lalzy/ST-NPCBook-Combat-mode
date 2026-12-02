@@ -135,8 +135,8 @@ test('Fatigue counts up: shown as what was gained, typed in the same way', async
 test('First Aid ends bleeding; a tourniquet one severed limb; cure ends what it names', () => {
     const rules = normalizeRules({ ...CORE_RULES, macros: CORE_EFFECTS });
     const medic = { ...soldier('ash'), combat: [...soldier('ash').combat,
-        { group: 'Abilities', kind: 'roll', name: 'First Aid', target: 60, ability: 'skill', attack: true, use: 'utility', fx: 'none', aim: 'ally', ranged: true, range: 1, reach: null, cost: 0, resource: 'Fatigue', hits: 'roll' },
-        { group: 'Abilities', kind: 'roll', name: 'Tourniquet', target: 0, ability: 'item', attack: true, use: 'utility', fx: 'none', aim: 'ally', ranged: true, range: 1, reach: null, cost: 0, resource: 'Fatigue', hits: 'auto' }],
+        { group: 'Abilities', kind: 'roll', name: 'First Aid', target: 60, ability: 'skill', attack: true, use: 'ranged', hits: 'direct', aim: 'ally', ranged: true, range: 1, reach: null, cost: 0, resource: 'Fatigue', hits: 'roll' },
+        { group: 'Abilities', kind: 'roll', name: 'Tourniquet', target: 0, ability: 'item', attack: true, use: 'ranged', hits: 'direct', aim: 'ally', ranged: true, range: 1, reach: null, cost: 0, resource: 'Fatigue', hits: 'auto' }],
         macros: [...soldier('ash').macros, { name: 'first-aid', args: [], from: 'First Aid', row: 'ability' }, { name: 'tourniquet', args: [], from: 'Tourniquet', row: 'ability' }] };
     const st = duel(medic, soldier('bo'), [{ name: 'cy', ch: soldier('cy'), side: 'player', controller: 'user', pos: 0 }]);
     void rules;
@@ -221,17 +221,18 @@ test('hits direct: rolled, but no Defense and no defense reactions', () => {
     assert.doesNotMatch(st.turnLog.join('\n'), /block/i);
 });
 
-test('actions come only from the rules: Weapon and Ability labels; no aim, ready, hold or retreat', async () => {
+test('actions come only from the rules: Weapon and Ability labels; Swap held (primary) and Reload; no aim, hold or retreat', async () => {
     const { allActionIds, actionLabel, effectOf } = await import('../src/engine/lookup.js');
     const r = normalizeRules(CORE_RULES);
-    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'wake', 'posture']);
+    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'wake', 'swap', 'reload', 'posture']);
+    assert.equal(actionLabel(r, 'swap'), 'Swap held');
+    assert.equal(effectOf(r, 'swap').effect, 'ready');
+    assert.equal(r.economy.costs.ready, 'primary', 'swapping what is held is a primary action');
+    assert.equal(effectOf(r, 'reload').effect, 'reload');
     assert.equal(actionLabel(r, 'attack'), 'Weapon');
     assert.equal(actionLabel(r, 'cast'), 'Ability');
-    for (const id of ['aim', 'ready', 'hold', 'retreat']) assert.equal(effectOf(r, id), null, id);
+    for (const id of ['aim', 'hold', 'retreat']) assert.equal(effectOf(r, id), null, id);
     // a rules template's own list is the whole list
-    const own = normalizeRules({ actionsComplete: true, actions: [{ id: 'strike', label: 'Strike', effect: 'attack' }] });
+    const own = normalizeRules({ actions: [{ id: 'strike', label: 'Strike', effect: 'attack' }] });
     assert.deepEqual(allActionIds(own), ['strike']);
-    // one saved before actions were rules-only (its own extras only): the standard actions come first
-    const old = normalizeRules({ actions: [{ id: 'feint', effect: 'maneuver' }] });
-    assert.deepEqual(allActionIds(old), ['attack', 'cast', 'move', 'flee', 'surrender', 'feint']);
 });

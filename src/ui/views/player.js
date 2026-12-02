@@ -1,19 +1,20 @@
 import { esc } from '../../core/text.js';
 import { options, button, icon } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
-import { opponents, allies, nearestOpponent } from '../../engine/geometry.js';
+import { opponents, allies, nearestOpponent, inReach } from '../../engine/geometry.js';
 import { helpless } from '../../engine/state.js';
 import { isStunned, conditions, conditionText, effMove } from '../../engine/effects.js';
-import { INTENTS, EFFECTS, attrRoles, MODES, SIZES, DAMAGE_TYPES, rollOptions, checkTarget, weaponText, capsOf } from '../../engine/narrative.js';
+import { attrRoles, MODES, rollOptions, checkTarget, weaponText, capsOf, narrativeOf } from '../../engine/narrative.js';
 import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
-import { actionsOf, pool, isReady, allActionIds, effectOf, actionLabel } from '../../engine/lookup.js';
+import { actionsOf, pool, isReady, isReadyFree, allActionIds, effectOf, actionLabel, pickWeapon, pickAbility, reachText } from '../../engine/lookup.js';
 import { postureChoices, postureText, costText, postureCost } from '../../engine/posture.js';
 import { formOf, shownFields, fieldLabel } from '../../engine/forms.js';
 import { economyOf, leftOf, costWords, stepCost, capacity, gate } from '../../engine/economy.js';
 import { locationsOn, locationList } from '../../engine/locations.js';
 import { scaleMax, effectiveWeapon, activeSituations } from '../../engine/abilityRules.js';
+import { pickAmmo, ammoChoice, ammoOptionText, loadedText } from '../../engine/ammo.js';
 
 export const FREEFORM = 'freeform';
 
@@ -27,13 +28,57 @@ export function normalizeForm(st, form) {
   const opp = actor ? [...opponents(st, actor), ...st.combatants.filter(c => c.side !== actor.side && helpless(c))] : [];
   const mates = actor ? [actor, ...allies(st, actor), ...st.combatants.filter(c => c.side === actor.side && c.status === 'down')] : [];
   if (!opp.some(o => o.id === f.target) && !mates.some(o => o.id === f.target)) f.target = actor ? nearestOpponent(st, actor)?.id || '' : '';
-  // Weapon (attack) lists inventory weapons, Ability (cast) abilities: a pick of the other kind is dropped
+  // the weapon field offers only what fits the action (offeredWeapons); a pick that doesn't fit is dropped, and an
+  // empty pick is made here: the one used last, else what the engine would pick, else the first. What is shown
+  // selected is always what Do it sends (no "previous used" entry).
   const eff = effectOf(st.rules, f.action)?.effect;
-  const fits = (w) => (eff === 'attack' ? !w.ability : eff === 'ability' ? !!w.ability : true);
-  if (actor && f.weapon && !actor.weapons.some(w => w.name === f.weapon && fits(w))) f.weapon = '';
+  if (actor) {
+    const list = offeredWeapons(st, actor, eff);
+    // a weapon (item) picked in the Weapon list: its attack used last with it, else its first
+    if (f.item !== undefined) {
+      const mine = list.filter(w => itemKey(w) === f.item);
+      if (mine.length && !mine.some(w => w.name === f.weapon)) f.weapon = (mine.find(w => w.name === actor.lastAttackOf?.[f.item]) || mine[0]).name;
+      delete f.item;
+    }
+    if (f.weapon && !list.some(w => w.name === f.weapon)) f.weapon = '';
+    if (!f.weapon && list.length) {
+      const tg = st.combatants.find(c => c.id === f.target);
+      const auto = eff === 'ability' ? pickAbility(st, actor, tg) : eff === 'attack' ? pickWeapon(actor, tg) : null;
+      f.weapon = (list.find(w => w.name === lastOf(actor, eff)) || list.find(w => w.name === auto?.name) || list[0]).name;
+    }
+    // Reload of a weapon that shoots an ammo type: the item to load, picked from its choices; the one it last loaded
+    // (or has in it now) is preselected
+    const rw = eff === 'reload' ? actor.weapons.find(w => w.name === f.weapon) : null;
+    if (rw?.ammo) {
+      if (!ammoChoice(rw, f.ammo)) {
+        const last = actor.lastAmmoOf?.[itemKey(rw)];
+        f.ammo = ammoChoice(rw, last)?.item || pickAmmo(actor, rw) || rw.ammo.choices[0]?.item || '';
+      } else f.ammo = ammoChoice(rw, f.ammo).item;
+    } else delete f.ammo;
+  }
   // Move's +/− (toward / away): kept between this actor's actions in a turn, back to + on its next turn
   if (f.dir !== '-' || f.dirTurn !== dirTurn(st, f.actor)) { f.dir = '+'; delete f.dirTurn; }
   return f;
+}
+
+/** A Reload list entry: "Shortbow · 0/1 loaded · Fire arrows". */
+const reloadText = (label, w) => [label, w.shots ? `${Number(w.loaded) || 0}/${w.shots} loaded` : '', w.ammo ? loadedText(w) : ''].filter(Boolean).join(' · ');
+
+/** What this actor used last for an attack / an ability ('' when nothing yet). */
+const lastOf = (actor, eff) => (eff === 'ability' ? actor.lastAbility : eff === 'attack' ? actor.lastWeapon : '') || '';
+/** The item a weapon (one of its attacks) belongs to: the Weapon list's entry. */
+export const itemKey = (w) => String(w?.item || w?.name || '');
+
+/**
+ * What the weapon field offers for an action effect. Weapon (attack): what is in hand; Ability: abilities; Swap held
+ * (ready): weapons not in hand; Reload: weapons that take shots or shoot an ammo type; anything else: all.
+ */
+export function offeredWeapons(st, actor, eff) {
+  return actor.weapons.filter(w => (eff === 'attack' ? !w.ability && isReady(st.rules, actor, w)
+    : eff === 'ability' ? !!w.ability
+      : eff === 'ready' ? !w.ability && !isReady(st.rules, actor, w)
+        : eff === 'reload' ? !w.ability && (!!w.shots || !!w.ammo)
+          : true));
 }
 
 /** The turn a Move direction belongs to: the round and the actor. */
@@ -72,19 +117,36 @@ export function playerView(st, form, ui = {}) {
     ...st.combatants.filter(c => c.side === actor.side && c.id !== actor.id && ['ok', 'down'].includes(c.status))
       .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${Math.abs(o.pos - actor.pos)} yd)` })),
   ];
-  // memory: no pick uses what this actor used last
-  const lastUsed = eff?.effect === 'ability' ? actor.lastAbility : eff?.effect === 'attack' ? actor.lastWeapon : '';
-  const weapons = [{ value: '', label: shown.has('weapon') && fm.fields.includes('weapon') ? (lastUsed ? `(previous used: ${lastUsed})` : '(previous used)') : '(none)' }, ...actor.weapons.filter(w => (eff?.effect === 'attack' ? !w.ability : eff?.effect === 'ability' ? !!w.ability : true)).map(w => ({
+  const lastUsed = f.weapon;
+  const blank = fm.fields.includes('weapon') ? [] : [{ value: '', label: '(none)' }];
+  const offered = offeredWeapons(st, actor, eff?.effect);
+  // weapons (items) with several attacks: one Weapon entry per item, and an Attack list for its attacks
+  const byItem = new Map();
+  for (const w of offered.filter(x => !x.ability)) byItem.set(itemKey(w), [...(byItem.get(itemKey(w)) || []), w]);
+  const grouped = !free && ['attack', 'ready', 'reload'].includes(eff?.effect) && [...byItem.values()].some(l => l.length > 1);
+  const picked = actor.weapons.find(w => w.name === f.weapon);
+  const pickedItem = picked && !picked.ability ? itemKey(picked) : '';
+  const attackOf = (w) => { const k = itemKey(w); const lbl = w.name.startsWith(k) ? w.name.slice(k.length).trim() : w.name; return lbl || 'Attack'; };
+  const itemChoices = [...byItem.entries()].map(([k, l]) => ({ value: k, label: eff?.effect === 'attack' ? `${k}${l.length === 1 ? ` · ${valueText(st, l[0].skill)}` : ''}${l.some(w => w.shots && !(Number(w.loaded) > 0)) ? ' · empty' : ''}` : eff?.effect === 'reload' ? reloadText(k, l[0]) : k }));
+  const attackChoices = (byItem.get(pickedItem) || []).map(w => ({ value: w.name, label: `${attackOf(w)} · ${valueText(st, w.skill)}` }));
+  const weapons = [...blank, ...offered.map(w => ({
     value: w.name,
     label: w.ability ? `✦ ${w.name} (${w.ability}) · ${w.hits === 'auto' ? 'always hits' : w.dc !== null && w.dc !== undefined ? `${w.resist} save DC ${w.dc}` : valueText(st, w.skill)}${w.cost ? ` · ${w.cost} ${pool(actor, w.resource).name}` : ''}${w.castTime > 1 ? ` · ${actor.charging?.weapon === w.name ? `casting ${actor.charging.done}/${w.castTime}` : `${w.castTime} turns to cast`}` : ''}`
-      : `${w.name} · ${valueText(st, w.skill)}${isReady(st.rules, actor, w) ? '' : ' · not in hand (ready it)'}${w.shots ? ` · ${Number(w.loaded) || 0}/${w.shots} loaded` : ''}${(w.uses || []).map(u => { const p = pool(actor, u.resource); return p.max > 0 ? ` · ${u.cost} ${p.name} (${p.cur} left)` : ''; }).join('')}`,
+      : eff?.effect === 'reload' ? reloadText(w.name, w)
+        : eff?.effect === 'ready' ? w.name
+          : `${w.name} · ${valueText(st, w.skill)}${w.shots && !(Number(w.loaded) > 0) ? ' · empty' : ''}`,
   }))];
+  // Reload with an ammo type: which carried item of it to load
+  const rw = eff?.effect === 'reload' ? actor.weapons.find(w => w.name === f.weapon) : null;
+  const ammoField = rw?.ammo ? `<label>Load with<select class="text_pole" data-form="ammo"${rw.ammo.choices.length ? '' : ' disabled'}>${rw.ammo.choices.length ? options(rw.ammo.choices.map(x => ({ value: x.item, label: ammoOptionText(actor, x) })), f.ammo) : `<option value="">(no ${esc(rw.ammo.type)} carried)</option>`}</select></label>` : '';
   // an optional field the player added can be taken off again
   const rm = (x) => (fm.fields.includes(x) ? '' : `<button type="button" class="gc-icon-btn gc-field-rm" data-act="form-rm" data-field="${x}" aria-label="Remove ${L(x)}" title="Remove">${icon('xmark')}</button>`);
   const field = {
     target: () => `<label>${L('target')}${rm('target')}<select class="text_pole" data-form="target">${options(targets, f.target)}</select></label>`,
     posture: () => `<label>${L('posture')}${rm('posture')}<select class="text_pole" data-form="posture">${options([{ value: '', label: `(now ${actor.posture?.name || '?'})` }, ...pChoices.map(x => ({ value: x.name, label: `${x.name} · ${costText(x.cost, st.rules)}` }))], f.posture || '')}</select></label>`,
-    weapon: () => `<label>${L('weapon')}${rm('weapon')}<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>`,
+    weapon: () => (grouped
+      ? `<label>${L('weapon')}${rm('weapon')}<select class="text_pole" data-form="item">${options(itemChoices, pickedItem)}</select></label>${eff?.effect === 'attack' && attackChoices.length > 1 ? `<label>Attack<select class="text_pole" data-form="weapon">${options(attackChoices, f.weapon)}</select></label>` : ''}`
+      : `<label>${L('weapon')}${rm('weapon')}<select class="text_pole" data-form="weapon">${options(weapons, f.weapon)}</select></label>`) + ammoField,
     yards: () => `<label>${L('yards')}${rm('yards')}${eff?.effect === 'move_toward' ? dirToggle(f) : ''}<input class="text_pole" type="number" min="0" max="${esc(effMove(actor))}" step="1" data-form="yards" value="${esc(f.yards)}" placeholder="Move ${esc(effMove(actor))}"></label>`,
     location: () => { const tg = st.combatants.find(c => c.id === f.target); return locationsOn(st, tg) ? `<label>${L('location')}${rm('location')}<select class="text_pole" data-form="location">${options([{ value: '', label: '(random)' }, ...locationList(st, tg).map(l => ({ value: l.name, label: `${l.name} (${l.mod >= 0 ? '+' : ''}${l.mod})` }))], f.location || '')}</select></label>` : ''; },
     power: () => { const w = actor.weapons.find(x => x.name === f.weapon); const max = w ? scaleMax(w, actor) : 0; if (!max) return ''; const e = effectiveWeapon(st, actor, w, Number(f.power) || 0); return `<label>${L('power')}${rm('power')}<input class="text_pole" type="number" min="0" max="${max}" step="1" data-form="power" value="${esc(f.power || 0)}" title="Extra energy: up to ${max}. Now costs ${e.cost}${e.castTime > 1 ? `, ${e.castTime} turns to cast` : ''}."></label>`; },
@@ -96,13 +158,23 @@ export function playerView(st, form, ui = {}) {
       <summary class="menu_button gc-btn gc-plus-btn" role="button" title="Add an option to this action" aria-label="Add an option">${icon('plus')}</summary>
       <div class="gc-plus-menu">${more.map(x => `<button type="button" class="menu_button gc-btn gc-btn-small" data-act="form-add" data-field="${x}">${icon('plus')} ${L(x)}</button>`).join('')}</div>
     </details>` : '';
+  // out of range: warned before Do it (doing it anyway spends the action and fails)
+  const rangeWarn = (() => {
+    if (free || !['attack', 'ability'].includes(eff?.effect)) return '';
+    const w = actor.weapons.find(x => x.name === (f.weapon || lastUsed));
+    const t = st.combatants.find(c => c.id === f.target);
+    if (!w || !t || t === actor || inReach(actor, w, t)) return '';
+    return `${w.name} can't reach ${t.id}: ${reachText(actor, w, t)}. Doing it anyway spends the action and fails.`;
+  })();
   const doBtn = !g ? '' : g.need
     ? button('do', `${icon('hand-pointer')} ${esc(g.need)}`, { cls: 'gc-do', disabled: true })
     : !g.enough && !g.ok
       ? button('do', `${icon('ban')} ${esc(g.spentLabel)}`, { cls: 'gc-do gc-do-spent', disabled: true, title: `${actor.id} has ${g.why}. Tick "Override resource" to do it anyway.` })
       : !g.enough
         ? button('do', `${icon('triangle-exclamation')} Do it anyway`, { cls: 'gc-do gc-do-over', title: `Over the rules: ${actor.id} has ${g.why}.` })
-        : button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary gc-do' });
+        : rangeWarn
+          ? button('do', `${icon('triangle-exclamation')} Do it (out of range)`, { cls: 'gc-do gc-do-over', title: rangeWarn })
+          : button('do', `${icon('bolt')} Do it`, { cls: 'gc-primary gc-do' });
 
   return `
     <h3>Your turn ${mine.length > 1 ? '' : `· ${esc(actor.id)}`}</h3>
@@ -115,6 +187,7 @@ export function playerView(st, form, ui = {}) {
       ${cost ? `<span class="gc-muted gc-small gc-cost">Costs ${esc(cost)}</span>` : ''}
       ${doBtn}`}
     </div>
+    ${rangeWarn ? `<p class="gc-warn-text gc-small gc-range-warn">${icon('triangle-exclamation')} ${esc(rangeWarn)}</p>` : ''}
     ${g && !g.enough ? overrideBox(actor, g) : ''}
     ${free ? freeformView(st, f, actor, ui) : ''}
     ${actor.posture ? `<p class="gc-muted gc-small">${esc(actor.id)} is ${esc(postureText(actor))}.</p>` : ''}
@@ -183,7 +256,35 @@ function resourceBar(st, actor) {
     return `<span class="gc-res${out ? ' gc-res-spent' : ''}" title="${esc(`${n} of ${cap[k]} ${k} left this turn`)}">${icon(out ? 'circle-xmark' : 'circle-check')} <b>${esc(k)}</b> ${n}/${esc(cap[k])}${out ? ' · spent' : ''}</span>`;
   }).join('');
   const over = actor.overrideUse ? `<span class="gc-res gc-res-over">${icon('triangle-exclamation')} override on</span>` : '';
-  return `<div class="gc-resbar" aria-label="${esc(`${actor.id}'s actions this turn`)}"><span class="gc-muted gc-small">${legacy ? 'Actions' : 'Left this turn'}</span>${pills}${over}</div>`;
+  return `${inHandBar(st, actor)}<div class="gc-resbar" aria-label="${esc(`${actor.id}'s actions this turn`)}"><span class="gc-muted gc-small">${legacy ? 'Actions' : 'Left this turn'}</span>${pills}${over}</div>`;
+}
+
+/**
+ * What the actor holds that has a state worth watching: shots loaded, ammo and charges left. One chip per weapon in
+ * hand, shown above the "Left this turn" bar (and nowhere in the weapon list).
+ */
+export function inHandBar(st, actor) {
+  const weapons = actor.weapons.filter(w => !w.ability && !isReadyFree(st.rules, w) && isReady(st.rules, actor, w));
+  const chips = [];
+  const seen = new Set();
+  for (const w of weapons) {
+    const parts = [];
+    if (w.shots) { const n = Number(w.loaded) || 0; parts.push({ text: n > 0 ? `${n}/${w.shots} loaded` : `empty · reload`, out: !(n > 0) }); }
+    if (w.ammo && !w.ammo.item) parts.push({ text: `no ${w.ammo.type} loaded`, out: true });
+    for (const u of w.uses || []) {
+      const p = pool(actor, u.resource);
+      if (!(p.max > 0) || seen.has(`${w.item || w.name}|${p.name}`)) continue;
+      seen.add(`${w.item || w.name}|${p.name}`);
+      parts.push({ text: `${p.cur} ${p.name}`, out: p.cur < (Number(u.cost) || 1) });
+    }
+    if (!parts.length) continue;
+    const label = w.item && w.item !== w.name ? w.item : w.name;
+    if (chips.some(c => c.label === label)) continue;
+    chips.push({ label, parts });
+  }
+  if (!chips.length) return '';
+  const chip = (c) => `<span class="gc-res gc-held${c.parts.some(x => x.out) ? ' gc-res-spent' : ''}" title="${esc(`${c.label}: ${c.parts.map(x => x.text).join(', ')}`)}">${icon('hand')} <b>${esc(c.label)}</b> ${c.parts.map(x => esc(x.text)).join(' · ')}</span>`;
+  return `<div class="gc-resbar gc-heldbar" aria-label="${esc(`what ${actor.id} holds`)}"><span class="gc-muted gc-small">In hand</span>${chips.map(chip).join('')}</div>`;
 }
 
 /** "Override resource": the player may go over the rules' economy, for this turn only. */
@@ -246,6 +347,7 @@ function freeformView(st, f, actor, ui) {
   const total = checkTarget(ck);
   const pack = packOf(st);
   const { situation: SITUATION_LIMIT, judge: LLM_MOD_LIMIT } = capsOf(ck);
+  const N = narrativeOf(st);
   const rolls = rollOptions(actor, st).map(o => ({ value: o.name, label: `${o.name} ${valueText(st, o.value)}${o.kind === 'skill' ? '' : ' (attribute)'}` }));
   if (ck.roll && !rolls.some(r => r.value === ck.roll.name)) rolls.unshift({ value: ck.roll.name, label: `${ck.roll.name} ${valueText(st, ck.roll.value)}` });
   const rollLine = pack.test === 'under'
@@ -266,19 +368,19 @@ function freeformView(st, f, actor, ui) {
       <div class="gc-ff-head"><b>The check</b> <span class="gc-muted gc-small">· change anything, then roll</span></div>
       <div class="gc-form">
         <label>Resolve as<select class="text_pole" data-chk="mode">${options(Object.entries(MODES).map(([id, label]) => ({ value: id, label })), ck.mode)}</select></label>
-        ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>Trying to<select class="text_pole" data-chk="intent">${options(Object.entries(INTENTS).filter(([id]) => id !== 'improvised').map(([id, x]) => ({ value: id, label: x.label })), ck.intent)}</select></label>` : ''}
+        ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>Trying to<select class="text_pole" data-chk="intent">${options(N.intents.filter(x => x.mode !== 'attack').map(x => ({ value: x.id, label: x.label })), ck.intent)}</select></label>` : ''}
         ${ck.mode !== 'narrative' ? `<label>${esc(actor.id)} rolls<select class="text_pole" data-chk="roll">${options(rolls, ck.roll?.name)}</select></label>` : ''}
         ${ck.mode === 'contest' ? `<label>${t ? `${esc(t.id)} resists with` : 'Resisted by'}<select class="text_pole" data-chk="resist">${options([{ value: '', label: 'nothing (no resistance roll)' }, ...attrRoles(pack).map(a => ({ value: a, label: attrName(t || actor, a, pack) }))], ck.resist?.role || '')}</select></label>` : ''}
-        ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>If it works<select class="text_pole" data-chk="effect">${options(Object.entries(EFFECTS).filter(([id]) => id !== 'damage').map(([id, label]) => ({ value: id, label })), ck.effect)}</select></label>` : ''}
+        ${ck.mode === 'contest' || ck.mode === 'check' ? `<label>If it works<select class="text_pole" data-chk="effect">${options(Object.entries(N.effects).filter(([id]) => id !== 'damage').map(([id, x]) => ({ value: id, label: x.text })), ck.effect)}</select></label>` : ''}
       </div>
       ${ck.mode === 'attack' && ck.weapon ? `
         <div class="gc-form">
           <label>Object<input class="text_pole" type="text" data-chk="object" value="${esc(ck.weapon.object)}"></label>
           <label>Used<select class="text_pole" data-chk="thrown">${options([{ value: 'yes', label: 'thrown' }, { value: 'no', label: 'swung / hand-held' }], ck.weapon.ranged ? 'yes' : 'no')}</select></label>
-          <label>Size<select class="text_pole" data-chk="size">${options(Object.entries(SIZES).map(([id, x]) => ({ value: id, label: x.label })), ck.weapon.size)}</select></label>
-          <label>Damage<span class="gc-row"><input class="text_pole gc-yd" type="number" min="1" max="3" data-chk="dn" value="${esc(ck.weapon.damage.n)}" aria-label="Dice">d<input class="text_pole gc-yd" type="number" min="-4" max="4" data-chk="dadd" value="${esc(ck.weapon.damage.add)}" aria-label="Plus"><select class="text_pole" data-chk="dtype" aria-label="Damage type">${options(Object.keys(DAMAGE_TYPES), ck.weapon.type)}</select></span></label>
+          <label>Size<select class="text_pole" data-chk="size">${options(Object.entries(N.improvised.sizes).map(([id, x]) => ({ value: id, label: x.label })), ck.weapon.size)}</select></label>
+          <label>Damage<span class="gc-row"><input class="text_pole gc-yd" type="number" min="1" max="${N.improvised.maxDice}" data-chk="dn" value="${esc(ck.weapon.damage.n)}" aria-label="Dice">d<input class="text_pole gc-yd" type="number" min="${N.improvised.addMin}" max="${N.improvised.addMax}" data-chk="dadd" value="${esc(ck.weapon.damage.add)}" aria-label="Plus"><select class="text_pole" data-chk="dtype" aria-label="Damage type">${options(Object.keys(N.improvised.types), ck.weapon.type)}</select></span></label>
         </div>
-        <div class="gc-muted gc-small">${esc(weaponText(ck.weapon))} · damage from size and ${esc(actor.id)}'s ${esc(attrName(actor, 'strength', pack))}, at most 3 dice ±4</div>` : ''}
+        <div class="gc-muted gc-small">${esc(weaponText(ck.weapon))} · damage from size and ${esc(actor.id)}'s ${esc(attrName(actor, N.improvised.strength, pack))}, at most ${N.improvised.maxDice} dice, ${N.improvised.addMin} to +${N.improvised.addMax}</div>` : ''}
       ${ck.mode === 'narrative' ? '' : `<div class="gc-sub">Situation <span class="gc-muted gc-small">· common-sense modifiers, capped at ±${SITUATION_LIMIT} in total${sitSum !== Math.max(-SITUATION_LIMIT, Math.min(SITUATION_LIMIT, sitSum)) ? ` (now ${sitSum > 0 ? '+' : ''}${sitSum}, so capped)` : ''}</span></div>
         ${ck.mods.map((m, i) => (m.free ? '' : modRow(m, i))).join('') || '<div class="gc-muted gc-small">Nothing in the situation helps or hurts.</div>'}
         ${extra.filter(m => !m.user).map(m => modRow(m, ck.mods.indexOf(m))).join('')}

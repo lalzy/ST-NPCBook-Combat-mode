@@ -138,15 +138,6 @@ test('mods: always-on modifiers ({{tough 2}}: +2 DR, +1 defense)', () => {
     assert.equal(by(st2, 'yeti').hp, 26); // 6 − DR 2
 });
 
-test('definitions sent with the character (sheet rules macroDefs); the Combat pack wins on the same name', () => {
-    const defs = [{ name: 'haste', actionsTimes: '3' }, { name: 'frostborn', immune: ['cold'] }];
-    let st = fight(yeti(['{{haste}}', '{{frostborn}}'], { macroDefs: defs }), {});
-    assert.equal(actionsOf(by(st, 'yeti')), 3);
-    assert.deepEqual(by(st, 'yeti').homebrew.immune, ['cold']);
-    st = fight(yeti(['{{haste}}'], { macroDefs: defs }));
-    assert.equal(actionsOf(by(st, 'yeti')), 2);
-});
-
 test('{{extra-turn}} does nothing without a definition; a rules macro of that name gives it meaning', () => {
     assert.equal(actionsOf(by(fight(yeti(['{{extra-turn:2}}']), {}), 'yeti')), 1);
     assert.equal(actionsOf(by(fight(yeti(['{{extra-turn:2}}'])), 'yeti')), 3);

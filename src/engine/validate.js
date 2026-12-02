@@ -3,8 +3,8 @@
  * Adds `flags` to each step / reaction: [{ level: 'error'|'warn', msg, fix?: { field, value, label } }].
  * Errors block "Run plan"; warnings don't. Movement is simulated so reach checks see earlier moves.
  */
-import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
-import { packOf } from './system.js';
+import { TRIGGER_IDS } from '../core/constants.js';
+import { packOf, defenseActions } from './system.js';
 import { dist, nearestOpponent, moveToward, moveAway, inReach, clampYards } from './geometry.js';
 import { effectOf, findWeapon, pickWeapon, pickAbility, findDefense, canAfford, costsOf, shortOf, pool } from './lookup.js';
 import { stepCost, readCost, pay, leftText, noneLeftText, resetUse } from './economy.js';
@@ -70,7 +70,7 @@ export function validateReview(st, review) {
       if (!tt) { s.flags.push({ level: 'error', msg: `${ab.name} can't be used on ${s.target || 'anyone here'}` }); continue; }
       if (!s.weapon) { s.weapon = ab.name; s.flags.push({ level: 'warn', msg: `Ability assumed: ${ab.name}` }); }
       if (!s.target && tt !== a) { s.target = tt.id; s.flags.push({ level: 'warn', msg: `Target assumed: ${tt.id}` }); }
-      if (tt !== a && !inReach(a, ab, tt)) s.flags.push({ level: 'warn', msg: `Out of reach when this runs (${dist(a, tt)} yd), so it will be skipped` });
+      if (tt !== a && !inReach(a, ab, tt)) s.flags.push({ level: 'warn', msg: `Out of range when this runs (${dist(a, tt)} yd): it will fail, and the action is still spent` });
       if (tt !== a && phaseBlock(a, tt, ab) && (fxOf(ab) === 'damage' || tt.side !== a.side)) s.flags.push({ level: 'warn', msg: `${phaseBlock(a, tt, ab)}: ${ab.name} can't reach it, so this step will be skipped` });
       if (!canAfford(a, ab)) s.flags.push({ level: 'warn', msg: short(a, ab) });
       else spend(a, ab);
@@ -97,7 +97,7 @@ export function validateReview(st, review) {
       const w = named || pickWeapon(a, t);
       if (!w) { s.flags.push({ level: 'error', msg: `${a.id} has no weapons on its sheet` }); continue; }
       if (!s.weapon) { s.weapon = w.name; s.flags.push({ level: 'warn', msg: `Weapon assumed: ${w.name}` }); }
-      if (!inReach(a, w, t)) s.flags.push({ level: 'warn', msg: `Out of reach when this runs (${dist(a, t)} yd), so it will be skipped` });
+      if (!inReach(a, w, t)) s.flags.push({ level: 'warn', msg: `Out of range when this runs (${dist(a, t)} yd): it will fail, and the action is still spent` });
       const ph = phaseBlock(a, t, w);
       if (ph) s.flags.push({ level: 'warn', msg: `${ph}: ${w.name} can't reach it, so this step will be skipped` });
       if (!canAfford(a, w)) s.flags.push({ level: 'warn', msg: short(a, w) });
@@ -124,9 +124,9 @@ export function validateReview(st, review) {
     if (!TRIGGER_IDS.includes(r.trigger)) { r.flags.push({ level: 'error', msg: `Unknown trigger "${r.trigger}"` }); continue; }
     if (r.trigger === 'if_hp_below' && !Number.isFinite(Number(r.value))) { r.flags.push({ level: 'error', msg: 'HP threshold missing' }); continue; }
     if (r.target && !get(r.target)) { r.flags.push({ level: 'error', msg: `No combatant "${r.target}"` }); continue; }
-    if (DEFENSES.includes(r.action) && r.action !== 'none' && packOf(st).defense.model === 'passive') {
+    if (defenseActions(st).includes(r.action) && r.action !== 'none' && packOf(st).defense.model === 'passive') {
       r.flags.push({ level: 'warn', msg: `This game system has no defense rolls (attacks must reach ${packOf(st).defense.passiveName}), so "${r.action}" does nothing` });
-    } else if (DEFENSES.includes(r.action)) {
+    } else if (defenseActions(st).includes(r.action)) {
       if (r.trigger !== 'if_attacked') r.flags.push({ level: 'warn', msg: 'Defenses only apply to "if attacked"' });
       else if (r.action !== 'none' && !findDefense(a, r.action, r.arg)) r.flags.push({ level: 'warn', msg: `${a.id} has no ${r.action} on its sheet, so its best defense is used` });
     } else if (!effectOf(st.rules, r.action)) {

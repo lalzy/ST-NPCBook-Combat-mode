@@ -1,3 +1,5 @@
+import { withOldActions } from './fixtures/old-actions.mjs';
+import { STANDARD_ACTIONS } from '../src/core/constants.js';
 // The action economy, all from config: defenses a turn, weapons in hand, attacks per weapon, reloading,
 // cast time and concentration, shock, action modes (maneuvers), abilities that always hit and mixed damage dice.
 import test from 'node:test';
@@ -114,13 +116,18 @@ test('attacks per weapon: one hand never attacks twice in a turn', () => {
 });
 
 test('weapons in hand: start with the best, ready the other (an action), parry only with what is held', () => {
-    const st = fight({ rules: { held: { weapons: 1, free: ['punch'] } } });
+    const st = fight({ rules: withOldActions({ held: { weapons: 1, free: ['punch'] } }) });
     const k = byId(st, 'kara'); const b = byId(st, 'brute');
     assert.deepEqual(k.held, ['Sword Attack']);
     assert.deepEqual(b.held, ['Axe Attack']);
+    // a weapon not in hand can't attack: readying it is the rules' own action
     const l = swing(st, 'Dagger Attack');
-    assert.ok(l.some(x => /kara readies Dagger Attack \(puts away Sword Attack\) instead of attacking/.test(x)), l.join('\n'));
+    assert.ok(l.some(x => /kara Dagger Attack: not in hand \(use Ready first\) · step skipped/.test(x)), l.join('\n'));
     assert.ok(!l.some(x => /→ brute/.test(x)));
+    st.turnLog = [];
+    playerAction(st, { actor: 'kara', action: 'ready', weapon: 'Dagger Attack' });
+    assert.ok(st.turnLog.some(x => /kara readies Dagger Attack \(puts away Sword Attack\)/.test(x)), st.turnLog.join('\n'));
+    assert.deepEqual(k.held, ['Dagger Attack']);
     // the brute can't parry with the knife it isn't holding
     assert.ok(!usableDefenses(st, b, k.weapons[0]).some(d => d.name === 'Parry (Knife)'));
     assert.ok(usableDefenses(st, b, k.weapons[0]).some(d => d.name === 'Parry (Axe)'));
@@ -134,13 +141,19 @@ test('reload: shots run out, reloading takes its turns', () => {
         { group: 'Damage', kind: 'damage', name: 'Crossbow Damage', n: 1, sides: 6, add: 4, type: 'imp' },
         { group: 'Defense', name: 'Dodge', target: 9 },
     ] });
-    const st = fight({ a, dist: 10 });
+    const st = fight({ a, dist: 10, rules: withOldActions({}) });
+    const reload = () => { st.turnLog = []; playerAction(st, { actor: 'kara', action: 'reload', weapon: 'Crossbow Attack' }); return st.turnLog; };
     hit(); fail(); forceDice(1);
     const first = swing(st, 'Crossbow Attack');
     clearForcedDice();
     assert.ok(first.some(l => /Crossbow Attack is empty \(reload: 2 turns\)/.test(l)), first.join('\n'));
-    assert.ok(swing(st, 'Crossbow Attack').some(l => /reloads Crossbow Attack \(1\/2 turns\)/.test(l)));
-    assert.ok(swing(st, 'Crossbow Attack').some(l => /reloads Crossbow Attack \(1 shot\)/.test(l)));
+    // empty: it can't shoot (no ammo spent, nothing rolled) until it is reloaded
+    const dry = swing(st, 'Crossbow Attack');
+    assert.ok(dry.some(l => /kara Crossbow Attack: empty \(Reload it first\) · step skipped/.test(l)), dry.join('\n'));
+    assert.ok(!dry.some(l => /→ brute/.test(l)));
+    assert.ok(reload().some(l => /reloads Crossbow Attack \(1\/2 turns\)/.test(l)));
+    assert.ok(reload().some(l => /reloads Crossbow Attack \(1 shot\)/.test(l)));
+    assert.ok(reload().some(l => /already loaded/.test(l)), 'a loaded weapon is not reloaded');
     hit(); fail(); forceDice(1);
     assert.ok(swing(st, 'Crossbow Attack').some(l => /Crossbow Attack → brute/.test(l)));
     clearForcedDice();
@@ -148,9 +161,9 @@ test('reload: shots run out, reloading takes its turns', () => {
 
 const mage = (over = {}) => hero({
     combat: [
-        { group: 'Abilities', name: 'Fireball', target: 15, ability: 'spell', use: 'ranged', fx: 'damage', range: 25, cost: 0, castTime: 2 },
+        { group: 'Abilities', name: 'Fireball', target: 15, ability: 'spell', use: 'ranged', range: 25, cost: 0, castTime: 2 },
         { group: 'Damage', kind: 'damage', name: 'Fireball Damage', n: 3, sides: 6, add: 0, type: 'burn', ability: 'spell' },
-        { group: 'Abilities', name: 'Missile', target: 12, ability: 'spell', use: 'ranged', fx: 'damage', range: 25, cost: 0, hits: 'auto' },
+        { group: 'Abilities', name: 'Missile', target: 12, ability: 'spell', use: 'ranged', range: 25, cost: 0, hits: 'auto' },
         { group: 'Damage', kind: 'damage', name: 'Missile Damage', n: 1, sides: 4, add: 1, type: 'force', ability: 'spell', more: [{ n: 1, sides: 6 }] },
         { group: 'Defense', name: 'Dodge', target: 9 },
     ],
@@ -209,6 +222,7 @@ test('shock: injury gives a penalty to attack and defense until the end of its n
 });
 
 const MODES = { actions: [
+    ...STANDARD_ACTIONS,
     { id: 'all_out_attack', effect: 'maneuver', aliases: ['all-out attack'], self: { attack: 4, uses: 1, noDefense: true }, then: 'attack' },
     { id: 'all_out_defense', effect: 'maneuver', self: { defense: 2 } },
     { id: 'feint', effect: 'maneuver', contest: { stat: 'weapon', vs: 'defense' }, target: { defense: '-{MARGIN}', uses: 1 } },

@@ -98,7 +98,8 @@ test('d20: the LLM prompt shows AC and offers no defense reactions', () => {
     assert.match(p, /goblin \(Goblin\) · YOURS · ok · HP 9\/9 · Move 6 · AC 14/);
     assert.match(p, /\[Defenses\] none: attacks are rolled against the target's AC/);
     const rv = validateReview(st, parseReply('NARRATION: x\nREACTIONS:\n- goblin if_attacked -> dodge', st));
-    assert.ok(rv.reactions[0].flags.some(f => /no defense rolls/.test(f.msg)));
+    // the d20 pack names no defenses, so "dodge" is not a defense of this game: an unknown action
+    assert.ok(rv.reactions[0].flags.some(f => f.level === 'error' && /Unknown action "dodge"/.test(f.msg)));
 });
 
 test('d20: free-form contest rolls d20 + modifiers against the normal DC, resisted with a stat modifier', () => {

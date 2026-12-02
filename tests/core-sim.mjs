@@ -13,12 +13,13 @@ export const soldier = (name, { ac = 10, shield = false, skill = 50 } = {}) => (
     rollables: [{ group: 'Skills & spells', name: 'Athletics', target: 40 }, { group: 'Skills & spells', name: 'Sword', target: skill }],
     combat: [
         { group: 'Attack', kind: 'roll', name: 'Sword Attack', target: skill, item: 'Sword', use: 'melee', reach: 1 },
-        { group: 'Damage', kind: 'damage', name: 'Sword Damage', n: 1, sides: 6, add: 2, type: '', mult: 1, item: 'Sword' },
+        { group: 'Damage', kind: 'damage', name: 'Sword Damage', n: 1, sides: 6, add: 2, type: 'cut', mult: 1, item: 'Sword' },
         { group: 'Skills & spells', kind: 'roll', name: 'Athletics', target: 40 },
     ],
     macros: [...(shield ? [{ name: 'block', args: [], from: 'Shield', row: 'item' }] : []),
         { name: 'parry', args: [], from: 'Trained fighter', row: 'trait' }, { name: 'dodge', args: [], from: 'Nimble', row: 'trait' }],
-    held: { primary: 'Sword', off: '' }, holdable: [{ name: 'Sword', hands: 1 }], // a shield is never held (only weapons are)
+    // a shield blocks only while it is held (in the off-hand)
+    held: { primary: 'Sword', off: shield ? 'Shield' : '' }, holdable: [{ name: 'Sword', hands: 1 }, ...(shield ? [{ name: 'Shield', hands: 1 }] : [])],
 });
 
 export function fight(a, b, { log = false } = {}) {

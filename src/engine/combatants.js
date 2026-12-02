@@ -1,17 +1,16 @@
 import { norm, firstNumber } from '../core/text.js';
-import { ROLES, statNames } from './system.js';
+import { statNames } from './system.js';
 import { startHeld, weaponKey } from './lookup.js';
-import { combatantMacros, attackFieldsFor, isRow, macroArgs } from './homebrew.js';
+import { combatantMacros, attackFieldsFor, isRow, macroArgs, typeKeywordMap, macroEffects, macroTable } from './homebrew.js';
+import { loadAmmo } from './ammo.js';
 import { formulaVars, evalFormula } from '../core/formula.js';
 import { startPosture } from './posture.js';
 import { startInHand } from './held.js';
 
-const RANGED_RX = /\b(bows?|crossbows?|slings?|guns?|pistols?|rifles?|muskets?|blasters?|thrown|throwing|javelins?|darts?|ranged|spit)\b/i;
-const DEFAULT_DEFENSES = ['dodge', 'parry', 'block'];
 const escRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Matches the defense names of the pack (active defenses); nothing when the pack has none. */
 const defenseRx = (pack) => {
-    const names = pack?.defense ? pack.defense.names : DEFAULT_DEFENSES;
+    const names = pack?.defense?.names || [];
     return names.length ? new RegExp(`\\b(${names.map(escRx).join('|')})\\b`, 'i') : /(?!)/;
 };
 const WEAPON_GROUP_RX = /\b(attack|melee|ranged|weapon)/i;
@@ -114,7 +113,7 @@ const num = (v) => (v === null || v === undefined || v === '' ? null : (Number.i
 function attackOption(r, dmg, rules) {
     // what the sheet's notes say (reach, range, RoF…); never its name: a name never does anything
     const text = `${r.group || ''} ${r.note || ''}`;
-    const ranged = typeof r.ranged === 'boolean' ? r.ranged : r.ability && ['ranged', 'melee'].includes(r.use) ? r.use === 'ranged' : (RANGED_RX.test(text) || parseRange(text) !== null);
+    const ranged = typeof r.ranged === 'boolean' ? r.ranged : r.ability && ['ranged', 'melee'].includes(r.use) ? r.use === 'ranged' : (/\branged\b/i.test(text) || parseRange(text) !== null);
     const w = {
         name: String(r.name),
         skill: Number(r.target),
@@ -138,6 +137,19 @@ function attackOption(r, dmg, rules) {
     if (r.poolVars && typeof r.poolVars === 'object') w.poolVars = { ...r.poolVars };
     // an item attack set to always hit (no roll, no defense), or to hit direct (rolled, but no defense)
     if (!r.ability && ['auto', 'direct'].includes(r.hits)) w.hits = r.hits;
+    // ammo of a type (the sheet's Consumes set to an ammo type): what it is loaded with now, and what it can load
+    const typed = !r.ability && Array.isArray(r.ammo) ? r.ammo.find(a => a && String(a.type || '').trim()) : null;
+    if (typed) {
+        w.ammo = {
+            type: String(typed.type).trim(), per: Math.max(0, Number(typed.per ?? 1) || 0), item: String(typed.item || '').trim(),
+            choices: (Array.isArray(typed.choices) ? typed.choices : []).filter(x => x && String(x.item || '').trim()).map(x => ({
+                item: String(x.item).trim(), mod: Number(x.mod) || 0, dmg: Number(x.dmg) || 0, ...(Array.isArray(x.macros) && x.macros.length ? { macros: x.macros } : {}) })),
+        };
+        // the sheet's numbers already hold the loaded one's modifiers
+        const cur = w.ammo.choices.find(x => norm(x.item) === norm(w.ammo.item));
+        w.ammo.applied = cur ? { mod: cur.mod, dmg: cur.dmg } : { mod: 0, dmg: 0 };
+        w.ammo.start = w.ammo.item;
+    }
     // what one item attack uses up: its ammo (an inventory item, e.g. arrows) and resource pools (Consumes blocks)
     if (!r.ability) {
         const uses = [
@@ -167,14 +179,11 @@ function attackOption(r, dmg, rules) {
         w.castTime = Math.max(0, Math.floor(Number(r.castTime) || 0));
         w.hits = ['auto', 'direct'].includes(r.hits) ? r.hits : 'roll';
         w.cost = Math.max(0, Number(r.cost) || 0);
-        // what it does; when the source leaves it out: ranged/melee damage
-        w.use = ['ranged', 'melee', 'utility'].includes(r.use) ? r.use : (ranged ? 'ranged' : 'melee');
-        w.fx = ['damage', 'heal', 'fp', 'buff', 'debuff', 'stun', 'disarm', 'haste', 'poison', 'bleed', 'none'].includes(r.fx) ? r.fx : 'damage';
-        w.aim = ['enemy', 'ally', 'self', 'any'].includes(r.aim) ? r.aim : (['heal', 'fp', 'buff', 'haste'].includes(w.fx) ? 'ally' : 'enemy');
+        // how it reaches (when the source leaves it out: from its range) and who it is aimed at; what it does comes from
+        // its effects only (damage effects, conditions, heal…)
+        w.use = ['ranged', 'melee'].includes(r.use) ? r.use : (ranged ? 'ranged' : 'melee');
+        w.aim = ['enemy', 'ally', 'self', 'any'].includes(r.aim) ? r.aim : 'enemy';
         w.resist = String(r.resist || '');
-        if (['buff', 'debuff', 'haste'].includes(w.fx)) { w.stat = String(r.stat || 'all'); w.mod = Number(r.mod) || 0; }
-        if (['buff', 'debuff', 'stun', 'haste', 'poison', 'bleed'].includes(w.fx)) w.duration = Math.max(1, Number(r.duration) || (w.fx === 'stun' ? 1 : 3));
-        if (r.amount && Number.isFinite(Number(r.amount.n))) w.amount = { n: Number(r.amount.n), sides: Number(r.amount.sides) || 6, add: Number(r.amount.add) || 0 };
         w.resource = String(r.resource || '');
         // a DC: the target saves with `resist` against it, and the user of the ability doesn't roll
         w.dc = r.dc === null || r.dc === undefined || r.dc === '' || !Number.isFinite(Number(r.dc)) ? null : Number(r.dc);
@@ -191,7 +200,7 @@ export function readSheet(ch, rules, pack = null) {
     const rollables = Array.isArray(ch.rollables) ? ch.rollables : [];
     const damages = combat.filter(r => r && r.kind === 'damage');
     const checks = combat.filter(r => r && r.kind !== 'damage' && Number.isFinite(Number(r.target)));
-    // the sheet says which defense it is (def: parry / block / dodge); other sources: by the pack's defense names
+    // the sheet says which defense it is (def: the sheet rules' defense key); other sources: by the pack's defense names
     const isDef = (r) => !!String(r.def ?? '').trim() || DEF_RX.test(`${r.name} ${r.group || ''}`);
 
     // the item a defense comes from (a parry with a sword, a shield's block): counting hands, it must be in hand
@@ -209,7 +218,7 @@ export function readSheet(ch, rules, pack = null) {
     for (const r of checks.filter(r => !isDef(r))) {
         if (r.ability) {
             if (r.attack === false) continue; // utility ability: a plain roll (kept in skills)
-            weapons.push(attackOption(r, !r.fx || r.fx === 'damage' ? linkDamage(r, abilityDamages) : null, rules));
+            weapons.push(attackOption(r, linkDamage(r, abilityDamages), rules));
             continue;
         }
         const dmg = linkDamage(r, weaponDamages);
@@ -233,6 +242,21 @@ export function readSheet(ch, rules, pack = null) {
  * The NPC Book id of a Roll Dice character. Roll Dice prefixes each key with its source ("<source id>:<key>"),
  * and the character-sheet source's key is the NPC Book instance id (or 'user').
  */
+/** Start values from the sheet's `current` (below max only; the max stays). */
+export function applyCurrent(c, cur, { hpSet = false } = {}) {
+    if (!cur || typeof cur !== 'object') return;
+    c.hadCurrent = true; // the sheet has something stored: written back even when the fight ends at full
+    const n = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.floor(Number(v)));
+    if (!hpSet && n(cur.hp) !== null) c.hp = Math.min(c.maxHp, n(cur.hp));
+    const R = cur.resources && typeof cur.resources === 'object' ? cur.resources : {};
+    for (const [name, v] of Object.entries(R)) {
+        if (n(v) === null) continue;
+        if (String(c.fpName || '').toLowerCase() === name.toLowerCase()) { c.fp = Math.min(c.maxFp, n(v)); continue; }
+        const p = (c.pools || []).find(x => x.name.toLowerCase() === name.toLowerCase() && !x.kind);
+        if (p) p.cur = Math.min(p.max, n(v));
+    }
+}
+
 export function npcId(ch) {
     const key = String(ch?.key ?? '');
     const src = String(ch?.sourceId ?? '');
@@ -271,6 +295,8 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         controller: opts.controller,
         hp,
         maxHp: hp,
+        hpName: String(ch.hpName || ''), // what the sheet's rules call health (a Consumes block that spends it names it)
+        missingStat: rules.missingStat, // what a stat its sheet doesn't have counts as (the rules')
         move: firstNumber(opts.move) ?? stats.move,
         speed: stats.speed,
         dr: firstNumber(opts.dr) ?? stats.dr,
@@ -297,6 +323,9 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         posture: startPosture(rules, opts.posture, ch.posture),
         ...sheet,
     };
+    // what was left after its last fight (NPC Book Character Sheet `current`: { hp, resources: { name: n } }): it starts
+    // the fight with that, not full (a fight-setup HP override wins)
+    applyCurrent(c, ch.current, { hpSet: firstNumber(opts.hp) !== null && firstNumber(opts.hp) !== undefined });
     // a temporary combatant (the temporary effect, on a summon's sheet): it is gone after that many rounds
     if (homebrew.temporary > 0) { c.leavesIn = homebrew.temporary; c.leaveAs = homebrew.temporaryEnd || 'vanish'; }
     // rules.attrDefaults: a stat its sheet doesn't have (a creature without a sheet's Limb Health) is worked out here
@@ -308,6 +337,9 @@ export function buildCombatant(ch, opts, rules, pack = null) {
     // attack fields of home-brew macros (area, push, scale…) on the attacks they are written on
     const same = (from, name) => { const a = weaponKey(from), b = weaponKey(name); return !!a && !!b && (a === b || b.startsWith(a) || a.startsWith(b)); };
     for (const w of c.weapons) { const hb = attackFieldsFor(homebrew, w, same); if (Object.keys(hb).length) w.hb = hb; }
+    // shots from an effect (reload): a ranged weapon whose text gave none is empty after them, and reloads at the cost
+    // the effect's reload field says (bow: the minor action, crossbow: the primary)
+    for (const w of c.weapons.filter(x => !x.ability && x.ranged && !x.shots && Number(x.hb?.shots) > 0)) { w.shots = Number(w.hb.shots); w.reload = 1; w.loaded = w.shots; }
     // reach effects: yards added to a melee attack's reach
     for (const w of c.weapons.filter(x => x.hb?.reachBonus && !x.ranged)) { const n = Math.floor(evalFormula(w.hb.reachBonus, formulaVars(c)) ?? 0); if (n > 0) w.reach = (Number(w.reach) || 1) + n; }
     // an attack's keywords (homebrew `only`, immunities, situations…): the effects and {{macros}} written on it, on its
@@ -322,6 +354,29 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         }
         if (kw.length) w.keywords = [...new Set(kw.filter(Boolean))];
     }
+    // ammo types: what each ammo item does on this weapon's shot (its effects, as if written on the attack), then load
+    // the one picked on the sheet; with none (no ammo of that type carried) a weapon that takes shots starts unloaded
+    const table = macroTable(rules?.macros);
+    for (const w of c.weapons.filter(x => x.ammo)) {
+        const A = w.ammo;
+        A.hbBase = w.hb ? structuredClone(w.hb) : {};
+        A.kwBase = [...(w.keywords || [])];
+        A.fx = {};
+        for (const x of A.choices.filter(y => y.macros)) {
+            const fx = macroEffects(x.macros.map(m => ({ ...m, from: w.name, row: 'attack' })), table, formulaVars(c));
+            const deals = fx.dealEffects || [];
+            A.fx[norm(x.item)] = {
+                fields: attackFieldsFor(fx, w, same),
+                scoped: fx.scoped || [],
+                keywords: x.macros.flatMap(m => [String(m.name || '').toLowerCase(), ...(deals.includes(String(m.name || '').toLowerCase()) ? [] : macroArgs(m).map(y => String(y).toLowerCase()))]).filter(Boolean),
+            };
+        }
+        loadAmmo(w, A.item);
+        if (!A.item && w.shots) w.loaded = 0;
+    }
+    // the keywords each damage type brings (the rules' damage-type effects: cut → physical)
+    const typeWords = typeKeywordMap(rules);
+    for (const w of c.weapons) w.typeWords = typeWords;
     // abilities usable as a defense (macro asDefense: a blocking spell…)
     for (const w of c.weapons.filter(x => x.ability && x.hb?.asDefense)) c.defenses.push({ name: w.name, value: w.skill, ability: w.name, against: w.hb.asDefense.against, perTurn: w.hb.asDefense.perTurn });
     // worn armor with what it covers (NPC Book Character Sheet: [{ name, dr, covers: [] }]), for armor by location
@@ -355,6 +410,9 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         c.itemHands[norm(n)] = Number(x.hands) === 2 ? 2 : 1;
         c.itemNames[norm(n)] = n;
     }
+    // what is put away (NPC Book Character Sheet: stowed [item names], only when its rules define an equipFlag, e.g. in the
+    // pack rather than sheathed): readying one of them costs economy.costs.ready_stowed when the rules set that
+    c.stowed = (Array.isArray(ch.stowed) ? ch.stowed : []).map(n => norm(n)).filter(Boolean);
     // what is in hand: the fight setup's pick, else the sheet's Equipment tab (held { primary, off }), else its best weapons
     c.held = startHeld(rules, c);
     // (a setup pick with both hands empty: empty hands)
@@ -384,6 +442,8 @@ export function itemPools(ch) {
         for (const a of Array.isArray(r.ammo) ? r.ammo : []) {
             const left = Math.max(0, Math.floor(Number(a?.left) || 0));
             add(a?.item, left, left, 'ammo');
+            // an ammo type: every carried item of it can be loaded, so each is a pool
+            for (const x of Array.isArray(a?.choices) ? a.choices : []) { const n = Math.max(0, Math.floor(Number(x?.left) || 0)); add(x?.item, n, n, 'ammo'); }
         }
         // an item attack's own charges (a sheet attack block's [+] Uses / charges): one per use
         if (!r.ability && r.charges && typeof r.charges === 'object' && String(r.charges.pool || '').trim()) {

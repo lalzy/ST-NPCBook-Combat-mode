@@ -490,3 +490,5 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 .gc-fx-editor { text-align: left; }
 .gc-fx-editor .gc-fx-json { width: 100%; font-family: monospace; font-size: 0.9em; }
 .gc-fx-editor .gc-fx-msg { color: var(--warning, #e0a030); min-height: 1.2em; }
+.gc-heldbar { margin-bottom: 2px; }
+.gc-heldbar .gc-res-spent, .gc-heldbar .gc-res-spent b { text-decoration: none; }

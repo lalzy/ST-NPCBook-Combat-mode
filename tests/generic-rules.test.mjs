@@ -243,32 +243,10 @@ test('{{extra-turn}} on the sheet: two attacks a turn; the plan is held to the c
     assert.ok(st.turnLog.some(l => /no actions left this turn/.test(l)));
 });
 
-test('haste ability: extra actions for some turns; poison: damage at the end of each of the target\'s turns', () => {
-    const caster = hero({ combat: [
-        { group: 'Abilities', kind: 'roll', name: 'Quicken', target: 10, ability: 'spell', use: 'utility', fx: 'haste', aim: 'self', mod: 1, duration: 2 },
-        { group: 'Abilities', kind: 'roll', name: 'Venom', target: 10, ability: 'spell', use: 'utility', fx: 'poison', aim: 'enemy', duration: 2, amount: { n: 0, sides: 6, add: 2 } },
-    ] });
-    const st = fight({ a: caster });
-    forceDice(15);
-    playerAction(st, { actor: 'kara', action: 'cast', weapon: 'Quicken' });
-    clearForcedDice();
-    assert.equal(byId(st, 'kara').conditions[0].kind, 'haste');
-    forceDice(15);
-    playerAction(st, { actor: 'kara', action: 'cast', weapon: 'Venom', target: 'goblin' });
-    clearForcedDice();
-    const g = byId(st, 'goblin');
-    assert.equal(g.conditions[0].name, 'poisoned');
-    endTurn(st); // player turn: goblin's poison waits for its own turn
-    assert.equal(g.hp, 7);
-    st.phase = 'enemyDone';
-    endTurn(st);
-    assert.equal(g.hp, 5, 'flat 2 poison damage');
-});
-
 test('resources: an ability spends from the pool it names', () => {
     const mage = hero({
         resources: [{ name: 'Mana', max: 10 }, { name: 'Slots', max: 2 }],
-        combat: [{ group: 'Abilities', kind: 'roll', name: 'Bolt', target: 10, ability: 'spell', use: 'ranged', fx: 'damage', cost: 1, resource: 'Slots', range: 30 },
+        combat: [{ group: 'Abilities', kind: 'roll', name: 'Bolt', target: 10, ability: 'spell', use: 'ranged', cost: 1, resource: 'Slots', range: 30 },
             { group: 'Damage', kind: 'damage', name: 'Bolt Damage', n: 0, sides: 6, add: 3, type: 'force', ability: 'spell' }],
     });
     const st = fight({ a: mage });
@@ -286,7 +264,7 @@ test('resources: an ability spends from the pool it names', () => {
 
 test('save against a DC: no roll for the caster, half damage on a made save', () => {
     const mage = hero({ combat: [
-        { group: 'Abilities', kind: 'roll', name: 'Fire Burst', target: 0, ability: 'spell', use: 'utility', fx: 'damage', resist: 'Dex', dc: 13, save: 'half' },
+        { group: 'Abilities', kind: 'roll', name: 'Fire Burst', target: 0, ability: 'spell', use: 'ranged', hits: 'direct', resist: 'Dex', dc: 13, save: 'half' },
         { group: 'Damage', kind: 'damage', name: 'Fire Burst Damage', n: 2, sides: 6, add: 0, type: 'fire', ability: 'spell' },
     ] });
     const st = fight({ a: mage, b: goblin({ hp: 20 }) });
@@ -358,9 +336,9 @@ test('an unaimed hit lands where the random roll says; a cap limits damage there
 
 test('defenses against ranged attacks come from the pack; an ability can name its own', () => {
     const caster = hero({ combat: [
-        { group: 'Abilities', kind: 'roll', name: 'Fireball', target: 15, ability: 'spell', use: 'ranged', fx: 'damage', range: 30 },
+        { group: 'Abilities', kind: 'roll', name: 'Fireball', target: 15, ability: 'spell', use: 'ranged', range: 30 },
         { group: 'Damage', kind: 'damage', name: 'Fireball Damage', n: 0, sides: 6, add: 3, type: 'burn', ability: 'spell' },
-        { group: 'Abilities', kind: 'roll', name: 'Lance', target: 15, ability: 'spell', use: 'melee', fx: 'damage', defendWith: ['dodge'] },
+        { group: 'Abilities', kind: 'roll', name: 'Lance', target: 15, ability: 'spell', use: 'melee', defendWith: ['dodge'] },
         { group: 'Damage', kind: 'damage', name: 'Lance Damage', n: 0, sides: 6, add: 3, type: 'burn', ability: 'spell' },
     ] });
     let st = fight({ pack: D6R, a: caster, b: brute() });

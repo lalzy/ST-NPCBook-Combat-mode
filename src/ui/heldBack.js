@@ -37,3 +37,46 @@ export function chargesBack(st) {
     }
     return n;
 }
+
+/**
+ * What a fight used up goes back to each sheet (window.NPCBookSheet v2.1): health and resources left (setCurrent),
+ * ammo shot (setItemQty: the item's qty), item charges used (setItemCharges) and the ammo a weapon was last loaded with
+ * (setLoadedWith). Pools that recharge after every fight
+ * are not written. Returns how many writes were made. Called only by End & send summary.
+ */
+export function spentBack(st) {
+    const api = window.NPCBookSheet;
+    if (!api) return 0;
+    const done = new Set();
+    let n = 0;
+    const tryWrite = (fn, what) => { try { if (fn()) n++; } catch (e) { console.warn(`[Combat Mode] could not update ${what}`, e); } };
+    for (const c of st.combatants || []) {
+        if (!c.npcId || done.has(c.npcId) || c.leaveAs) continue; // a summon (temporary) has nothing to go back to
+        done.add(c.npcId);
+        if (api.setCurrent) {
+            const values = {};
+            if (c.hpName) values[c.hpName] = c.hp;
+            if (c.fpName && Number(c.maxFp) > 0) values[c.fpName] = c.fp;
+            for (const p of c.pools || []) if (!p.kind && p.max > 0) values[p.name] = p.cur;
+            const below = Number(c.hp) < Number(c.maxHp) || Number(c.fp) < Number(c.maxFp) || (c.pools || []).some(p => !p.kind && p.cur < p.max);
+            if (Object.keys(values).length && (below || c.hadCurrent)) tryWrite(() => api.setCurrent(c.npcId, values), 'health and resources');
+        }
+        for (const p of c.pools || []) {
+            if (p.kind === 'ammo' && api.setItemQty && p.cur !== p.max) tryWrite(() => api.setItemQty(c.npcId, p.name, Math.max(0, p.cur)), 'ammo');
+            // an item ability's charges (not an attack's: chargesBack does those)
+            if (p.kind === 'charges' && !p.attack && p.item && api.setItemCharges && p.max > 0 && p.cur < p.max && p.recharge !== 'after-combat') {
+                const block = String(p.name).replace(/^charges:/i, '').replace(new RegExp(`\\s*\\(${p.item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)$`), '').trim();
+                tryWrite(() => api.setItemCharges(c.npcId, p.item, block, p.cur), 'item charges');
+            }
+        }
+        // a weapon reloaded with another kind of ammo (an ammo type): the sheet's "Loaded with" keeps it (v2.2)
+        const loaded = new Set();
+        for (const w of c.weapons || []) {
+            const A = w.ammo;
+            if (!A || !A.item || !w.item || A.item === A.start || loaded.has(`${w.item}|${A.type}`) || !api.setLoadedWith) continue;
+            loaded.add(`${w.item}|${A.type}`);
+            tryWrite(() => api.setLoadedWith(c.npcId, w.item, A.type, A.item), 'loaded ammo');
+        }
+    }
+    return n;
+}

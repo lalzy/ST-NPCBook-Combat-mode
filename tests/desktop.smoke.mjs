@@ -1,4 +1,5 @@
 // Desktop / browser design: the battle board with several PCs, allies and enemies. Phone design: unchanged views.
+import { packFor } from '../src/engine/system.js';
 import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement });
@@ -32,7 +33,7 @@ const entries = assignIds([
     { name: 'Goblin', ch: SPEARMAN, count: 6, side: 'enemy', controller: 'llm', pos: 20 },
     { name: 'Goblin', ch: ARCHER, count: 3, side: 'enemy', controller: 'llm', pos: 30 },
 ]);
-const st = createCombat({ title: 'Big fight', scene: 'Road', combatants: entries.map(e => buildCombatant(e.ch, e, rules)), rules, first: 'player' });
+const st = createCombat({ title: 'Big fight', scene: 'Road', combatants: entries.map(e => buildCombatant(e.ch, e, rules, packFor(rules, 'classic-3d6'))), rules, pack: packFor(rules, 'classic-3d6'), first: 'player' });
 st.phase = 'player';
 
 ok(layoutMode() === 'desktop', 'wide screen uses the desktop design');

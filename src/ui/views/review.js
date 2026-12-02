@@ -1,5 +1,6 @@
 import { esc } from '../../core/text.js';
-import { DEFENSES, TRIGGER_IDS } from '../../core/constants.js';
+import { TRIGGER_IDS } from '../../core/constants.js';
+import { defenseActions } from '../../engine/system.js';
 import { allActionIds, effectOf } from '../../engine/lookup.js';
 import { options, button, icon, flags } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
@@ -38,7 +39,7 @@ export function reviewView(st, ui) {
 
     const reactRow = (r) => {
         const err = r.flags?.some(f => f.level === 'error') && !r.off;
-        const acts = [...DEFENSES, ...actions];
+        const acts = [...defenseActions(st), ...actions];
         const who = [{ value: '', label: 'Who reacts?' }, ...llm.map(c => c.id), ...(r.actor && !llm.some(c => c.id === r.actor) ? [{ value: r.actor, label: `${r.actor} (yours)` }] : [])];
         return `
           <div class="gc-step${r.off ? ' gc-off' : ''}${err ? ' gc-err' : ''}">

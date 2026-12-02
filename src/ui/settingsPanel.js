@@ -23,7 +23,6 @@ function rulesProblems(obj) {
     const formulas = [['downAtHp', saved.downAtHp], ['deathAtHp', saved.deathAtHp],
         ...(Array.isArray(saved.hpRolls) ? saved.hpRolls : []).flatMap((x, i) => ['below', 'every', 'mod', 'dc', 'wakeHp'].map(k => [`hpRolls[${i}].${k}`, x?.[k]]))];
     const bad = formulas.filter(([, v]) => typeof v === 'string' && formulaError(v)).map(([k, v]) => `${k} "${v}": ${formulaError(v)} (a fight uses the default there)`);
-    normalizeMacroDefs(saved.macros, bad); // effects still written in the rules (old templates; the effects library replaces them)
     return bad;
 }
 
@@ -110,7 +109,8 @@ export function mountSettingsPanel() {
     $('gc_pack').addEventListener('change', (e) => { system()?.setChatPack(e.target.value); fillPacks(); });
     document.addEventListener('rolldice:pack', fillPacks);
     document.addEventListener('rolldice:ready', fillPacks);
-    try { const c = ctx(); c.eventSource?.on?.(c.event_types?.CHAT_CHANGED, fillPacks); } catch { /* ignore */ }
+    const c = ctx();
+    c.eventSource.on(c.event_types.CHAT_CHANGED, fillPacks);
     fillPacks();
 
     mountRulesTemplates($('gc_rules_tpl'), {

@@ -1,7 +1,8 @@
 import { esc } from '../../core/text.js';
 import { debugOn, lastDebugEntry, debugEntries, rollLog, rollStats, chance } from '../../core/debug.js';
 import { condMod, conditions, conditionText, liveConditionTexts, attrValue, attrName, effDr, effMove } from '../../engine/effects.js';
-import { packOf, chanceOf, valueText, ROLES, diceLabel } from '../../engine/system.js';
+import { packOf, chanceOf, valueText, diceLabel } from '../../engine/system.js';
+import { attrRoles } from '../../engine/narrative.js';
 import { defenseNumber } from '../../engine/resolve.js';
 import { describeWeapon, fpText, countsUp } from '../../engine/lookup.js';
 import { button, icon } from '../html.js';
@@ -126,11 +127,11 @@ function sheetsBlock(st) {
         const lines = [
             `${c.id} (${c.name}) · side ${c.side}${c.role ? ` / ${c.role}` : ''} · played by ${c.controller === 'user' ? 'you' : 'the LLM'} · ${c.status}${c.acted ? ' · acted' : ''}`,
             `HP ${c.hp}/${c.maxHp} · ${fpText(st.rules, c)}${countsUp(st.rules, c.fpName || 'FP', c) ? ` (left ${c.fp})` : ''} · Move ${c.move} (now ${effMove(c)}) · DR ${c.dr} (now ${effDr(c)})${p.defense.model === 'passive' ? ` · ${p.defense.passiveName} ${defenseNumber(st, c)}${Number.isFinite(Number(c.ac)) && c.ac !== null ? '' : ' (worked out)'}` : ''} · pos ${c.pos} yd${c.aimed ? ' · aimed' : ''}`,
-            `attributes: ${ROLES.map(r => `${attrName(c, r, p)} ${attrValue(c, r)}${c.stats?.[r] === undefined ? '*' : ''}`).join(' · ')}  (* = not on the sheet: from a skill of that name, or 10)`,
+            `attributes: ${attrRoles(p).map(r => `${attrName(c, r, p)} ${attrValue(c, r)}${c.stats?.[r] === undefined ? '*' : ''}`).join(' · ')}  (* = not on the sheet: from a skill of that name, or 10)`,
             `condition modifiers: ${mods.length ? mods.map(([k, v]) => `${k} ${sgn(v)}`).join(', ') : 'none'}`,
             `conditions: ${[...conditions(c).map(conditionText), ...liveConditionTexts(c)].join(', ') || 'none'}`,
             'weapons and abilities:',
-            ...(c.weapons.length ? c.weapons.map(w => `  ${w.name} · ${p.labels.value} ${valueText(st, w.skill)}${condMod(c, 'attack') ? ` (now ${valueText(st, w.skill + condMod(c, 'attack'))})` : ''} · ${describeWeapon(w)}${w.ability ? ` · fx ${w.fx || 'damage'}, aim ${w.aim || '?'}, use ${w.use || '?'}${w.resist ? `, resisted by ${w.resist}` : ''}` : ''}`) : ['  (none)']),
+            ...(c.weapons.length ? c.weapons.map(w => `  ${w.name} · ${p.labels.value} ${valueText(st, w.skill)}${condMod(c, 'attack') ? ` (now ${valueText(st, w.skill + condMod(c, 'attack'))})` : ''} · ${describeWeapon(w)}${w.ability ? ` · aim ${w.aim || '?'}, use ${w.use || '?'}${w.resist ? `, resisted by ${w.resist}` : ''}` : ''}`) : ['  (none)']),
             p.defense.model === 'passive' ? `defense: no defense rolls; attacks must reach ${p.defense.passiveName} ${defenseNumber(st, c)}` : `defenses: ${c.defenses.length ? c.defenses.map(d => `${d.name} ${d.value}${dmod ? ` (now ${d.value + dmod})` : ''} · succeeds ${pct(chanceOf(st, d.value + dmod))} of the time`).join('; ') : 'none (attacks always land)'}`,
             `dropped weapons: ${(c.disarmed || []).map(x => x.weapon.name).join(', ') || 'none'}`,
             `skills: ${(c.skills || []).map(k => `${k.name} ${k.value}`).join(', ') || 'none'}`,

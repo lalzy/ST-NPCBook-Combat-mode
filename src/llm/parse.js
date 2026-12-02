@@ -9,6 +9,7 @@ import { locationIn } from '../engine/locations.js';
 import { TRIGGERS } from '../core/constants.js';
 import { rx } from '../core/text.js';
 import { findWeapon, effectOf, POSTURE_ACTION } from '../engine/lookup.js';
+import { packOf } from '../engine/system.js';
 import { posturesOn } from '../engine/posture.js';
 import { aimOf } from '../engine/effects.js';
 import { parseCountdowns, CD_RX } from '../engine/scenario.js';
@@ -260,17 +261,17 @@ function postureInText(list, lc) {
 
 // ── reactions ──────────────────────────────────────────────────────────
 
-const DEF_WORD = /(?<![a-z])(block|parry|dodge|no defen[cs]e|none|nothing)(?![a-z])/;
+/** The pack's defense names, or "no defense": the words a reaction defends with. */
+const defWord = (names) => new RegExp(`(?<![a-z])(${[...names.map(rx), 'no defen[cs]e', 'none', 'nothing'].join('|')})(?![a-z])`);
 
 function reactionAction(cons, env) {
     const lc = stripMentions(cons, env.matchers);
-    const dm = DEF_WORD.exec(lc);
+    const dm = defWord(env.defenses).exec(lc);
     const acts = actionsOutsideNames(lc, findActions(lc, env.vocab), env);
     if (dm && (!acts.length || dm.index <= acts[0].index)) {
         return { action: /^(no|none|nothing)/.test(dm[1]) ? 'none' : dm[1], arg: cleanArg(lc.slice(dm.index + dm[0].length)) };
     }
     if (acts.length) return { action: acts[0].id, arg: cleanArg(afterWord(lc, acts[0])) };
-    if (/shield/.test(lc)) return { action: 'block', arg: 'shield' };
     const word = cleanArg(lc).split(' ')[0] || '';
     return { action: word.replace(/[^a-z_]/g, ''), arg: '' };
 }
@@ -385,6 +386,7 @@ export function parseReply(text, st) {
     const llmSide = st.combatants.filter(c => c.controller === 'llm' && c.status === 'ok' && (!Array.isArray(st.turnIds) || st.next !== 'enemy' || st.turnIds.includes(c.id)));
     const env = {
         vocab: actionVocab(st.rules),
+        defenses: (packOf(st).defense.names || []).map(n => String(n).toLowerCase()),
         names: weaponNames(st),
         matchers: combatantMatchers(st),
         byId: byIdFn,
@@ -441,6 +443,13 @@ export function parseReply(text, st) {
     }
     // aimed blows: a hit location named in the step (only when the rules have hit locations)
     for (const s of out.steps) { const loc = locationIn(st, s.raw); if (loc) s.location = loc; }
+    // reload with a kind of ammo ("reload the bow with fire arrows"): an ammo item of the actor's that the step names
+    for (const s of out.steps) {
+        const c = (st.combatants || []).find(x => x.id === s.actor);
+        const items = [...new Set((c?.weapons || []).flatMap(w => (w.ammo?.choices || []).map(x => x.item)))].sort((a, b) => b.length - a.length);
+        const hit = items.find(n => new RegExp(`\\b${rx(n)}\\b`, 'i').test(s.raw || ''));
+        if (hit) s.ammo = hit;
+    }
     // extra energy for abilities that scale ("cast Fireball at orc power 3")
     for (const s of out.steps) { const pm = /\bpower\s*:?\s*(\d+)/i.exec(s.raw || ''); if (pm) s.power = Number(pm[1]); }
     out.steps.forEach((s, i) => { s.uid = `s${i + 1}`; s.off = false; });

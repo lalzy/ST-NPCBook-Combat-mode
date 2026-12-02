@@ -11,30 +11,21 @@ export function settings() {
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
         if (s[k] === undefined) s[k] = structuredClone(v);
     }
-    // rules: only the active template's id is kept (rulesTemplates). An older install kept a copy of the rules in
-    // `rules`: it becomes a template (a copy of a built-in becomes that built-in again), then the copy goes.
-    if (!isTemplateStore(s.rulesTemplates)) {
-        const old = s.rules && typeof s.rules === 'object' && !Array.isArray(s.rules) ? s.rules : null;
-        s.rulesTemplates = newStore({ activeRules: old, activeName: old?.name && old.name !== BUILT_INS[0].rules.name ? String(old.name) : 'My rules', builtIns: BUILT_INS });
-        ctx().saveSettingsDebounced?.();
-    }
-    if ('rules' in s) { delete s.rules; ctx().saveSettingsDebounced?.(); }
+    // rules: only the active template's id is kept (rulesTemplates)
+    if (!isTemplateStore(s.rulesTemplates)) s.rulesTemplates = newStore({ builtIns: BUILT_INS });
     return s;
 }
 
 /**
  * The rules of the active template, fetched by its id now (a built-in straight from code), missing keys filled in,
- * with the effects library as its effect definitions (`macros`; the library wins over effects an old template still has).
+ * with the effects library of this template as its effect definitions (`macros`).
  * A fight keeps this copy, so its effects stay as they were when it started.
  */
 export function activeRules() {
     const r = fillRules(templateRules(settings().rulesTemplates, BUILT_INS));
-    // the effects library of this template (each template has its own; an older install's one list until it moves)
     const s = settings();
-    const scoped = s.effectsBy?.[String(s.rulesTemplates?.active || 'builtin:core')]?.effects;
-    const lib = Array.isArray(scoped) ? scoped : Array.isArray(s.effects) ? s.effects : [];
     delete r.effects; // the template's default effects: already in its library
-    if (lib.length) r.macros = [...(Array.isArray(r.macros) ? r.macros : []), ...structuredClone(lib)];
+    r.macros = structuredClone(s.effectsBy[String(s.rulesTemplates?.active || 'builtin:core')]?.effects || []);
     return r;
 }
 

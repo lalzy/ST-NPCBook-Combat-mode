@@ -59,6 +59,7 @@ function fight(rules, { a = fighter(), opts = {} } = {}) {
 }
 const hit = () => forceDice(3, 3, 3);      // a 9: hits
 const noDef = () => forceDice(6, 6, 6);    // an 18: the defense fails
+const ready = (st, weapon, source = 'plan') => { st.turnLog = []; execStep(st, { actor: 'kara', action: 'ready', weapon }, source); return logText(st); };
 const atk = (st, weapon, source = 'plan') => { st.turnLog = []; hit(); noDef(); forceDice(1, 1); execStep(st, { actor: 'kara', action: 'attack', target: 'brute', weapon }, source); clearForcedDice(); return logText(st); };
 
 // ── what is held ───────────────────────────────────────────────────────
@@ -121,21 +122,19 @@ test('generic economy: changing posture is a move action; a fight starts in the 
     assert.equal(fight(GENERIC_RULES, { a: fighter({ posture: 'Leaning' }) }).combatants[0].posture.name, 'Standing');
 });
 
-test('generic economy: attacking with a weapon not in hand readies it (a move) and still attacks (the main)', () => {
+test('generic economy: a weapon not in hand can\'t attack; Ready (a move) takes it up, then it attacks (the main)', () => {
     const st = fight(GENERIC_RULES);
     const k = byId(st, 'kara');
-    const l = atk(st, 'Dagger');
+    const dry = atk(st, 'Dagger');
+    assert.match(dry, /kara Dagger: not in hand \(use Ready first\) · step skipped/);
+    assert.doesNotMatch(dry, /Dagger → brute/);
+    assert.deepEqual(leftOf(st.rules, k), { main: 1, move: 1 }, 'nothing spent');
+    const l = ready(st, 'Dagger');
     assert.match(l, /kara readies Dagger/);
     assert.doesNotMatch(l, /puts away/, 'the off-hand was free');
-    assert.match(l, /kara Dagger → brute/);
     assert.deepEqual(k.inHand, { primary: 'Shortsword', off: 'Dagger' });
+    assert.match(atk(st, 'Dagger'), /kara Dagger → brute/);
     assert.deepEqual(leftOf(st.rules, k), { main: 0, move: 0 });
-    // with the move used, readying takes the main action and there is no attack left
-    const st2 = fight(GENERIC_RULES);
-    execStep(st2, { actor: 'kara', action: 'retreat', yards: 1 }, 'plan');
-    const l2 = atk(st2, 'Dagger');
-    assert.match(l2, /readies Dagger/);
-    assert.doesNotMatch(l2, /Dagger → brute/);
 });
 
 test('generic economy: the LLM prompt lists the economy, the hands and what each action costs', () => {
@@ -146,6 +145,25 @@ test('generic economy: the LLM prompt lists the economy, the hands and what each
     assert.match(p, /in hand: Shortsword \(Right hand\)/);
     assert.doesNotMatch(p, /Shield \(Left hand\)/);
     assert.match(p, /actions left: 1 main, 1 move/);
+});
+
+test('stowed (the sheet\'s equipFlag: in the pack): readying it costs economy.costs.ready_stowed; out once, it costs the usual', () => {
+    const R = structuredClone(GENERIC_RULES);
+    R.economy = { ...R.economy, costs: { ...R.economy.costs, ready_stowed: 'main' } };
+    const st = fight(R, { a: fighter({ stowed: ['Dagger'] }) });
+    const k = byId(st, 'kara');
+    assert.deepEqual(k.stowed, ['dagger']);
+    assert.match(buildPrompt(st), /put away: Dagger \(readying one costs 1 main\)/);
+    assert.match(ready(st, 'Dagger'), /kara readies Dagger/);
+    assert.deepEqual(leftOf(st.rules, k), { main: 0, move: 1 }, 'out of the pack: the main action');
+    assert.deepEqual(k.stowed, [], 'out of the pack for the rest of the fight');
+    // no ready_stowed in the rules: the usual ready cost (a move)
+    const st2 = fight(GENERIC_RULES, { a: fighter({ stowed: ['Dagger'] }) });
+    ready(st2, 'Dagger');
+    assert.deepEqual(leftOf(st2.rules, byId(st2, 'kara')), { main: 1, move: 0 });
+    assert.match(buildPrompt(fight(GENERIC_RULES, { a: fighter({ stowed: ['Dagger'] }) })), /put away: Dagger\)/);
+    // a sheet that sends no stowed list (no equipFlag): nothing changes
+    assert.deepEqual(byId(fight(R), 'kara').stowed, []);
 });
 
 // ── a one-action economy with quick draw (fast-draw-like) ──────────────
@@ -159,18 +177,16 @@ const ONE_ACTION = {
 };
 const quick = () => ({ ...fighter(), macros: [{ name: 'extra-attack', args: [], from: 'Extra Attack' }, { name: 'quick-ready', args: ['dagger'], from: 'Quick-Draw (Dagger)' }] });
 
-test('quick draw: shortsword attack, quick-switch to the dagger (roll made, no action lost), extra attack with the dagger', () => {
+test('quick draw: shortsword attack, quick-ready the dagger (roll made, no action lost), extra attack with the dagger', () => {
     const st = fight(ONE_ACTION, { a: quick() });
     const k = byId(st, 'kara');
     assert.equal(atk(st, 'Shortsword').includes('kara Shortsword → brute'), true);
-    st.turnLog = [];
-    forceDice(2, 2, 2); hit(); noDef(); forceDice(1);   // the Dex roll (6), then the dagger attack
-    execStep(st, { actor: 'kara', action: 'attack', target: 'brute', weapon: 'Dagger' }, 'plan');
+    forceDice(2, 2, 2);   // the Dex roll (6)
+    const r = ready(st, 'Dagger');
     clearForcedDice();
-    const l = logText(st);
-    assert.match(l, /quick draw of Dagger: Dex .*success/i);
-    assert.match(l, /kara readies Dagger/);
-    assert.match(l, /kara Dagger → brute/);
+    assert.match(r, /quick draw of Dagger: Dex .*success/i);
+    assert.match(r, /kara readies Dagger/);
+    assert.match(atk(st, 'Dagger'), /kara Dagger → brute/);
     assert.equal(k.used, 2);
 });
 
@@ -178,21 +194,18 @@ test('quick draw: a failed roll loses what is left of the turn, and the dagger i
     const st = fight(ONE_ACTION, { a: quick() });
     const k = byId(st, 'kara');
     atk(st, 'Shortsword');
-    st.turnLog = [];
     forceDice(6, 6, 6);
-    execStep(st, { actor: 'kara', action: 'attack', target: 'brute', weapon: 'Dagger' }, 'plan');
+    const r = ready(st, 'Dagger');
     clearForcedDice();
-    assert.match(logText(st), /fumbles Dagger: not readied/);
-    assert.doesNotMatch(logText(st), /Dagger → brute/);
+    assert.match(r, /fumbles Dagger: not readied/);
     assert.deepEqual(k.inHand, { primary: 'Shortsword', off: '' });
     assert.equal(k.used, 2, 'the whole turn is gone');
 });
 
-test('without quick draw: readying the dagger takes the attack (one action economy, as before)', () => {
+test('without quick draw: readying the dagger is the action (one action economy); then no attack is left', () => {
     const st = fight(ONE_ACTION);
-    const l = atk(st, 'Dagger');
-    assert.match(l, /readies Dagger .*instead of attacking/);
-    assert.doesNotMatch(l, /Dagger → brute/);
+    assert.match(ready(st, 'Dagger'), /readies Dagger/);
+    assert.doesNotMatch(atk(st, 'Dagger'), /Dagger → brute/);
 });
 
 test('off-hand: rules held.offHand modifies attacks from it; macros can name "off-hand"', () => {

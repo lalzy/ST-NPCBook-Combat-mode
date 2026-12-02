@@ -28,39 +28,22 @@ export function getCharacters() {
     return rd.getCharacters() || [];
 }
 
-export function insertIntoInput(text) {
-    if (window.RollDice?.insertIntoInput) return window.RollDice.insertIntoInput(text);
-    const ta = document.getElementById('send_textarea');
-    if (ta) { ta.value = ta.value ? `${ta.value}\n${text}` : text; ta.dispatchEvent(new Event('input', { bubbles: true })); }
-}
 
 /**
  * Send text to the main chat as the user's message and ask for the reply, as if typed and sent.
- * Whatever is in the message box stays there. Returns false when this SillyTavern can't send for us.
+ * Whatever is in the message box stays there. Needs SillyTavern's sendMessageAsUser and generate.
  */
 export async function sendAsUser(text) {
     const c = SillyTavern.getContext();
-    if (typeof c.sendMessageAsUser === 'function' && typeof c.generate === 'function') {
-        // generate() would also send what is in the message box: keep it aside until the reply is done
-        const ta = document.getElementById('send_textarea');
-        const typed = ta?.value || '';
-        if (ta && typed) ta.value = '';
-        try {
-            await c.sendMessageAsUser(text);
-            await c.generate('normal');
-        } finally {
-            if (ta && typed && !ta.value) { ta.value = typed; ta.dispatchEvent(new Event('input', { bubbles: true })); }
-        }
-        return true;
-    }
-    // older SillyTavern: through the message box and its Send button (what you had typed is put back)
+    if (typeof c.sendMessageAsUser !== 'function' || typeof c.generate !== 'function') throw new Error('Combat Mode needs a SillyTavern version with sendMessageAsUser and generate in its context.');
+    // generate() would also send what is in the message box: keep it aside until the reply is done
     const ta = document.getElementById('send_textarea');
-    const btn = document.getElementById('send_but');
-    if (!ta || !btn) return false;
-    const typed = ta.value;
-    ta.value = text;
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    btn.click();
-    if (typed) setTimeout(() => { if (!ta.value) { ta.value = typed; ta.dispatchEvent(new Event('input', { bubbles: true })); } }, 500);
-    return true;
+    const typed = ta?.value || '';
+    if (ta && typed) ta.value = '';
+    try {
+        await c.sendMessageAsUser(text);
+        await c.generate('normal');
+    } finally {
+        if (ta && typed && !ta.value) { ta.value = typed; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    }
 }

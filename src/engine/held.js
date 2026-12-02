@@ -1,6 +1,7 @@
 /**
  * What a combatant holds (rules.held). With held.hands > 0 it is counted in hands: a primary hand and an off-hand
- * (c.inHand = { primary, off }: item or weapon names; only in that mode); an item takes the hands its sheet says (NPC Book Character Sheet
+ * (c.inHand = { primary, off }: item or weapon names; only in that mode); weapons and the items the sheet sends as
+ * holdable (a shield) are held; an item takes the hands its sheet says (NPC Book Character Sheet
  * item `hands`, 1 when not set) and a two-handed one fills both. Without held.hands, `held.weapons` weapons can be held
  * (the old count). c.held is always the list of what is in hand (used by isReady).
  *
@@ -28,12 +29,12 @@ function sync(c) {
 
 /**
  * What `c` starts holding. `asked`: { primary, off } from the setup or the sheet's Equipment tab (item or weapon names).
- * Nothing asked (both empty): its best weapons. Only weapons are held.
+ * Nothing asked (both empty): its best weapon, and a shield (else its next best weapon) in the off-hand.
  */
 export function startInHand(rules, c, asked) {
     if (!heldOn(rules)) return;
-    // only weapons can be held: names of its inventory weapons (never any other item)
-    const names = c.weapons.filter(w => !w.ability && !w.unarmed).flatMap(w => [heldName(w), w.name]);
+    // what can be held: its inventory weapons, and the other items its sheet says can be held (a shield)
+    const names = [...c.weapons.filter(w => !w.ability && !w.unarmed).flatMap(w => [heldName(w), w.name]), ...Object.values(c.itemNames || {})];
     const known = (n) => { const k = norm(n); return k ? names.find(x => norm(x) === k) || '' : ''; };
     const p0 = known(asked?.primary), o0 = known(asked?.off);
     if (p0 || o0 || asked?.set) {
@@ -48,10 +49,17 @@ export function startInHand(rules, c, asked) {
     if (!handsMode(rules)) { c.held = best; return; }
     const item = (n) => heldName(c.weapons.find(w => w.name === n));
     const first = best[0] ? item(best[0]) : '';
-    // only weapons are held (a shield's block works without being in hand)
-    const second = first && handsFor(c, first) === 2 ? '' : (best.slice(1).map(item).find(x => x && norm(x) !== norm(first) && handsFor(c, x) === 1) || '');
+    // the off-hand: a shield first (it only blocks while held), else the next best one-handed weapon
+    const shield = shieldsOf(c).find(x => handsFor(c, x) === 1) || '';
+    const second = first && handsFor(c, first) === 2 ? '' : (shield || best.slice(1).map(item).find(x => x && norm(x) !== norm(first) && handsFor(c, x) === 1) || '');
     c.inHand = { primary: first, off: second };
     sync(c);
+}
+
+/** Items it can hold that aren't weapons (a shield): names from its sheet's holdable list. */
+export function shieldsOf(c) {
+    const weapons = new Set((c?.weapons || []).filter(w => !w.ability).flatMap(w => [norm(heldName(w)), norm(w.name)]));
+    return Object.entries(c?.itemNames || {}).filter(([k]) => !weapons.has(k)).map(([, n]) => n);
 }
 
 /** Which hand holds weapon `w`: 'primary' | 'off' | ''. */
@@ -82,6 +90,23 @@ export function takeInHand(c, w, usable = 2) {
     else { away.push(h.primary); c.inHand = { primary: name, off: handsFor(c, h.primary) === 2 ? '' : h.off }; }
     sync(c);
     return { ok: true, away: away.filter(x => x !== name) };
+}
+
+/**
+ * Take a shield (or any held item that isn't a weapon) in the off-hand. What the off-hand held is put away; a
+ * two-handed item in the primary hand is put away too. Returns { ok, away }.
+ */
+export function takeInOffHand(c, name, usable = 2) {
+    if (usable < 1) return { ok: false, away: [] };
+    if (usable < 2) return takeInHand(c, { name }, usable);
+    const h = { primary: '', off: '', ...(c.inHand || {}) };
+    const away = [];
+    if (h.off && norm(h.off) !== norm(name)) away.push(h.off);
+    let primary = h.primary;
+    if (primary && handsFor(c, primary) === 2) { away.push(primary); primary = ''; }
+    c.inHand = { primary, off: name };
+    sync(c);
+    return { ok: true, away };
 }
 
 /** Drop what the off-hand holds (or the primary's, when `which` says so): a crippled hand. Returns the name or ''. */

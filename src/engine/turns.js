@@ -9,7 +9,7 @@ import { putInPosture } from './posture.js';
 import { resetUse } from './economy.js';
 import { runTriggers, resetTriggerUses } from './triggers.js';
 import { tickCountdowns, tickSummons, startCountdown } from './scenario.js';
-import { pool, canAfford, findWeapon, countsUp, shownValue } from './lookup.js';
+import { pool, canAfford, findWeapon, countsUp, shownValue, actionLabel, effectOf } from './lookup.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { applySituations, effectiveWeapon } from './abilityRules.js';
 import { turnHpRolls, healedHpRolls } from './dying.js';
@@ -303,11 +303,9 @@ function pushTranscript(st, rv) {
 }
 
 export function stepText(s) {
-    return [s.actor, s.action, s.target && `→ ${s.target}`, s.location && `at the ${s.location}`, s.weapon && `with ${s.weapon}`, s.power && `power ${s.power}`, s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
+    return [s.actor, s.action, s.target && `→ ${s.target}`, s.location && `at the ${s.location}`, s.weapon && `with ${s.weapon}`, s.ammo && `loading ${s.ammo}`, s.power && `power ${s.power}`, s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
 }
 
-const DEFENSE_VERB = { dodge: 'dodges', block: 'blocks', parry: 'parries', none: "doesn't defend" };
-const ACTION_VERB = { attack: 'attacks', cast: 'casts', move: 'moves closer', retreat: 'backs off', aim: 'takes aim', ready: 'readies', hold: 'holds its ground', flee: 'flees', surrender: 'surrenders' };
 
 /** A reaction in plain words: "Seraphina: when attacked, dodges." */
 export function reactionSentence(r, st) {
@@ -321,8 +319,10 @@ export function reactionSentence(r, st) {
         if_ally_down: 'when one of its allies goes down',
         if_hp_below: `when its HP drops below ${r.value ?? '?'}`,
     }[r.trigger] || String(r.trigger || '?').replace(/_/g, ' ');
-    const verb = DEFENSE_VERB[r.action] || ACTION_VERB[r.action] || `${String(r.action || '?').replace(/_/g, ' ')}s`;
-    const detail = r.arg ? (DEFENSE_VERB[r.action] || r.action === 'attack' ? ` with ${r.arg}` : ` ${r.arg}`) : '';
+    // a defense of the pack ("defends: Dodge"), no defense, or an action of the rules by its label
+    const defense = (st?.pack?.defense?.names || []).find(n => String(n).toLowerCase() === String(r.action || '').toLowerCase());
+    const verb = r.action === 'none' ? "doesn't defend" : defense ? `defends: ${defense}` : `${st?.rules ? actionLabel(st.rules, r.action) : String(r.action || '?').replace(/_/g, ' ')}`;
+    const detail = r.arg ? (defense || effectOf(st?.rules || {}, r.action)?.effect === 'attack' ? ` with ${r.arg}` : ` ${r.arg}`) : '';
     return `${name}: ${when}, ${verb}${detail}.`;
 }
 

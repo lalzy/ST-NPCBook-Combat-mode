@@ -59,7 +59,6 @@ export function effectiveWeapon(st, actor, w, power = 0) {
         const dice = Math.floor(num(S.dice, v, 0));
         const add = Math.round(num(S.add, v, 0));
         if (out.damage) { out.damage.n = Math.max(0, (Number(out.damage.n) || 0) + dice); out.damage.add = (Number(out.damage.add) || 0) + add; }
-        else if (out.amount) out.amount = { ...out.amount, n: Math.max(0, (Number(out.amount.n) || 0) + dice), add: (Number(out.amount.add) || 0) + add };
     }
     out.power = n;
     for (const r of abilityRulesFor(st, w)) {

@@ -1,3 +1,4 @@
+import { NARRATIVE } from './narrativeRules.js';
 
 // This extension's key in SillyTavern's settings, chat metadata and message data (matches the folder name).
 export const MODULE = 'NPC_Book_Combat';
@@ -5,11 +6,11 @@ export const MODULE = 'NPC_Book_Combat';
 export const SHEET_ID = 'NPC_Book_character_sheet';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
-export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'flee', 'surrender', 'posture', 'wake', 'none'];
+export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'reload', 'flee', 'surrender', 'posture', 'wake', 'none'];
 
 /**
- * The standard actions: rule data, not engine data. The built-in templates list them in their `actions`; a template
- * saved before actions were rules-only (no `actionsComplete`) gets these in front of its own. Every action in a fight
+ * The standard actions: rule data, not engine data. The built-in templates list them in their `actions`; rules without
+ * an `actions` key get these. Every action in a fight
  * comes from the rules' `actions` (plus the posture action when the rules have postures): none is built into the engine.
  * Aliases are matched as word prefixes ("shoot" matches "shoots"), so loose LLM wording still maps.
  *   attack (Weapon): an inventory weapon, in hand · cast (Ability): one of its abilities
@@ -23,7 +24,6 @@ export const STANDARD_ACTIONS = [
 ];
 
 /** Defense words a reaction may name. The engine maps them to the defender's sheet entries. */
-export const DEFENSES = ['block', 'parry', 'dodge', 'none'];
 
 /** Fixed reaction triggers. Order matters for matching loose text: most specific first. */
 export const TRIGGERS = [
@@ -40,11 +40,11 @@ export const DEFAULT_RULES = {
     name: 'Generic (no book data)',
     // [{ id, effect, skill, aliases: [] }]. effect 'maneuver' (action modes: feint, all-out attack, evaluate…) also takes
     //   self: { attack, defense, damage, skill, resist, move: formula, noDefense: bool, uses: n }  on the one who does it
-    //   target: { same keys }  on the target · contest: { stat: 'weapon' | name, vs: 'weapon' | 'defense' | name }  a quick
+    //   target: { same keys }  on the target · contest: { stat: 'weapon' | name, vs: 'weapon' | 'defense' | name, unarmed: the stat
+    //   'weapon' rolls without one }  a quick
     //   contest first ({MARGIN} = how much it won by) · then: 'attack' (attack as part of it) · turns: 0 = until its next turn
     //   starts, n = through n of its own turns (target effects count the doer's turns)
     actions: STANDARD_ACTIONS.map(a => ({ ...a, aliases: [...a.aliases] })),
-    actionsComplete: true, // `actions` is the whole list (a template without this gets STANDARD_ACTIONS in front of its own)
     aimBonus: 0,
     retreatBonus: 0,          // a number for every defense, or per defense: { "dodge": 3, "parry": 1, "block": 1, "default": 0 }
     critSuccessMax: null,     // optional: a dice total at or below this is a critical success (replaces the game system's; null = use the system's).
@@ -114,9 +114,8 @@ export const DEFAULT_RULES = {
     defaultRangedRange: 100,
     defaultMove: 5,
     defaultHp: 10,
-    // Effects written in the rules (old templates). The effects library (Settings → Effects library) replaces this: effects there win.
-    // [{ name, aliases: [], params: [], defaults: {}, text, actions: formula, actionsTimes: formula,
-    //    immune: ['{param}' or word], damageTaken: [{ match, mult: formula }], mods: { attack, defense, damage, skill, resist, move, dr, all } }]
+    missingStat: 10,          // what a stat a combatant's sheet doesn't have counts as (and a roll with no stat set rolls against)
+    // The effect definitions a fight uses: filled from the effects library when a fight starts (never stored in a template)
     macros: [],
     // Postures (off while `list` is empty): [{ name, words: [phrases that mean "take this posture"], mods, against: [{ only, mods }] }],
     // moves: [{ from, to, cost: 'free' | 'action' | n | 'turn' | 'never' }] ("*" = any; with moves, a change not listed isn't allowed;
@@ -133,6 +132,8 @@ export const DEFAULT_RULES = {
     // are always shown; `optional` ones sit behind [+], off until added. Fields: target, weapon, yards, location (aim at),
     // power, mod, posture. Keys left out use the engine's defaults; an action's own `form` wins over this.
     actionForms: {},
+    // free-form actions ("I demand it surrender"): intents, situation modifiers, effects, improvised weapons (core/narrativeRules.js)
+    narrative: NARRATIVE,
 };
 
 export const DEFAULT_SETTINGS = {
@@ -144,9 +145,8 @@ export const DEFAULT_SETTINGS = {
     rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (None) is the default
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
-    bestiaryBy: {},            // { [rules template id]: { [id]: enemy card } }: each template has its own Bestiary (an older `bestiary` moves into the one in use)
+    bestiaryBy: {},            // { [rules template id]: { [id]: enemy card } }: each template has its own Bestiary
     sideMemory: {},            // { [character key or name]: 'party'|'ally'|'enemy'|'neutral' } sides you fixed in the fight setup
     effectsBy: {},             // { [rules template id]: { effects: [definition], coreSeen: [names] } }: each template's effects library (src/effects/library.js)
-    effectsMigrated: false,    // effects once written into rules templates (macros) were moved into the library
     debug: false,              // show LLM debug panels (request, raw reply, errors, parse) in the combat screen
 };

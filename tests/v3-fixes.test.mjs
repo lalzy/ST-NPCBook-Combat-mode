@@ -63,7 +63,7 @@ test('#3: conditions[].resist: a made roll keeps the condition off, the damage s
 
 test('#1: an fx none ability that puts a condition on no longer says "no automatic effect"', () => {
     const rules = { conditions: [{ name: 'Marked', mods: { defense: '-1' } }], macros: [{ name: 'mark', condition: 'Marked' }] };
-    const a = withMacros(sheet('Ash', [{ group: 'Abilities', kind: 'roll', name: 'Hex Mark', target: 20, ability: 'spell', attack: true, fx: 'none', use: 'utility', range: 30 }]), ['mark', [], 'Hex Mark']);
+    const a = withMacros(sheet('Ash', [{ group: 'Abilities', kind: 'roll', name: 'Hex Mark', target: 20, ability: 'spell', attack: true, use: 'ranged', hits: 'direct', range: 30 }]), ['mark', [], 'Hex Mark']);
     const st = pair(rules, a, sheet('Bo'));
     forceDice(15);
     execStep(st, { actor: 'ash', action: 'cast', target: 'bo', weapon: 'Hex Mark' }, 'plan');
@@ -71,7 +71,7 @@ test('#1: an fx none ability that puts a condition on no longer says "no automat
     assert.doesNotMatch(logText(st), /no automatic effect/);
     assert.equal(condMod(st.combatants[1], 'defense'), -1, logText(st));
     // without a condition the old line stays (the narration decides)
-    const st2 = pair({}, sheet('Ash', [{ group: 'Abilities', kind: 'roll', name: 'Hex Mark', target: 20, ability: 'spell', attack: true, fx: 'none', use: 'utility' }]), sheet('Bo'));
+    const st2 = pair({}, sheet('Ash', [{ group: 'Abilities', kind: 'roll', name: 'Hex Mark', target: 20, ability: 'spell', attack: true, use: 'ranged', hits: 'direct' }]), sheet('Bo'));
     applyEffect(st2, st2.combatants[0], st2.combatants[1], st2.combatants[0].weapons[0]);
     assert.match(logText(st2), /no automatic effect/);
 });
@@ -86,7 +86,7 @@ test('#2: dice_attack counts on attacks only, dice_defense on defenses, plain di
     let r = rolls(() => { forceDice(10, 10, 10); execStep(st, { actor: 'ash', action: 'attack', target: 'bo', weapon: 'Blade' }, 'plan'); clearForcedDice(); });
     assert.equal(r[0].extraDice, 1, logText(st));
     // a save (resist) doesn't get the attack dice
-    ash.weapons.push({ name: 'Ward', ability: 'spell', fx: 'debuff', resist: 'Will', dc: 12, skill: 0 });
+    ash.weapons.push({ name: 'Ward', ability: 'spell', resist: 'Will', dc: 12, skill: 0 });
     r = rolls(() => { forceDice(10, 10); execStep(st, { actor: 'bo', action: 'cast', target: 'ash', weapon: 'Ward' }, 'plan'); clearForcedDice(); });
     assert.ok(r.every(x => !x.extraDice), logText(st));
     putCondition(st, ash, bo, 'Wary');
@@ -214,7 +214,7 @@ test('postures: changing costs what the rules say; the plan is held to the actio
     const st = pair({ postures: POSTURES }, sheet('Ash', BLADE, { posture: 'prone' }), sheet('Bo'));
     const ash = st.combatants[0];
     // free: no action used
-    ash.used = 0;
+    ash.used = 0; ash.usedBy = {};
     assert.equal(changePosture(st, ash, 'Crouching', 'plan'), true);
     assert.equal(ash.used, 1, 'prone → crouching costs one action');
     // standing from crouching is free
@@ -223,7 +223,7 @@ test('postures: changing costs what the rules say; the plan is held to the actio
     // prone → standing takes the whole turn: not after an action was used
     changePosture(st, ash, 'drop', 'plan');
     assert.equal(changePosture(st, ash, 'Standing', 'plan'), false, logText(st));
-    ash.used = 0;
+    ash.used = 0; ash.usedBy = {};
     assert.equal(changePosture(st, ash, 'Standing', 'plan'), true, logText(st));
     assert.equal(ash.used, 1);
     // an attack after that is skipped: no actions left

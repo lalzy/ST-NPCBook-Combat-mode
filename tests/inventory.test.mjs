@@ -3,7 +3,8 @@
 // Needs the sibling NPC-Book-character-sheet and RollDice folders (like setup-system.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setRules, compute, combatActions, totalDR, armorList, role } from '../../NPC-Book-character-sheet/src/engine/index.js';
+import { setRules, compute, combatActions, totalDR, armorList, role, currentEntry, setCurrent, normalizeSheet } from '../../NPC-Book-character-sheet/src/engine/index.js';
+import { spentBack } from '../src/ui/heldBack.js';
 import { GENERIC_RULES as SHEET_GENERIC } from '../../NPC-Book-character-sheet/tests/fixtures/generic-rules.mjs';
 import { rollablesFor } from '../../NPC-Book-character-sheet/src/integrations/rollDice/rollables.js';
 import { normalizePack } from '../../RollDice/src/system/packs.js';
@@ -33,6 +34,7 @@ function entry(sheet, key, name) {
         rollables: rollablesFor(sheet), combat: combatActions(sheet), dr: totalDR(sheet), armor: armorList(sheet),
         hp: c.values[role('health')] ?? null, fp: c.values[role('stamina')] ?? null, move: c.move, speed: c.values[role('speed')] ?? null,
         ac: c.ac ?? null, attrs: { ...c.attrVal }, resources: c.resources, macros: [], macroDefs: [],
+        hpName: role('health') || '', current: currentEntry(sheet),
     };
 }
 
@@ -47,7 +49,7 @@ const archer = () => ({
         ] },
         { name: 'Arrows', qty: 2, category: 'ammo', blocks: [] },
         { name: 'Magic wand', qty: 1, category: 'wand', blocks: [
-            { type: 'ability', name: 'Firebolt', kind: 'spell', roll: 'fixed', level: '12', fx: 'damage', use: 'ranged', range: 30, damage: '2d fire', cost: 1, resource: 'charges:Charges' },
+            { type: 'ability', name: 'Firebolt', kind: 'spell', roll: 'fixed', level: '12', use: 'ranged', range: 30, damage: '2d fire', cost: 1, resource: 'charges:Charges' },
             { type: 'charges', name: 'Charges', left: 1, max: 10 },
         ] },
         { name: 'Rage blade', qty: 1, category: 'weapon', blocks: [
@@ -173,4 +175,33 @@ test('Roll Dice handshake: Combat Mode tells Roll Dice it is running', async () 
     assert.equal(combatActive(), true);
     setCombatActive(null);
     assert.doesNotThrow(() => announceCombat(null));
+});
+
+test('after a fight (End & send summary): health, resources, ammo and item charges go back to the sheet; the next fight starts from them', () => {
+    const sheet = normalizeSheet(archer());
+    const st = fight({ a: sheet });
+    const ria = byId(st, 'ria');
+    ria.hp -= 5;
+    ria.fp -= 2;
+    ria.pools.find(p => p.name === 'Arrows').cur = 1;
+    ria.pools.find(p => p.name === 'Charges (Magic wand)').cur = 0;
+    const calls = [];
+    globalThis.window = { NPCBookSheet: {
+        setCurrent: (k, v) => { calls.push(['current', k, v]); return setCurrent(sheet, v); },
+        setItemQty: (k, item, q) => { calls.push(['qty', k, item, q]); sheet.equipment.find(e => e.name === item).qty = q; return true; },
+        setItemCharges: (k, item, name, left) => { calls.push(['charges', k, item, name, left]); sheet.equipment.find(e => e.name === item).blocks.find(b => b.type === 'charges' && b.name === name).left = left; return true; },
+    } };
+    try { spentBack(st); } finally { delete globalThis.window; }
+    assert.deepEqual(calls.map(x => x.slice(0, 2)), [['current', 'user'], ['qty', 'user'], ['charges', 'user']]);
+    assert.equal(calls[0][2][role('health')], ria.hp);
+    assert.equal(calls[0][2].FP, ria.fp);
+    assert.equal(sheet.equipment.find(e => e.name === 'Arrows').qty, 1);
+    assert.equal(sheet.equipment.find(e => e.name === 'Magic wand').blocks[1].left, 0);
+    assert.deepEqual(currentEntry(sheet), { hp: ria.hp, resources: { FP: ria.fp } });
+    // the next fight starts hurt and tired, with one arrow
+    const next = byId(fight({ a: sheet }), 'ria');
+    assert.equal(next.hp, ria.hp);
+    assert.equal(next.maxHp, ria.maxHp);
+    assert.equal(next.fp, ria.fp);
+    assert.equal(next.pools.find(p => p.name === 'Arrows').cur, 1);
 });

@@ -8,14 +8,13 @@
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { check, describeRoll, packOf, lastRollOf } from './system.js';
 import { log, byId } from './state.js';
-import { condMod, diceMod, resists, applyEffect, fxOf } from './effects.js';
+import { condMod, diceMod, resists, applyEffect, fxOf, helpfulOf } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
 import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll } from './resolve.js';
 import { rollDie } from './dice.js';
 import { levelOf } from './homebrew.js';
 import { signed } from '../core/text.js';
 
-const HELPFUL = ['heal', 'fp', 'buff', 'haste'];
 
 export const hasArea = (w) => !!(w?.hb?.area || w?.hb?.frag);
 
@@ -86,9 +85,9 @@ export function areaAttack(st, a, t, w, step = {}) {
                 factor /= 2;
             }
             if (immune(st, a, c, w)) continue;
-            if (dc && c !== a && !HELPFUL.includes(fxOf(w))) { saveAbility(st, a, c, { ...w, hitLoc: null }, { factor, from }); continue; }
+            if (dc && c !== a && !helpfulOf(w)) { saveAbility(st, a, c, { ...w, hitLoc: null }, { factor, from }); continue; }
             if (fxOf(w) === 'damage') { applyDamage(st, a, c, { ...w, hitLoc: null }, { factor, from, margin: placed }); hitConditions(st, a, c, w, placed || 0); }
-            else if (!(w.ability && resists(st, a, c, w, 0))) { applyEffect(st, a, c, w, {}); hitConditions(st, a, c, w, placed || 0); }
+            else if (!(w.ability && resists(st, a, c, w, 0))) { applyEffect(st, a, c, w); hitConditions(st, a, c, w, placed || 0); }
         }
     }
     if (F) fragments(st, a, w, F, center, vars, from);

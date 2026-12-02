@@ -1,4 +1,5 @@
 // Fixes to how rule data and plans are read (names, macro fields, areas, rolls). No game data: names are made up.
+import { packFor } from '../src/engine/system.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../src/core/rules.js';
@@ -17,10 +18,10 @@ const CASTER = {
         { group: 'Damage', kind: 'damage', name: 'Ember Damage', n: 1, type: 'burn', ability: 'spell' },
         { group: 'Abilities', kind: 'roll', name: 'Rolling Ember', target: 14, ability: 'spell', attack: true, ranged: true, range: 30 },
         { group: 'Damage', kind: 'damage', name: 'Rolling Ember Damage', n: 3, type: 'burn', ability: 'spell' },
-        { group: 'Abilities', kind: 'roll', name: 'Lesser Mending', target: 14, ability: 'prayer', attack: true, fx: 'heal', aim: 'ally', amount: { n: 1, sides: 6, add: 0 } },
-        { group: 'Abilities', kind: 'roll', name: 'Greater Mending', target: 14, ability: 'prayer', attack: true, fx: 'heal', aim: 'ally', amount: { n: 1, sides: 6, add: 0 } },
+        { group: 'Abilities', kind: 'roll', name: 'Lesser Mending', target: 14, ability: 'prayer', attack: true, aim: 'ally', amount: { n: 1, sides: 6, add: 0 } },
+        { group: 'Abilities', kind: 'roll', name: 'Greater Mending', target: 14, ability: 'prayer', attack: true, aim: 'ally', amount: { n: 1, sides: 6, add: 0 } },
         { group: 'Abilities', kind: 'roll', name: 'Searing Bolt', target: 14, ability: 'spell', attack: true, ranged: true, range: 30 },
-        { group: 'Abilities', kind: 'roll', name: 'Iron Hold', target: 14, ability: 'spell', attack: true, ranged: true, range: 30, fx: 'stun' },
+        { group: 'Abilities', kind: 'roll', name: 'Iron Hold', target: 14, ability: 'spell', attack: true, ranged: true, range: 30 },
         { group: 'Defense', kind: 'roll', name: 'Dodge', target: 9 },
     ],
 };
@@ -39,8 +40,8 @@ export function duel(rules = {}, a = CASTER, b = BRUTE) {
         { name: a.name, ch: a, side: 'enemy', controller: 'llm', pos: 0 },
         { name: b.name, ch: b, side: 'player', controller: 'user', pos: 10 },
     ]);
-    const cs = entries.map(e => buildCombatant(e.ch, e, R));
-    const st = createCombat({ title: 't', scene: 's', combatants: cs, rules: R, first: 'enemy' });
+    const cs = entries.map(e => buildCombatant(e.ch, e, R, packFor(R, 'classic-3d6')));
+    const st = createCombat({ title: 't', scene: 's', combatants: cs, rules: R, pack: packFor(R, 'classic-3d6'), first: 'enemy' });
     st.next = 'enemy';
     return st;
 }
@@ -88,6 +89,7 @@ const withMacros = (ch, ...m) => ({ ...ch, macros: m.map(([name, args, from]) =>
 
 export function pair(rules, a, b, pack = null) {
     const R = normalizeRules(rules);
+    pack = pack || packFor(R, 'classic-3d6');
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'llm', pos: 0 },
         { name: b.name, ch: b, side: 'enemy', controller: 'llm', pos: 1 },
@@ -167,11 +169,12 @@ test('B8: stuns from two sources apply their defense penalty once', () => {
     assert.equal(condMod(bo, 'defense'), -4);
 });
 
+import { hitConditions } from '../src/engine/resolve.js';
 test('B10: a flat heal shows no empty dice', () => {
     const st = pair({}, sheet('Ash', []), sheet('Bo', []));
     const bo = st.combatants[1]; bo.hp = 10;
-    applyEffect(st, st.combatants[0], bo, { name: 'Mend', ability: 'prayer', fx: 'heal', amount: { n: 0, sides: 6, add: 5 } });
-    assert.match(logText(st), /Mend → bo: 5 · HP 10 → 15/);
+    hitConditions(st, st.combatants[0], bo, { name: 'Mend', ability: 'prayer', hb: { heal: '5' } });
+    assert.match(logText(st), /bo heals 5 → HP 15/);
 });
 
 // ── G4 margin damage · G5 second track · G10 initiative ties ───────────

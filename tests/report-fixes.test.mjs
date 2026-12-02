@@ -1,3 +1,4 @@
+import { packFor } from '../src/engine/system.js';
 // The test report's items (A1–A13, B2–B7) and choices (B1). Earlier header: reactions and home-brew callbacks at every stage, condition forms, concentration, countdowns, summons, auto-hit
 // conditions and armor on damage tracks. Every behavior here comes from rule data in the test, none from the engine.
 import { withOldActions } from './fixtures/old-actions.mjs';
@@ -19,6 +20,7 @@ import { parseReply } from '../src/llm/parse.js';
 import { setReview, runPlan } from '../src/engine/turns.js';
 
 const D20 = normalizePack({ id: 'd20-trig', base: GENERIC_D20 });
+const CLASSIC = packFor(normalizeRules({}), 'classic-3d6');
 
 const hero = (over = {}) => ({
     key: 'npc-book-sheet:kara', sourceId: 'npc-book-sheet', name: 'Kara (you)', hp: 20, move: 6, speed: 6, ac: 12,
@@ -102,7 +104,7 @@ test('A5 a countered summon does not arrive', () => {
             macros: [{ name: 'call', params: ['who'], on: [{ at: 'cast', who: 'self', effect: { summon: { name: '{who}' } } }] }],
             reactions: { stages: ['cast'], list: [{ name: 'Counter', at: 'cast', who: 'enemy', reaction: true, only: ['spell'], effect: { cancel: true } }] },
         };
-        const k = hero({ macros: [{ name: 'call', args: ['Wolf'], arg: 'Wolf', from: 'Call', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Call', target: 5, ability: 'spell', attack: true, fx: 'none', aim: 'self', hits: 'auto' }, ...hero().combat] });
+        const k = hero({ macros: [{ name: 'call', args: ['Wolf'], arg: 'Wolf', from: 'Call', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Call', target: 5, ability: 'spell', attack: true, aim: 'self', hits: 'auto' }, ...hero().combat] });
         const st = fight(rules, { a: k });
         execStep(st, { actor: 'kara', action: 'cast', target: 'kara', weapon: 'Call' }, 'player');
         assert.match(logText(st), /is countered/);
@@ -121,7 +123,7 @@ test('A9 dice in a condition dr; A10 a param that clashes is refused; A11 a row 
     const rr = normalizeRules({ macros: [{ name: 'mp-cost', params: ['n'], scale: { max: '3', cost: '{N}' } }] });
     assert.equal(rr.macros.length, 0);
     // a trigger written on one spell answers that spell's casts, not the sword's attacks
-    const k = hero({ macros: [{ name: 'chant', args: [], from: 'Chant', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Chant', target: 5, ability: 'spell', attack: true, fx: 'none', aim: 'self', hits: 'auto' }, ...hero().combat] });
+    const k = hero({ macros: [{ name: 'chant', args: [], from: 'Chant', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Chant', target: 5, ability: 'spell', attack: true, aim: 'self', hits: 'auto' }, ...hero().combat] });
     const s2 = fight({ macros: [{ name: 'chant', on: [{ at: 'declare', who: 'self', effect: { text: 'chanting' } }] }] }, { a: k });
     forceDice(15);
     execStep(s2, { actor: 'kara', action: 'attack', target: 'ogre', weapon: 'Mace' }, 'player');
@@ -132,16 +134,16 @@ test('A9 dice in a condition dr; A10 a param that clashes is refused; A11 a row 
 });
 
 test('A6 an extra action ends with the concentration that holds it; A12/A13 phases before any roll, defenses too', () => {
-    const rules = { conditions: [{ name: 'Hasted', turns: 10, concentration: true }, { name: 'Ethereal', turns: 10, phase: 'ethereal', affects: ['ethereal'] }],
+    const rules = { conditions: [{ name: 'Hasted', turns: 10, concentration: true, mods: { actions: '1' } }, { name: 'Ethereal', turns: 10, phase: 'ethereal', affects: ['ethereal'] }],
         macros: [{ name: 'haste-cond', attack: { condition: ['Hasted'] } }] };
-    const k = hero({ macros: [{ name: 'haste-cond', args: [], from: 'Haste', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Haste', target: 20, ability: 'spell', attack: true, fx: 'haste', aim: 'ally', hits: 'auto' }, ...hero().combat] });
+    const k = hero({ macros: [{ name: 'haste-cond', args: [], from: 'Haste', row: 'ability' }], combat: [{ group: 'Abilities', kind: 'roll', name: 'Haste', target: 20, ability: 'spell', attack: true, aim: 'ally', hits: 'auto' }, ...hero().combat] });
     const st = fight(rules, { a: k });
     execStep(st, { actor: 'kara', action: 'cast', target: 'kara', weapon: 'Haste' }, 'player');
     const kk = by(st, 'kara');
-    assert.ok(conditions(kk).some(x => x.kind === 'haste'), logText(st));
+    assert.ok(conditions(kk).some(x => x.name === 'Hasted'), logText(st));
     kk.conditions = conditions(kk).filter(x => x.name !== 'Hasted');
     dropOrphans(st);
-    assert.ok(!conditions(kk).some(x => x.kind === 'haste'), logText(st));
+    assert.ok(!conditions(kk).some(x => x.name === 'Hasted'), logText(st));
     // ethereal: no roll at all
     putCondition(st, null, by(st, 'ogre'), 'Ethereal');
     st.turnLog = [];
@@ -260,7 +262,7 @@ test('B3 at "defended": only names the defense used, {D_<NAME>} is 1 for it', ()
         { name: 'Riposte', at: 'defended', who: 'self', only: ['parry'], effect: { text: 'riposte!' } },
         { name: 'Sidestep', at: 'defended', who: 'self', if: '{D_DODGE}', effect: { text: 'sidestep!' } },
     ] };
-    let st = fight(rules, { pack: null, a: BOB, b: DUEL });
+    let st = fight(rules, { pack: CLASSIC, a: BOB, b: DUEL });
     forceDice(3, 3, 3, 3, 3, 3);
     attack(st, by(st, 'bob'), by(st, 'duelist'), weapon(by(st, 'bob'), 'Sword'), 0); // the duelist parries (its best)
     clearForcedDice();
@@ -270,7 +272,7 @@ test('B3 at "defended": only names the defense used, {D_<NAME>} is 1 for it', ()
 });
 
 test('B4 {LEVEL} and {COST} at "cast"', () => {
-    const k = hero({ combat: [{ group: 'Abilities', kind: 'roll', name: 'Bolt', target: 7, ability: 'spell', attack: true, fx: 'none', aim: 'self', hits: 'auto', cost: 3 }, ...hero().combat], resources: [{ name: 'FP', max: 10 }] });
+    const k = hero({ combat: [{ group: 'Abilities', kind: 'roll', name: 'Bolt', target: 7, ability: 'spell', attack: true, aim: 'self', hits: 'auto', cost: 3 }, ...hero().combat], resources: [{ name: 'FP', max: 10 }] });
     const st = fight({ hooks: [{ name: 'Echo', at: 'cast', who: 'self', if: '{LEVEL} == 7', effect: { text: 'cast at level 7' } }, { name: 'Cost', at: 'cast', who: 'self', if: '{COST} > 0', effect: { text: 'it cost something' } }] }, { a: k });
     execStep(st, { actor: 'kara', action: 'cast', target: 'kara', weapon: 'Bolt' }, 'player');
     assert.match(logText(st), /cast at level 7/, logText(st));
@@ -327,13 +329,10 @@ function genericFight() {
     return st;
 }
 
-test('move: its own form (yards; ability and mod behind [+]), it costs the move action only; a skipped attack gives its action back', () => {
+test('move: its own form (yards; ability and mod behind [+]), it costs the move action only', () => {
     const st = genericFight();
     const u = st.combatants[0];
     putInPosture(st.rules, u, 'Lying down');
-    playerAction(st, { actor: u.id, action: 'attack', target: 'goblin_scout', weapon: null, mod: 0 });
-    assert.match(logText(st), /out of reach .* step skipped/);
-    assert.equal(leftText(st.rules, u), '1 main, 1 move', 'an attack that never happened costs nothing');
     const html = playerView(st, { actor: u.id, action: 'move' });
     assert.ok(!/data-form="target"/.test(html), 'a move shows no target (it goes toward the nearest opponent)');
     assert.match(html, /data-form="yards"[^>]*placeholder="Move 1"/);
@@ -364,4 +363,16 @@ test('move: its own form (yards; ability and mod behind [+]), it costs the move 
     assert.match(ah, /data-override="user"/);
     u.overrideUse = true;
     assert.match(playerView(st, { actor: u.id, action: 'attack' }), /Do it anyway/);
+});
+
+test('an attack out of range is still tried: it fails and its action is spent, and the form warns first', () => {
+    const st = genericFight();
+    const u = st.combatants[0];
+    putInPosture(st.rules, u, 'Lying down');
+    const html = playerView(st, { actor: u.id, action: 'attack', target: 'goblin_scout' });
+    assert.match(html, /gc-range-warn[^<]*<[^>]*><\/i>[^<]*Doing it anyway spends the action and fails/);
+    assert.match(html, /Do it \(out of range\)/);
+    playerAction(st, { actor: u.id, action: 'attack', target: 'goblin_scout', weapon: null, mod: 0 });
+    assert.match(logText(st), /out of range .* fails, the action is spent/);
+    assert.equal(leftText(st.rules, u), '0 main, 1 move');
 });

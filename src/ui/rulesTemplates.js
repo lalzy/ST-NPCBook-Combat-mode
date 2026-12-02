@@ -20,13 +20,6 @@ const copy = (o) => JSON.parse(JSON.stringify(o ?? {}));
 const pretty = (o) => JSON.stringify(o ?? {}, null, 2);
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** JSON with sorted keys, to compare two rules objects. */
-export function stableJson(v) {
-    if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
-    if (isObj(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(',')}}`;
-    return JSON.stringify(v ?? null);
-}
-
 /** An id made from a name: "Fantasy World" → "fantasy-world". */
 export const slugId = (name) => String(name ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'template';
@@ -42,27 +35,9 @@ export function uniqueId(name, taken) {
 /** True when v already has the shared shape. */
 export const isTemplateStore = (v) => isObj(v) && typeof v.active === 'string' && isObj(v.items);
 
-/**
- * A new store in the shared shape.
- * activeRules: the rules in use now. They become the active template: the built-in one with the same
- * rules, else a new template called activeName.
- */
-export function newStore({ activeRules, activeName = 'My rules', builtIns = [] } = {}) {
-    const items = {};
-    let active = builtIns[0]?.id || '';
-    if (isObj(activeRules)) {
-        const want = stableJson(activeRules);
-        // a copy of a built-in (the same rules, or a built-in's own name: an older copy of it) is that built-in, read
-        // from code from now on; anything else is the user's own template
-        const nm = String(activeRules.name ?? '').trim();
-        const hit = builtIns.find(b => stableJson(b.rules) === want)?.id || (nm && builtIns.find(b => String(b.rules?.name ?? '').trim() === nm)?.id);
-        if (hit) active = hit;
-        else {
-            active = uniqueId(activeName, (id) => builtIns.some(b => b.id === id));
-            items[active] = { name: activeName, rules: copy(activeRules), updatedAt: Date.now() };
-        }
-    }
-    return { active, items };
+/** A new store in the shared shape: the first built-in active, no templates of your own. */
+export function newStore({ builtIns = [] } = {}) {
+    return { active: builtIns[0]?.id || '', items: {} };
 }
 
 /**

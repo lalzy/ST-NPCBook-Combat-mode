@@ -7,7 +7,7 @@ import { bestiary, removeCard } from './store.js';
 
 const NPCB = 'npc_book'; // NPC Book's key in message extras and chat metadata
 
-export const chatId = () => { try { return ctx().getCurrentChatId?.() ?? null; } catch { return null; } };
+export const chatId = () => ctx().getCurrentChatId() ?? null;
 
 /** Card ids an NPC Book scene uses (its instances and what they were made from). */
 function idsIn(scene, out) {

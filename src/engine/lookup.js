@@ -1,7 +1,6 @@
-import { DEFENSES } from '../core/constants.js';
 import { norm } from '../core/text.js';
 import { inReach, dist, nearestOpponent } from './geometry.js';
-import { fxOf, aimOf, canDefend } from './effects.js';
+import { fxOf, aimOf, helpfulOf, canDefend } from './effects.js';
 import { packOf } from './system.js';
 import { signed } from '../core/text.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
@@ -78,9 +77,6 @@ export const costsOf = (w) => [
     ...(Array.isArray(w?.uses) ? w.uses : []).filter(u => u && Number(u.cost) > 0).map(u => ({ resource: u.resource, cost: Number(u.cost), ...(u.ammo ? { ammo: true } : {}) })),
 ];
 
-/** Names the health resource goes by when an item spends HP (its Consumes block names the health stat). */
-const HP_NAMES = ['hp', 'health', 'hit points'];
-
 /**
  * One of a combatant's resources (FP, mana, spell slots… from the sheet's rules): { name, cur, max, set(v) }.
  * The first resource is c.fp / c.maxFp; others live in c.pools. No name, or one it doesn't have: the first.
@@ -90,7 +86,7 @@ export function pool(c, name) {
     const other = n && Array.isArray(c?.pools) ? c.pools.find(p => p.name.toLowerCase() === n) : null;
     if (other) return { name: other.name, cur: Number(other.cur) || 0, max: Number(other.max) || 0, set: (v) => { other.cur = v; }, ...(other.kind ? { kind: other.kind } : {}) };
     // HP itself (an item that costs health to use); the first resource keeps its own name
-    if (n && n !== String(c?.fpName || 'FP').toLowerCase() && (HP_NAMES.includes(n) || n === String(c?.hpName || '').toLowerCase())) {
+    if (n && n !== String(c?.fpName || 'FP').toLowerCase() && (n === 'hp' || n === String(c?.hpName || '').toLowerCase())) {
         return { name: 'HP', cur: Number(c?.hp) || 0, max: Number(c?.maxHp) || 0, hp: true, set: (v) => { c.hp = v; } };
     }
     return { name: c?.fpName || 'FP', cur: Number(c?.fp) || 0, max: Number(c?.maxFp) || 0, set: (v) => { c.fp = v; } };
@@ -129,7 +125,7 @@ export const COUNTED = ['attack', 'ability', 'skill', 'maneuver'];
 // ── weapons in hand, defenses a turn ───────────────────────────────────
 
 /** A weapon's own name, without "attack", "swing"… and brackets: "Broadsword Swing" → "broadsword". */
-export const weaponKey = (name) => norm(String(name || '').replace(/\b(attack|damage|swing|thrust|parry|block)\b/gi, ' ').replace(/[()]/g, ' '));
+export const weaponKey = (name) => norm(String(name || '').replace(/\b(attack|damage)\b/gi, ' ').replace(/[()]/g, ' '));
 const sameWeapon = (a, b) => { const x = weaponKey(a), y = weaponKey(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
 
 /** Weapons in hand are tracked (the rules' held.weapons > 0). */
@@ -166,7 +162,7 @@ export function startHeld(rules, c) {
     return out;
 }
 /** Always ready: an unarmed attack (the sheet says so), or one whose keywords (its effects) match a held.free word. */
-const isReadyFree = (rules, w) => !!w?.unarmed || (rules.held?.free || []).some(f => attackKeywords(w).includes(` ${norm(f)} `));
+export const isReadyFree = (rules, w) => !!w?.unarmed || (rules.held?.free || []).some(f => attackKeywords(w).includes(` ${norm(f)} `));
 
 /** The weapon a defense entry uses ("Parry (Axe)" → the Axe), when that is one of `c`'s weapons. */
 export function defenseWeapon(c, d) {
@@ -179,7 +175,7 @@ export function defenseWeapon(c, d) {
 export function defenseKind(pack, d) {
     if (d?.def) return norm(d.def); // the sheet says which one it is
     const n = norm(d?.name || '');
-    return (pack?.defense?.names || DEFENSES).find(k => n.split(' ').includes(norm(k)) || n.startsWith(norm(k))) || n;
+    return (pack?.defense?.names || []).find(k => n.split(' ').includes(norm(k)) || n.startsWith(norm(k))) || n;
 }
 
 /** Modifier for using a defense again past its limit this turn (pack defense.again), 0 within it; null = not allowed. */
@@ -240,13 +236,13 @@ export function pickAbility(st, c, t) {
     const abil = c.weapons.filter(w => w.ability && canAfford(c, w));
     const best = (list) => list.reduce((b, w) => (!b || w.skill > b.skill ? w : b), null);
     const opp = t && t.side !== c.side ? t : nearestOpponent(st, c);
-    const harmful = abil.filter(w => !['ally', 'self'].includes(aimOf(w)) && !['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)) && (!opp || inReach(c, w, opp)));
-    return best(harmful) || best(abil.filter(w => ['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)))) || best(abil) || pickWeapon(c, t);
+    const harmful = abil.filter(w => !helpfulOf(w) && (!opp || inReach(c, w, opp)));
+    return best(harmful) || best(abil.filter(helpfulOf)) || best(abil) || pickWeapon(c, t);
 }
 
 /** "block", "block shield", "parry broadsword" → the defender's matching defense entry. */
 export function findDefense(c, action, arg) {
-    const kind = DEFENSES.includes(action) ? action : null;
+    const kind = action ? norm(action) : null;
     const pool = kind && kind !== 'none' ? c.defenses.filter(d => (d.def ? norm(d.def) === kind : norm(d.name).includes(kind))) : c.defenses;
     if (!pool.length) return null;
     if (arg) {
@@ -280,7 +276,7 @@ export function describeWeapon(w) {
         w.ability || '',
         w.ability ? fxDesc(w) : '',
         w.ability && aimOf(w) !== 'enemy' ? `on ${aimOf(w)}` : '',
-        (w.ability && w.use === 'utility') || w.hits === 'direct' ? 'no defense' : '',
+        w.hits === 'direct' ? 'no defense' : '',
         w.resist ? (w.dc !== null && w.dc !== undefined && w.dc !== '' ? `${w.resist} save DC ${w.dc}${w.save === 'half' ? ' (half damage on a save)' : ''}` : `resisted by ${w.resist}`) : '',
         w.ranged ? (w.range >= 1000 ? 'any range' : `range ${w.range}`) : `reach ${w.reach}`,
         fpCost(w) ? `${fpCost(w)} ${w.resource || 'FP'}` : '',
@@ -308,21 +304,11 @@ function hbText(w) {
     ];
 }
 
-/** What an ability does, in a few words. */
+/** What an ability does, in a few words: its damage, else its effect note. */
 export function fxDesc(w) {
     const dice = (d) => (d ? (Number(d.n) > 0 ? `${d.n}d${d.sides || 6}${signed(d.add)}` : `${Number(d.add) || 0}`) : '?');
-    const turns = (n) => `${n} turn${n === 1 ? '' : 's'}`;
-    switch (fxOf(w)) {
-        case 'damage': return [w.damage, ...(w.hb?.deals || [])].filter(Boolean).map(d => `${dice(d)} ${d.type || ''}`.trim()).join(' + ') || 'damage';
-        case 'heal': return `heals ${dice(w.amount)} HP`;
-        case 'fp': return `restores ${dice(w.amount)} FP`;
-        case 'buff': case 'debuff': return `${w.fx} ${signed(w.mod) || '±0'} ${w.stat}, ${turns(w.duration)}`;
-        case 'stun': return `stuns ${turns(w.duration)}`;
-        case 'disarm': return 'disarms';
-        case 'haste': return `${Number(w.mod) || 1} extra action${(Number(w.mod) || 1) === 1 ? '' : 's'} a turn, ${turns(w.duration)}`;
-        case 'poison': case 'bleed': return `${w.fx === 'poison' ? 'poisons' : 'causes bleeding'}: ${dice(w.amount)} a turn, ${turns(w.duration)}`;
-        default: return w.effect ? `effect: ${w.effect}` : 'effect up to the narration';
-    }
+    if (fxOf(w) === 'damage') return [w.damage, ...(w.hb?.deals || [])].filter(Boolean).map(d => `${dice(d)} ${d.type || ''}`.trim()).join(' + ') || 'damage';
+    return w.effect ? `effect: ${w.effect}` : 'effect up to the narration';
 }
 
 /** Inventory weapons vs abilities (spells, psionics, powers…). */

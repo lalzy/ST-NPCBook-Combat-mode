@@ -60,8 +60,8 @@ test('auto pick is memory: the weapon or ability used last, not the best in reac
     assert.equal(pickWeapon(mira, gob).name, 'Dagger Attack'); // nothing used yet: its weapon, though only Fireball reaches
     mira.lastAbility = 'Claws';
     assert.equal(pickAbility(st, mira, gob).name, 'Claws'); // used last, even out of reach
-    const w = { name: 'Club', skill: 10, damage: { n: 1, sides: 6 }, fx: 'damage' };
-    const k = { name: 'Knife', skill: 15, damage: { n: 1, sides: 4 }, fx: 'damage' };
+    const w = { name: 'Club', skill: 10, damage: { n: 1, sides: 6 } };
+    const k = { name: 'Knife', skill: 15, damage: { n: 1, sides: 4 } };
     const c = { weapons: [w, k], held: [] };
     assert.equal(pickWeapon(c, gob).name, 'Club'); // the first weapon, not the best skill
     c.held = ['Knife'];

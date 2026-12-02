@@ -1,9 +1,9 @@
-import { DEFENSES, TRIGGER_IDS } from '../core/constants.js';
-import { packOf } from '../engine/system.js';
-import { defenseNumber } from '../engine/resolve.js';
+import { TRIGGER_IDS } from '../core/constants.js';
+import { packOf, defenseActions } from '../engine/system.js';
+import { defenseNumber, isStowed } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
 import { poolText, fpText, countsUp, allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
-import { conditions, conditionText, liveConditionTexts, aimOf, fxOf } from '../engine/effects.js';
+import { conditions, conditionText, liveConditionTexts, aimOf, fxOf, helpfulOf } from '../engine/effects.js';
 import { posturesOn, postureChoices, postureText, costText } from '../engine/posture.js';
 import { locationsOn, locationList } from '../engine/locations.js';
 import { macroSummary, formOf } from '../engine/homebrew.js';
@@ -83,13 +83,20 @@ export function buildPrompt(st) {
         if (macroSummary(c)) L.push(`  home-brew: ${macroSummary(c)}`);
         if ((c.disarmed || []).length) L.push(`  dropped: ${c.disarmed.map(x => x.weapon.name).join(', ')}`);
         if (heldOn(st.rules)) {
+            const readyAct = (st.rules.actions || []).find(a => a.effect === 'ready');
             const inHand = handsMode(st.rules) && c.inHand
                 ? [c.inHand.primary ? `${c.inHand.primary} (${c.handLabels?.primary || 'primary hand'}${handsFor(c, c.inHand.primary) === 2 ? ', two-handed' : ''})` : '', c.inHand.off ? `${c.inHand.off} (${c.handLabels?.off || 'off-hand'})` : ''].filter(Boolean).join(', ')
                 : (c.held || []).join(', ');
             const quick = weaponsOnly(c).filter(w => w.hb?.ready).map(w => `${w.name} (quick draw: ${costWords(st.rules, w.hb.ready.cost)}${w.hb.ready.roll ? ` after a ${w.hb.ready.roll.stat} roll, failing costs ${costWords(st.rules, w.hb.ready.onFailure)}` : ''})`);
-            L.push(`  in hand: ${inHand || 'nothing'} (only these attack and parry; others need "ready" first, which costs ${econ.legacy ? 'the action' : costWords(st.rules, econ.costs?.ready ?? 'free')}${quick.length ? `; ${quick.join('; ')}` : ''})`);
+            L.push(`  in hand: ${inHand || 'nothing'} (only these attack and parry; ${readyAct ? `others need "${readyAct.id}" first, which costs ${econ.legacy ? 'the action' : costWords(st.rules, econ.costs?.ready ?? 'free')}` : 'nothing else can be taken in hand'}${stowedText(st, c, econ)}${quick.length ? `; ${quick.join('; ')}` : ''})`);
         }
-        const empty = weaponsOnly(c).filter(w => w.shots).map(w => `${w.name} ${Number(w.loaded) || 0}/${w.shots} loaded${!(Number(w.loaded) > 0) ? ` (ready to reload, ${w.reload} turn${w.reload === 1 ? '' : 's'})` : ''}`);
+        const reloadAct = (st.rules.actions || []).find(a => a.effect === 'reload');
+        const empty = weaponsOnly(c).filter(w => w.shots).map(w => `${w.name} ${Number(w.loaded) || 0}/${w.shots} loaded${!(Number(w.loaded) > 0) ? ` (empty: it can't shoot until reloaded${reloadAct ? ` with "${reloadAct.id}"` : ''}, ${w.reload} turn${w.reload === 1 ? '' : 's'})` : ''}`);
+        // ammo types: what each weapon is loaded with, and what else it could load
+        for (const w of weaponsOnly(c).filter(x => x.ammo)) {
+            const others = w.ammo.choices.filter(x => x.item !== w.ammo.item).map(x => `${x.item} (${(c.pools || []).find(p => p.name === x.item)?.cur ?? 0})`);
+            empty.push(`${w.name} loaded with ${w.ammo.item || `no ${w.ammo.type}`}${others.length ? `; "${reloadAct?.id || 'reload'}" can load ${others.join(', ')}` : ''}`);
+        }
         if (empty.length) L.push(`  ammo: ${empty.join('; ')}`);
         if (c.charging) L.push(`  casting: ${c.charging.weapon} (${c.charging.done}/${(() => { const w = findWeapon(c, c.charging.weapon); return w ? effectiveWeapon(st, c, w, c.charging.power).castTime : '?'; })()} turns; "cast" again to go on, anything else gives it up)`);
         if ((c.charges || []).length) L.push(`  held ready: ${c.charges.map(x => x.weapon).join(', ')} (use it again to deliver it)`);
@@ -115,7 +122,7 @@ export function buildPrompt(st) {
     if (Object.keys(lim).length) L.push(`[Defense limits] each defense a turn: ${Object.entries(lim).map(([k, n]) => `${k} ${n}×`).join(', ')}${Number(st.rules.attacksPerWeapon) ? ` · each weapon attacks ${st.rules.attacksPerWeapon}× a turn` : ''}`);
     L.push(noDefenseRolls(st)
         ? `[Defenses] none: attacks are rolled against the target's ${packOf(st).defense.passiveName}, so reactions to being attacked can only be actions (e.g. attack back)`
-        : `[Defenses] ${DEFENSES.join(', ')}`);
+        : `[Defenses] ${defenseActions(st).join(', ')}`);
     L.push(`[Triggers] ${TRIGGER_IDS.map(t => (t === 'if_hp_below' ? 'if_hp_below <n>' : t)).join(', ')}`);
     if (locationsOn(st)) { const list = locationList(st).length ? locationList(st) : Object.values(st.rules.bodies || {}).find(b => b.list?.length)?.list || []; L.push(`[Hit locations] aim an attack with "at <location>" (e.g. "goblin attack bob at ${list[0]?.name || 'torso'} with Axe"); unaimed hits land at random.${locationList(st).length ? ` ${locationList(st).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}` : ''} Combatants with their own body list it.`); }
     const sit = activeSituations(st);
@@ -127,6 +134,14 @@ export function buildPrompt(st) {
 const noDefenseRolls = (st) => packOf(st).defense.model === 'passive';
 
 /** "DR 2" (armor soaks damage) or "AC 15" (attacks must reach it). */
+/** Weapons its sheet has put away (in the pack): what readying them costs, when the rules make it differ. */
+function stowedText(st, c, econ) {
+    const away = weaponsOnly(c).filter(w => !w.hb?.ready && isStowed(c, w)).map(w => w.name);
+    if (!away.length) return '';
+    const cost = econ.legacy ? null : econ.costs?.ready_stowed;
+    return `; put away: ${away.join(', ')}${cost !== undefined && cost !== null ? ` (readying one costs ${costWords(st.rules, cost)})` : ''}`;
+}
+
 function armorText(st, c) {
     const p = packOf(st);
     if (p.defense.model === 'passive') return `${p.defense.passiveName} ${defenseNumber(st, c)}`;
@@ -138,7 +153,7 @@ function canHitNow(st, c) {
     const foes = opponents(st, c);
     const out = [];
     for (const w of c.weapons) {
-        if (w.ability && (['ally', 'self'].includes(aimOf(w)) || ['heal', 'fp', 'buff', 'haste'].includes(fxOf(w)))) continue;
+        if (w.ability && helpfulOf(w)) continue;
         if (!canAfford(c, w, st)) continue;
         const hit = foes.filter(f => inReach(c, w, f));
         if (hit.length) out.push(`${w.ability ? `cast ${w.name}` : w.name} → ${hit.map(f => `${f.id} (${dist(c, f)} yd)`).join(', ')}`);

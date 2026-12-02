@@ -121,7 +121,7 @@ test('control: afraid only gets away, charmed won\'t harm the charmer, taunted g
 
 test('support: heal, rest, revive, dispel, cleanse (on an ally, with an ability)', () => {
     const helper = (fx) => ({ ...plain('ash', {}, [{ name: fx, args: [], from: 'Mend', row: 'ability' }]), combat: [...plain('ash').combat,
-        { group: 'Abilities', kind: 'roll', name: 'Mend', target: 60, ability: 'spell', attack: true, use: 'ranged', fx: 'none', aim: 'ally', range: 10, hits: 'auto' }] });
+        { group: 'Abilities', kind: 'roll', name: 'Mend', target: 60, ability: 'spell', attack: true, use: 'ranged', aim: 'ally', range: 10, hits: 'auto' }] });
     const ally = { name: 'cy', ch: plain('cy'), side: 'player', controller: 'user', pos: 0 };
     const cast = (st) => { st.turnLog = []; forceDice(3); playerAction(st, { actor: 'ash', action: 'cast', target: 'cy', weapon: 'Mend' }); clearForcedDice(); return logOf(st); };
     let st = duel(helper('heal'), plain('bo'), [ally]);
@@ -155,7 +155,7 @@ test('traits: regeneration heals each turn; an aura puts its condition on allies
 
 test('teleport: the user moves away from its nearest enemy', () => {
     const a = { ...plain('ash', {}, [{ name: 'teleport', args: ['6'], from: 'Blink', row: 'ability' }]), combat: [...plain('ash').combat,
-        { group: 'Abilities', kind: 'roll', name: 'Blink', target: 60, ability: 'spell', attack: true, use: 'ranged', fx: 'none', aim: 'self', hits: 'auto' }] };
+        { group: 'Abilities', kind: 'roll', name: 'Blink', target: 60, ability: 'spell', attack: true, use: 'ranged', aim: 'self', hits: 'auto' }] };
     const st = duel(a, plain('bo'));
     playerAction(st, { actor: 'ash', action: 'cast', target: 'ash', weapon: 'Blink' });
     assert.equal(Math.abs(by(st, 'ash').pos - by(st, 'bo').pos), 7, logOf(st));
@@ -163,7 +163,7 @@ test('teleport: the user moves away from its nearest enemy', () => {
 
 test('revive wakes someone passed out; darkness puts its condition on everyone in the area', () => {
     const caster = (fx, args = []) => ({ ...plain('ash', {}, [{ name: fx, args, from: 'Spell', row: 'ability' }]), combat: [...plain('ash').combat,
-        { group: 'Abilities', kind: 'roll', name: 'Spell', target: 60, ability: 'spell', attack: true, use: 'ranged', fx: 'none', aim: 'any', range: 20, hits: 'auto' }] });
+        { group: 'Abilities', kind: 'roll', name: 'Spell', target: 60, ability: 'spell', attack: true, use: 'ranged', aim: 'any', range: 20, hits: 'auto' }] });
     let st = duel(caster('revive'), plain('bo'), [{ name: 'cy', ch: plain('cy'), side: 'player', controller: 'user', pos: 0 }]);
     const cy = by(st, 'cy');
     cy.status = 'down'; cy.exhausted = true;
@@ -198,7 +198,7 @@ test('a core summon spell: the creature joins for its rounds; a Summoned creatur
     hooks.summon = (name) => ({ ...plain(name.toLowerCase()), name, macros: name === 'Wraith' ? [trait('temporary', '1', 'vanish')] : [] });
     try {
         const caster = { ...plain('ash'), macros: [{ name: 'summon', args: ['Skeleton', '2', '3'], from: 'Raise Dead', row: 'ability' }],
-            combat: [{ group: 'Abilities', kind: 'roll', name: 'Raise Dead', target: 90, ability: 'spell', attack: true, fx: 'none', aim: 'self', hits: 'auto', cost: 1, resource: 'Fatigue' }, ...plain('ash').combat] };
+            combat: [{ group: 'Abilities', kind: 'roll', name: 'Raise Dead', target: 90, ability: 'spell', attack: true, aim: 'self', hits: 'auto', cost: 1, resource: 'Fatigue' }, ...plain('ash').combat] };
         const st = duel(caster);
         forceDice(5);
         playerAction(st, { actor: 'ash', action: 'cast', target: 'ash', weapon: 'Raise Dead' });

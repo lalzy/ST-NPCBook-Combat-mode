@@ -63,7 +63,7 @@ export function guessSide(ch) {
  */
 export function sheetChanged(ch) {
     const id = npcId(ch);
-    try { return !!id && (window.NPCBook?.templateChanges?.(id) || []).includes(`ext:${SHEET_ID}`); } catch { return false; }
+    return !!id && window.NPCBook.templateChanges(id).includes(`ext:${SHEET_ID}`);
 }
 
 /** Problems that block the start (ok: false), and lines to show. */

@@ -36,6 +36,8 @@ import { pool, isReady, countsUp, poolText } from './lookup.js';
 import { signed } from '../core/text.js';
 import { startCountdown, summon, endFight } from './scenario.js';
 import { knockedDown } from './wounds.js';
+import { handsMode } from './held.js';
+import { norm } from '../core/text.js';
 
 export const STAGES = ['turnStart', 'turnEnd', 'declare', 'cast', 'roll', 'hit', 'defense', 'defended', 'damage', 'damaged', 'condition', 'move', 'down', 'countdown'];
 
@@ -166,11 +168,22 @@ function fire(st, stage, ctx, x, t, allowed) {
     if (prep) go(st, stage, ctx, x, t, prep);
 }
 
+/**
+ * A `held` trigger (a shield's block): counting hands, the item it is written on (its src) must be in one of them.
+ * Without hands (rules.held.hands 0) nothing is held, so it always works.
+ */
+function inHand(st, x, t) {
+    if (!handsMode(st.rules)) return true;
+    const n = norm(t.src);
+    return !!n && (x.held || []).some(h => norm(h) === n);
+}
+
 /** May trigger `t` of `x` go off now? Its checks only (nothing paid or changed): { other, vars, spend }, or null. */
 function ready(st, stage, ctx, x, t, allowed) {
     if (!answers(t, x, ctx)) return null;
     if (t.only?.length && !onlyOk(t.only, stage, ctx)) return null;
     if (!rowAllows(t, x, stage, ctx)) return null;
+    if (t.held && !inHand(st, x, t)) return null;
     if (t.reaction) {
         if (!allowed.includes(stage)) return null;
         if (x.status !== 'ok' || isStunned(x)) return null;
@@ -312,6 +325,17 @@ function applyEffect(st, x, other, E, ctx, vars) {
 /** A turn starts for `c`: its per-turn trigger uses count again. */
 export const resetTriggerUses = (c) => { c.trigTurn = {}; };
 
+/**
+ * A trigger's perTurn / perFight: a whole number (0 = no limit). Text naming an effect param ("{uses}") is kept until
+ * the param is put in; a param put in reads as "(3)".
+ */
+export function useCount(v) {
+    const s = String(v ?? '').trim();
+    if (/\{\s*[A-Za-z_]+\s*\}/.test(s)) return s;
+    const n = Number(s.replace(/[()\s]/g, ''));
+    return Math.max(0, Math.floor(Number.isFinite(n) ? n : 0));
+}
+
 /** Normalize one trigger (rules hooks / reactions, a macro's or a condition's `on`). null when it has no valid stage. */
 export function normalizeTrigger(t, { reaction = false } = {}) {
     if (!t || typeof t !== 'object') return null;
@@ -331,8 +355,11 @@ export function normalizeTrigger(t, { reaction = false } = {}) {
         ...(typeof t.ask === 'boolean' ? { ask: t.ask } : {}),
         cost: String(t.cost ?? '').trim(),
         pay: t.pay && typeof t.pay === 'object' ? Object.fromEntries(Object.entries(t.pay).map(([k, v]) => [String(k).trim(), String(v ?? '')])) : {},
-        perTurn: Math.max(0, Math.floor(Number(t.perTurn) || 0)),
-        perFight: Math.max(0, Math.floor(Number(t.perFight) || 0)),
+        // a count, or an effect param still to be put in ("{uses}": a block's uses a round)
+        perTurn: useCount(t.perTurn),
+        perFight: useCount(t.perFight),
+        // true: only while the item it is written on is in hand (counting hands): a shield's block
+        ...(t.held === true ? { held: true } : {}),
         roll: R,
         effect: structuredClone(E),
         text: String(t.text || '').trim(),

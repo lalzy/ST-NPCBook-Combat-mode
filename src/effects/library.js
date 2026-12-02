@@ -1,14 +1,11 @@
 // The effects library: every named effect a fight knows, and how it works. Abilities and items on the character sheet
 // pick effects from here by name (their `effects` list); this is the only place an effect is defined.
-// Stored in this extension's settings (`effects`), imported and exported as an effects template (effects.json).
+// Stored in this extension's settings (`effectsBy`, one library per rules template), imported and exported as an effects template (effects.json).
 //
 // An effect has the shape of a home-brew definition (src/engine/homebrew.js): { name, aliases, params, defaults, text,
 // actions, actionsTimes, immune, damageTaken, mods, attack fields… }. Names are lower-case words joined by "-".
-// Effects used to live in the rules templates (`macros`): they are moved here once (migrateEffects).
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeMacroDef, normalizeMacroDefs } from '../engine/homebrew.js';
-import { ctx } from '../core/context.js';
-import { SHEET_ID } from '../core/constants.js';
 import { templateRules } from '../ui/rulesTemplates.js';
 import { BUILT_INS } from '../core/builtins.js';
 
@@ -18,24 +15,13 @@ const FORMAT = 'combat-mode-effects';
 const str = (v) => String(v ?? '').trim();
 const copy = (o) => JSON.parse(JSON.stringify(o ?? null));
 
-/**
- * Each rules template has its own effects library: settings.effectsBy[template id] = { effects: [...], coreSeen: [names] }.
- * An older install's one library (settings.effects) goes to the template in use when this version starts.
- */
+/** Each rules template has its own effects library: settings.effectsBy[template id] = { effects: [...], coreSeen: [names] }. */
 export const effectsScopeId = () => String(settings().rulesTemplates?.active || 'builtin:core');
 function scope() {
     const s = settings();
-    if (!s.effectsBy || typeof s.effectsBy !== 'object' || Array.isArray(s.effectsBy)) s.effectsBy = {};
     const id = effectsScopeId();
-    if (!s.effectsBy[id] || typeof s.effectsBy[id] !== 'object') s.effectsBy[id] = {};
-    const sc = s.effectsBy[id];
-    if (Array.isArray(s.effects)) {
-        if (!Array.isArray(sc.effects) || !sc.effects.length) sc.effects = s.effects;
-        if (!sc.coreSeen) sc.coreSeen = Array.isArray(s.coreEffectsSeen) && s.coreEffectsSeen.length ? s.coreEffectsSeen : s.coreEffectsSeeded ? [...FIRST_CORE] : [];
-        delete s.effects; delete s.coreEffectsSeen; delete s.coreEffectsSeeded;
-    }
-    if (!Array.isArray(sc.effects)) sc.effects = [];
-    return sc;
+    if (!s.effectsBy[id]) s.effectsBy[id] = { effects: [], coreSeen: [] };
+    return s.effectsBy[id];
 }
 
 /** The stored list of the template in use (live): [definition as written]. */
@@ -163,31 +149,9 @@ export function importEffects(json, mode = 'merge') {
 }
 
 /**
- * Effects used to be written into the rules templates (`macros`) of this extension and of the character sheet.
- * Once, they are copied into the library (names already there are kept). The rules keep them until you remove them;
- * a fight reads the library over them.
- */
-export function migrateEffects() {
-    const s = settings();
-    if (s.effectsMigrated) return 0;
-    const found = [];
-    const fromStore = (st) => Object.values(st?.items || {}).forEach(t => found.push(...effectsIn(t?.rules)));
-    fromStore(s.rulesTemplates);
-    try { fromStore(ctx().extensionSettings?.[SHEET_ID]?.rulesTemplates); } catch { /* no sheet */ }
-    s.effectsMigrated = true;
-    if (!found.length) { saveSettings(); return 0; }
-    const r = importEffects(found, 'keep');
-    return r.added;
-}
-
-/**
  * The core effects (block, parry, dodge, counter-spell…: src/core/core.js) come with the extension: added to the
  * library once (names already there are kept). After that they are yours to edit or delete; `restore` puts them back.
  */
-/** The core effects of the first version that shipped them (a library seeded then has had these offered). */
-const FIRST_CORE = ['block', 'parry', 'dodge', 'counter-spell', 'blast', 'bleed', 'bind', 'stun', 'blind', 'silence', 'tie-up',
-    'resist', 'weak', 'immune', 'no-condition', 'bloodless', 'berserk', 'first-aid', 'tourniquet', 'cure'];
-
 /**
  * Add the core effects to the library: each one once (a newer version's new core effects are added when it loads; one
  * the user deleted isn't brought back). Same-named effects of the user's are kept. restore: every core effect again, as shipped.
@@ -195,15 +159,8 @@ const FIRST_CORE = ['block', 'parry', 'dodge', 'counter-spell', 'blast', 'bleed'
 export function seedCoreEffects(restore = false) {
     const sc = scope();
     const defaults = templateEffects();
-    const seen = new Set(Array.isArray(sc.coreSeen) ? sc.coreSeen : []);
+    const seen = new Set(sc.coreSeen);
     const todo = restore ? defaults : defaults.filter(d => !seen.has(d.name));
-    // core effects already in the library from before effects had a ui: they get the core's ui (nothing else changes)
-    let touched = false;
-    for (const d of defaults.filter(x => x.ui)) {
-        const own = store().find(x => str(x?.name).toLowerCase() === d.name && !x.ui);
-        if (own) { own.ui = copy(d.ui); touched = true; }
-    }
-    if (touched && !todo.length) changed();
     sc.coreSeen = [...new Set([...seen, ...defaults.map(d => d.name)])];
     if (!todo.length) { saveSettings(); return 0; }
     return importEffects(copy(todo), restore ? 'merge' : 'keep').added;

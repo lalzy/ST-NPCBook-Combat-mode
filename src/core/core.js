@@ -13,7 +13,8 @@
 // Fatigue goes up as you pay for things (shown counting up: countUp); past the max (over-exerting) you pass
 // out. An ally next to you (1 yard) wakes you with a primary action; a hit wakes you at -20. You wake fully tired.
 // Flee: at 30 yards from every enemy you get away, and the fight ends (ran away).
-// Reactions (core effects, asked in a pop-up): block (shield), parry, dodge, counter-spell. A critical can't be stopped.
+// Reactions (core effects, asked in a pop-up): block (a shield in hand), parry, dodge, counter-spell. A critical can't be stopped.
+// Reloading: a weapon with the reload effect has one shot, then reloads at its cost (bow: minor, crossbow: primary).
 
 import { STANDARD_ACTIONS } from './constants.js';
 
@@ -47,16 +48,19 @@ export const CORE_RULES = {
     extra: 'primary',
     costs: {
       attack: 'primary', ability: 'primary', skill: 'primary', maneuver: 'primary', aim: 'primary', wake: 'primary',
-      move_toward: 'minor', move_away: 'minor', flee: 'minor', ready: 'minor', reload: 'minor', posture: 'minor',
+      move_toward: 'minor', move_away: 'minor', flee: 'minor', ready: 'primary', reload: 'minor', posture: 'minor',
       none: 'free', surrender: 'free',
     },
     uses: { minor: ['primary'] },
   },
-  // the whole action list (nothing is built in): Weapon, Ability, Move, Flee, Surrender, Wake
-  actionsComplete: true,
+  // the whole action list (nothing is built in): Weapon, Ability, Move, Flee, Surrender, Wake, Swap held, Reload
   actions: [
     ...STANDARD_ACTIONS.map(a => ({ ...a, aliases: [...a.aliases] })),
     { id: 'wake', label: 'Wake', effect: 'wake', aliases: ['wake', 'wakes', 'rouse', 'shake awake', 'revive'] },
+    // only what is in hand attacks: taking another weapon in hand is its own action (a primary one)
+    { id: 'swap', label: 'Swap held', effect: 'ready', aliases: ['swap', 'swap held', 'switch weapon', 'draw', 'unsheathe', 'ready', 'readies', 'take up'] },
+    // an empty weapon (the reload effect) can't shoot until reloaded; what reloading costs is the weapon's own (bow: minor)
+    { id: 'reload', label: 'Reload', effect: 'reload', aliases: ['reload', 'reloads', 'nock', 'load'] },
   ],
   hitLocations: {
     random: '',
@@ -159,18 +163,31 @@ const C = {
   confused: { name: 'Confused', turns: 2, confused: true, resist: { stat: 'Mind' }, text: 'attacks anyone at random for 2 turns (resisted with Mind)' },
   invisible: { name: 'Invisible', turns: 3, mods: { attacked: '-40' }, text: '-40 to attacks against it for 3 turns' },
   dark: { name: 'In darkness', turns: 2, mods: { attack: '-20', skill: '-20' }, text: '-20 to attacks and skills for 2 turns' },
+  // a short blinding (powder, a flash): Blinded for 2 turns only
+  dazzled: { name: 'Dazzled', turns: 2, mods: { attack: '-40', skill: '-40' }, text: 'blinded for 2 turns: -40, random target and hit location' },
+  // weapon coatings (an item's ability used on oneself): attack fields on the weapon in the primary hand while they last
+  envenomed: { name: 'Envenomed weapon', turns: 0, weapon: { only: ['physical'], hits: 1, condition: ['Poisoned'] },
+    text: 'venom on the weapon in hand: its next hit Poisons (then it is used up; lasts the fight)' },
+  fireOiled: { name: 'Burning weapon', turns: 3, weapon: { only: ['melee'], deals: [{ dice: '1d4', type: 'fire' }], condition: ['Burning'] },
+    text: 'burning oil on the weapon in hand: its hits do +1d4 fire and set the one hit Burning, 3 turns' },
+  holyOiled: { name: 'Blessed weapon', turns: 3, weapon: { only: ['physical'], deals: [{ dice: '1d4', type: 'holy' }] },
+    text: 'holy oil on the weapon in hand: its hits do +1d4 holy, 3 turns' },
 };
 const MAGIC = ['Hasted', 'Slowed', 'Blessed', 'Cursed', 'Shielded', 'Armored', 'Invisible', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Silenced', 'In darkness', 'Inspired'];
-const HARMFUL = ['Bleeding*', 'Burning', 'Chilled', 'Poisoned', 'Rotting', 'Smitten', 'Slowed', 'Cursed', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Blinded', 'Stunned', 'Silenced', 'Rooted', 'Grappled', 'Fumbled', 'Woken', 'In darkness'];
+const HARMFUL = ['Bleeding*', 'Burning', 'Chilled', 'Poisoned', 'Rotting', 'Smitten', 'Slowed', 'Cursed', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Blinded', 'Dazzled', 'Stunned', 'Silenced', 'Rooted', 'Grappled', 'Fumbled', 'Woken', 'In darkness'];
 
 /** The Core rules' damage types (each a damage-type effect: damage-cut, damage-cold…). */
 const DAMAGE_TYPES = ['cut', 'pierce', 'blunt', 'fire', 'cold', 'shock', 'poison', 'arcane', 'necrotic', 'holy'];
+/** The physical ones: their hits have the keyword "physical" (what an immaterial foe ignores). */
+const PHYSICAL = ['cut', 'pierce', 'blunt'];
 
 /** The core effects: shipped in the effects library (added once; edit or delete them like your own). */
 export const CORE_EFFECTS = [
   // ── reactions ──
-  { name: 'block', text: 'shield: block a melee or ranged hit outright (reaction, 2 Fatigue, 3 a round)',
-    on: [{ name: 'Block', at: 'hit', who: 'self', only: ['melee', 'ranged'], if: NOT_CRIT, reaction: true, pay: { Fatigue: '2' }, perTurn: 3, effect: { cancel: true }, text: 'blocks with the shield' }] },
+  // a shield's block: uses a round and Fatigue each are its params (a buckler: block 2 1; a tower shield: block 4 2)
+  { name: 'block', params: ['uses', 'fatigue'], defaults: { uses: '3', fatigue: '2' }, ui: { fields: { uses: 'number', fatigue: 'number' } },
+    text: 'shield: block a melee or ranged hit outright, only while the shield is in hand (reaction, {fatigue} Fatigue, {uses} a round)',
+    on: [{ name: 'Block', at: 'hit', who: 'self', only: ['melee', 'ranged'], if: NOT_CRIT, reaction: true, held: true, pay: { Fatigue: '{fatigue}' }, perTurn: '{uses}', effect: { cancel: true }, text: 'blocks with the shield' }] },
   { name: 'parry', text: 'parry a melee hit with a weapon-skill roll (reaction, 1 Fatigue, once a round)',
     on: [{ name: 'Parry', at: 'hit', who: 'self', only: ['melee'], if: NOT_CRIT, reaction: true, pay: { Fatigue: '1' }, perTurn: 1, roll: { stat: 'weapon' }, effect: { cancel: true }, text: 'parries' }] },
   { name: 'dodge', text: 'dodge a hit with an Athletics roll (reaction, 1 Fatigue, once a round)',
@@ -186,7 +203,7 @@ export const CORE_EFFECTS = [
   { name: 'damage', params: ['dice', 'type'], defaults: { dice: '1d6', type: '' }, text: 'deals {dice} {type} damage (a roll such as 1d8+2, or a static number)',
     deals: [{ dice: '{dice}', type: '{type}' }], ui: { fields: { dice: 'dice', type: 'damageType' }, uses: ['successRoll'] } },
   // ── damage types: what a damage effect's type names, and what immune / resist / weak match ──
-  ...DAMAGE_TYPES.map(t => ({ name: `damage-${t}`, kind: 'damage-type', damageType: t, text: `${t} damage` })),
+  ...DAMAGE_TYPES.map(t => ({ name: `damage-${t}`, kind: 'damage-type', damageType: t, text: `${t} damage`, ...(PHYSICAL.includes(t) ? { keywords: ['physical'] } : {}) })),
   // ── on an attack, weapon or spell: what a hit does ──
   { name: 'blast', params: ['yd'], defaults: { yd: '2' }, ui: { fields: { yd: 'number' } }, text: 'hits everyone within {yd} yards of where it lands', area: { radius: '{YD}', falloff: '1', hits: 'all' } },
   { name: 'armor-pierce', params: ['amount'], defaults: { amount: '10' }, ui: { fields: { amount: 'number' } }, text: 'ignores {amount} of the armor (Defense)', armorPierce: '{AMOUNT}' },
@@ -203,6 +220,7 @@ export const CORE_EFFECTS = [
   { name: 'bind', aliases: ['root'], text: 'the one hit is Rooted for 2 rounds', condition: 'Rooted' },
   { name: 'stun', text: 'the one hit loses its next primary action', condition: 'Stunned' },
   { name: 'blind', text: 'the one hit is Blinded (-40)', condition: 'Blinded' },
+  { name: 'dazzle', text: 'the one hit is Dazzled: blinded (-40) for 2 turns', condition: 'Dazzled', conditions: [C.dazzled] },
   { name: 'silence', text: "the one hit can't cast spells for 2 rounds", condition: 'Silenced' },
   { name: 'tie-up', text: 'the one hit is Bound', condition: 'Bound' },
   // ── ongoing damage (a condition on the one hit) ──
@@ -244,6 +262,8 @@ export const CORE_EFFECTS = [
   { name: 'weak', params: ['type', 'mult'], defaults: { mult: '2' }, ui: { fields: { type: 'damageType', mult: 'number' } }, text: 'takes x{mult} from {type}', damageTaken: [{ match: '{type}', mult: '{MULT}' }] },
   { name: 'immune', params: ['type'], ui: { fields: { type: 'damageType' } }, text: 'nothing {type} affects it (no damage, no effect)', immune: ['{type}'] },
   { name: 'no-condition', params: ['what'], ui: { fields: { what: 'condition' } }, text: 'never gets {what}', immuneConditions: ['{what}'] },
+  { name: 'immaterial', text: 'immaterial: physical damage (cut, pierce, blunt) does nothing to it, and it can deal none itself (only magic and other non-physical damage)',
+    immune: ['physical'], cantDeal: ['physical'] },
   { name: 'bloodless', text: "can't bleed (no Bleeding, no bleeding severed limb)", immuneConditions: ['Bleeding*', 'Severed limb'] },
   { name: 'berserk', text: 'when anyone starts bleeding, goes Berserk on them until they are dead',
     on: [{ name: 'Berserk', at: 'condition', who: 'any', only: ['Bleeding*', 'Severed limb'], effect: { condition: 'Berserk', conditionOn: 'self', fixate: 'subject' } }] },
@@ -253,11 +273,22 @@ export const CORE_EFFECTS = [
     on: [{ name: 'Reflect', at: 'damaged', who: 'self', if: '{INJURY} > 1', effect: { hurt: 'floor({INJURY} / 2)' }, text: 'reflects the blow' }] },
   { name: 'aura', params: ['what', 'yd'], defaults: { what: 'Inspired', yd: '2' }, ui: { fields: { what: 'condition', yd: 'number' } }, text: 'allies within {yd} yards are {what} (Inspired: +5 to all rolls) at the start of its turn',
     conditions: [C.inspired], on: [{ name: 'Aura', at: 'turnStart', who: 'self', effect: { aura: { radius: '{YD}', condition: '{what}', hits: 'allies' } } }] },
-  // ── ending conditions: on an ability (First Aid, a healing spell) or an item's ability (bandages, a tourniquet) ──
+  // ── ending conditions: on an ability (First Aid, a healing spell) or an item's ability (bandages). The tourniquet is for spells only ──
   { name: 'first-aid', text: 'stops bleeding (not a severed limb)', ends: ['Bleeding*'] },
+  // ── weapons: reloading, and coatings (an oil or a venom, an item ability used on oneself) ──
+  // (its param is not named "cost": that is a built-in variable)
+  { name: 'reload', params: ['action'], defaults: { action: 'minor' }, ui: { fields: { action: 'text' } },
+    text: 'one shot, then it has to be reloaded: reloading costs the {action} action', shots: '1', reload: { cost: '{action}' } },
+  { name: 'fast-reload', text: 'reloading costs one action less (crossbow: minor instead of primary, bow: no action)', reloadDown: '1' },
+  { name: 'venom-coat', text: 'venom on the weapon in hand: its next hit Poisons (lasts the fight)', condition: 'Envenomed weapon', conditions: [C.envenomed, C.poisoned] },
+  { name: 'fire-oil', text: 'burning oil on the weapon in hand: +1d4 fire and Burning on its hits, 3 turns', condition: 'Burning weapon', conditions: [C.fireOiled, C.burning] },
+  { name: 'holy-oil', text: 'holy oil on the weapon in hand: +1d4 holy on its hits, 3 turns', condition: 'Blessed weapon', conditions: [C.holyOiled] },
   { name: 'tourniquet', text: 'stops the bleeding of one severed limb', ends: ['Severed limb'], endsMax: 1 },
   { name: 'cure', params: ['what'], ui: { fields: { what: 'condition' } }, text: 'ends {what} on the one it is used on', ends: ['{what}'] },
 ];
+// effects that help whoever they land on: an ability that picks one first aims at an ally (ui.aim)
+const ALLY_AIMED = ['heal', 'rest', 'revive', 'cure', 'regeneration', 'resist', 'immune', 'no-condition', 'shield', 'haste', 'armor-buff', 'invisible', 'first-aid', 'temporary'];
+for (const e of CORE_EFFECTS) if (ALLY_AIMED.includes(e.name)) e.ui = { fields: {}, uses: [], ...(e.ui || {}), aim: 'ally' };
 
 // the Core rules bring the core effects: they go in this template's effects library (each template has its own)
 CORE_RULES.effects = CORE_EFFECTS;
