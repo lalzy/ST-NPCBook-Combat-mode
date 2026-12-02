@@ -56,7 +56,8 @@ function helplessBlock(st) {
       </div>`;
 }
 
-export function turnPanelView(st, ui) {
+/** split: the review's narration is drawn apart as its own card (phone design, reviewView). */
+export function turnPanelView(st, ui, split = false) {
     let body;
     if (choosing(st)) body = `<h3 class="gc-warn-text">${esc(st.pending.owner)}: your choice</h3><p class="gc-muted gc-small">The step waits for it.</p>` + resultsBlock(st);
     else if (st.pending) body = defendView(st, ui) + resultsBlock(st);
@@ -68,7 +69,7 @@ export function turnPanelView(st, ui) {
               ${button('manual', `${icon('paste')} Paste a reply instead`)}`;
             break;
         case 'review':
-            body = reviewView(st, ui);
+            body = reviewView(st, ui, split);
             break;
         case 'player':
             body = playerView(st, ui.form, ui) + resultsBlock(st)

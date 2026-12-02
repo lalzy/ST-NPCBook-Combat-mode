@@ -7,7 +7,7 @@ import { formulaError } from '../core/formula.js';
 import { normalizeMacroDefs } from '../engine/homebrew.js';
 import { esc } from '../core/text.js';
 import { DEFAULT_SYSTEM_PROMPT } from '../llm/prompt.js';
-import { updateTagInstruction } from './startDetection.js';
+import { updateStartInstruction } from './startDetection.js';
 import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system, diceLabel } from '../engine/system.js';
 import { ctx } from '../core/context.js';
@@ -39,11 +39,9 @@ export function mountSettingsPanel() {
         </div>
         <div class="inline-drawer-content">
           <div class="gc-settings">
-          <label class="checkbox_label"><input type="checkbox" id="gc_detect"${s.detectTag ? ' checked' : ''}> React when an LLM message contains the start tag</label>
-          <label class="checkbox_label"><input type="checkbox" id="gc_inject"${s.injectTagInstruction ? ' checked' : ''}> Let the chat LLM start combat: tell it to write the start tag when a fight breaks out</label>
-          <label class="checkbox_label"><input type="checkbox" id="gc_auto"${s.autoStartCombat ? ' checked' : ''}> Start combat mode at once when the tag appears (enemies in the scene pre-ticked). Off: a notice you click instead</label>
+          <label class="checkbox_label"><input type="checkbox" id="gc_llmstart"${s.llmStart ? ' checked' : ''}> Let the chat LLM start combat: it writes a <code>"combat"</code> JSON block when a fight breaks out</label>
+          <label class="checkbox_label"><input type="checkbox" id="gc_auto"${s.autoStartCombat ? ' checked' : ''}> Open the fight setup at once for a <code>"combat"</code> block (in a reply, or a greeting that starts with a fight). Off: a notice you click instead</label>
           <small>The wand menu's <b>Combat mode</b> button still starts (or resumes) a fight any time.</small>
-          <label>Start tag <input id="gc_tag" class="text_pole" type="text" value="${esc(s.startTag)}"></label>
           <small>Reply length: uses <b>Response (tokens)</b> from your SillyTavern connection settings. Reasoning models need room to think, so give it 2000 or more.</small>
           <label>Combat system prompt <small>(blank = built-in)</small>
             <textarea id="gc_sys" class="text_pole" rows="5" placeholder="${esc(DEFAULT_SYSTEM_PROMPT)}">${esc(s.systemPrompt)}</textarea>
@@ -69,10 +67,8 @@ export function mountSettingsPanel() {
       </div>`);
 
     const $ = (id) => document.getElementById(id);
-    $('gc_detect').addEventListener('change', (e) => { settings().detectTag = e.target.checked; saveSettings(); updateTagInstruction(); });
+    $('gc_llmstart').addEventListener('change', (e) => { settings().llmStart = e.target.checked; saveSettings(); updateStartInstruction(); });
     $('gc_auto').addEventListener('change', (e) => { settings().autoStartCombat = e.target.checked; saveSettings(); });
-    $('gc_inject').addEventListener('change', (e) => { settings().injectTagInstruction = e.target.checked; saveSettings(); updateTagInstruction(); });
-    $('gc_tag').addEventListener('change', (e) => { settings().startTag = e.target.value.trim() || '[COMBAT START]'; saveSettings(); updateTagInstruction(); });
     $('gc_bestiary_guess').addEventListener('change', (e) => { settings().bestiaryGuess = e.target.checked; saveSettings(); });
     $('gc_bestiary_on').addEventListener('change', (e) => { settings().bestiaryEnabled = e.target.checked; saveSettings(); bestiarySettingChanged(); });
     $('gc_debug').addEventListener('change', (e) => { settings().debug = e.target.checked; saveSettings(); document.dispatchEvent(new CustomEvent('gc-debug-changed')); });

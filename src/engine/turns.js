@@ -14,6 +14,7 @@ import { evalFormula, formulaVars } from '../core/formula.js';
 import { applySituations, effectiveWeapon } from './abilityRules.js';
 import { turnHpRolls, healedHpRolls } from './dying.js';
 import { byInitiative, advance } from './initiative.js';
+import { space } from './space.js';
 
 /** Is `c` one of the combatants taking this turn? (turn order: the current turn's ids; by side: everyone) */
 export const inTurn = (st, c) => !Array.isArray(st.turnIds) || st.turnIds.includes(c.id);
@@ -258,8 +259,8 @@ export function editCombatant(st, id, field, value) {
         log(st, `(edit) ${c.id} ${name} ${shownValue(st.rules, name, before, c.maxFp, c)} → ${shownValue(st.rules, name, c.fp, c.maxFp, c)}`);
         fatigueCheck(st, c);
     } else if (field === 'pos') {
-        c.pos = Number(value) || 0;
-        log(st, `(edit) ${c.id} position → ${c.pos} yd`);
+        c.pos = space().parsePos(value);
+        log(st, `(edit) ${c.id} position → ${space().posText(c.pos)}`);
     } else if (field === 'posture') {
         // set by hand: no cost
         if (putInPosture(st.rules, c, value)) log(st, `(edit) ${c.id} posture → ${c.posture.name}`);

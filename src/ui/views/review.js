@@ -2,7 +2,8 @@ import { esc } from '../../core/text.js';
 import { allActionIds, effectOf } from '../../engine/lookup.js';
 import { options, button, icon, flags } from '../html.js';
 
-export function reviewView(st, ui) {
+/** The review panel. split: the narration and its buttons are drawn apart (narrationCard, phone design). */
+export function reviewView(st, ui, split = false) {
     const rv = st.review;
     const llm = st.combatants.filter(c => c.controller === 'llm');
     const all = st.combatants.map(c => c.id);
@@ -37,24 +38,39 @@ export function reviewView(st, ui) {
 
     return `
       <h3>${enemyNext ? (llm.some(c => c.side === 'player') ? 'LLM plan for enemies and allies' : 'LLM plan for the enemy turn') : 'LLM narration before your turn'} · check it</h3>
-      ${ui.error ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ui.error)}. Paste a reply below, or ask again.</div>` : ''}
-      <label class="gc-block">Narration
-        <textarea class="text_pole" rows="3" data-rv="narr">${esc(rv.narration || '')}</textarea>
-      </label>
+      ${ui.error && !split ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ui.error)}. Paste a reply under Raw reply, or ask again.</div>` : ''}
+      ${split ? '' : narrationBlock(st, ui)}
+      <details class="gc-details gc-raw">
+        <summary>Raw reply (edit or paste, then re-read)</summary>
+        <textarea class="text_pole" rows="6" data-rv="raw">${esc(rv.raw || '')}</textarea>
+        ${button('reparse', `${icon('rotate')} Re-read reply`, { cls: 'gc-btn-small' })}
+      </details>
       ${enemyNext ? `
         <div class="gc-sub">Plan <span class="gc-muted">· runs top to bottom</span></div>
         ${rv.steps.map(stepRow).join('') || '<div class="gc-muted">No steps. The enemy side will do nothing.</div>'}
         ${button('add-step', `${icon('plus')} Add step`, { cls: 'gc-btn-small' })}`
         : (rv.steps.length ? `<div class="gc-flag gc-flag-warn">${icon('circle-info')} The reply had ${rv.steps.length} plan step(s), but it's your turn next, so they're ignored.</div>` : '')}
-      ${rv.unparsed?.length ? `<div class="gc-flag gc-flag-warn">${icon('circle-info')} Lines not understood: ${rv.unparsed.map(l => `“${esc(l)}”`).join(', ')}</div>` : ''}
-      <details class="gc-details"${ui.error || ui.manual ? ' open' : ''}>
-        <summary>Raw reply (edit or paste, then re-read)</summary>
-        <textarea class="text_pole" rows="6" data-rv="raw">${esc(rv.raw || '')}</textarea>
-        ${button('reparse', `${icon('rotate')} Re-read reply`, { cls: 'gc-btn-small' })}
-      </details>
-      <div class="gc-row-end">
+      ${rv.unparsed?.length ? `<div class="gc-flag gc-flag-warn">${icon('circle-info')} Lines not understood: ${rv.unparsed.map(l => `“${esc(l)}”`).join(', ')}</div>` : ''}`;
+}
+
+/** Ask again / Run plan and the editable narration. */
+function narrationBlock(st, ui) {
+    const rv = st.review;
+    const enemyNext = rv.next === 'enemy';
+    return `
+      <div class="gc-row-end gc-rv-actions">
         <span class="gc-muted gc-small gc-grow">${rv.blocking ? 'Fix or remove the flagged items first.' : 'Every item was checked against the sheets.'}</span>
         ${button('ask', `${icon('rotate-right')} Ask again`)}
         ${button('apply', enemyNext ? `${icon('play')} Run plan` : `${icon('play')} Start your turn`, { cls: 'gc-primary', disabled: rv.blocking })}
-      </div>`;
+      </div>
+      <label class="gc-block">Narration
+        <textarea class="text_pole" rows="3" data-rv="narr">${esc(rv.narration || '')}</textarea>
+      </label>`;
+}
+
+/** Phone design: the narration as its own small card above the combatants (the plan goes below them). */
+export function narrationCard(st, ui) {
+    return `<section class="gc-panel gc-narr" aria-label="Narration">
+      ${ui.error ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ui.error)}. Paste a reply under Raw reply, or ask again.</div>` : ''}
+      ${narrationBlock(st, ui)}</section>`;
 }

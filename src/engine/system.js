@@ -1,7 +1,7 @@
 // The game system a fight uses. Packs, rolls and their wording come from Roll Dice: window.RollDice.system.
 // A fight keeps the pack it started with (st.pack). Every check goes through check() below.
 import { rollDie } from './dice.js';
-import { hooks } from './hooks.js';
+import { emit } from './hooks.js';
 
 let override = null;
 /** Tests: supply the Roll Dice system API without a browser. */
@@ -112,7 +112,7 @@ export function check(st, value, opts = {}) {
     const dp = Number.isFinite(Number(opts.dc)) ? partsOf(opts.dcParts, opts.dc) : null;
     if (dp) r.dcParts = dp;
     try { r.chance = s.chance(p, value, opts.dc); } catch { /* debug only */ }
-    try { hooks.roll?.(r); } catch { /* debug only */ }
+    emit('roll', r);
     return r;
 }
 

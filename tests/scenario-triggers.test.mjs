@@ -12,7 +12,7 @@ import { attack, applyDamage, execStep } from '../src/engine/resolve.js';
 import { putCondition, conditions } from '../src/engine/effects.js';
 import { inReach } from '../src/engine/geometry.js';
 import { tickCountdowns, startCountdown, addCombatant } from '../src/engine/scenario.js';
-import { hooks } from '../src/engine/hooks.js';
+import { hooks, on } from '../src/engine/hooks.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { parseReply } from '../src/llm/parse.js';
 import { setReview, runPlan } from '../src/engine/turns.js';
@@ -237,11 +237,11 @@ test('mixed pools: a modifier per die kind (mods pool_<kind>) and the row\'s own
     const k = hero({ macros: [{ name: 'aided', args: [], from: 'Helped', row: 'trait' }], combat: [{ group: 'Attack', name: 'Blaster Attack', target: 1, pool: { good: 1 } }, { group: 'Damage', kind: 'damage', name: 'Blaster Damage', n: 0, sides: 6, add: 4, type: 'energy' }] });
     const st = fight(rules, { a: k, pack: POOL });
     const rolls = [];
-    hooks.roll = (r) => rolls.push(r);
+    const off = on('roll', (r) => rolls.push(r));
     try {
         forceDice(4, 4, 4, 1); // good: hit+boon · boost: hit+boon, hit+boon · bad: blank → 3 hits, 3 boons
         attack(st, by(st, 'kara'), by(st, 'ogre'), weapon(by(st, 'kara'), 'Blaster'), 0);
-    } finally { hooks.roll = null; clearForcedDice(); }
+    } finally { off(); clearForcedDice(); }
     assert.deepEqual(rolls[0].kinds, ['good', 'boost', 'boost', 'bad'], logText(st));
     assert.match(logText(st), /kara Spend boons/);
 });

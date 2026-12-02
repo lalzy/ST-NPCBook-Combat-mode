@@ -6,6 +6,7 @@ import { fatigueCheck } from './resolve.js';
 import { defaultPosture, postureText } from './posture.js';
 import { noteLiveConditions } from './effects.js';
 import { startCountdown } from './scenario.js';
+import { space } from './space.js';
 
 /**
  * A new fight. reactions: the LLM's combatants' reactions ([{ actor, trigger, value, action, arg, target, fired }],
@@ -40,6 +41,8 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         // fight-wide situations that are on (rules.situations names); null = the rules' own "on" flags
         situations: Array.isArray(situations) ? situations : (rules?.situations || []).filter(x => x.on).map(x => x.name),
     };
+    // the active space puts everyone where it wants them (a grid: on squares); the line keeps the setup's yards
+    for (const c of combatants) space().place?.(st, c, null);
     setupInitiative(st, amb);
     if (!amb) { const s = sideStart(st, first); if (s) st.next = s; }
     applySituations(st);
@@ -54,11 +57,11 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
 }
 
 export const byId = (st, id) => st.combatants.find(c => c.id === id);
-import { hooks } from './hooks.js';
+import { emit } from './hooks.js';
 
 export const log = (st, line) => {
     st.turnLog.push(line);
-    try { hooks.line?.(st, line); } catch { /* debug only */ }
+    emit('line', st, line);
 };
 export const active = (c) => c && c.status === 'ok';
 /** Out of the fight but still alive and in reach of a finishing blow. */

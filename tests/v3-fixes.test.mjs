@@ -13,7 +13,7 @@ import { validateReview } from '../src/engine/validate.js';
 import { buildPrompt } from '../src/llm/prompt.js';
 import { editCombatant } from '../src/engine/turns.js';
 import { forceDice, clearForcedDice } from '../src/engine/dice.js';
-import { hooks } from '../src/engine/hooks.js';
+import { hooks, on } from '../src/engine/hooks.js';
 import { normalizePack } from '../../RollDice/src/system/packs.js';
 import { GENERIC_D20 } from '../../RollDice/tests/fixtures/packs.mjs';
 
@@ -36,8 +36,8 @@ const logText = (st) => st.turnLog.join('\n');
 /** The rolls made while `fn` runs. */
 function rolls(fn) {
     const out = [];
-    hooks.roll = (r) => out.push(r);
-    try { fn(); } finally { hooks.roll = null; }
+    const off = on('roll', (r) => out.push(r));
+    try { fn(); } finally { off(); }
     return out;
 }
 

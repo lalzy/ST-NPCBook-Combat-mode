@@ -27,6 +27,18 @@ body.gc-combat-active #send_form { opacity: .35; pointer-events: none; }
 .gc-main { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
 .gc-transcript { flex: 1 1 340px; max-height: calc(100vh - 140px); overflow: auto; }
 .gc-right { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+/* phone and portrait design: narration card, combatants, turn panel (plan, raw reply last, debug), transcript at the bottom.
+   The narration card is compact: buttons without their helper text, a two-line narration box */
+#gc_overlay:not(.gc-desk) .gc-main { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+#gc_overlay:not(.gc-desk) .gc-right { flex: none; width: 100%; }
+#gc_overlay:not(.gc-desk) .gc-transcript { order: 1; flex: none; width: 100%; box-sizing: border-box; max-height: 40vh; }
+#gc_overlay:not(.gc-desk) .gc-turn > .gc-raw { order: 1; }
+#gc_overlay:not(.gc-desk) .gc-rv-actions > .gc-grow { display: none; }
+.gc-narr { padding: 8px 10px; gap: 6px; }
+.gc-narr .gc-rv-actions { flex-wrap: nowrap; }
+.gc-narr .gc-rv-actions .gc-btn { flex: 1 1 0; justify-content: center; margin: 0; }
+.gc-narr .gc-block { display: block; font-size: 0; } /* the label text goes; the box says what it is */
+.gc-narr textarea { font-size: initial; width: 100%; box-sizing: border-box; margin: 0; height: 3.6em; min-height: 0; resize: vertical; }
 .gc-panel { background: var(--gc-panel); border: 1px solid var(--gc-border); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .gc-panel h3 { margin: 0; font-size: 1.05em; }
 .gc-turn { max-height: calc(100vh - 300px); overflow: auto; }
@@ -40,15 +52,31 @@ body.gc-combat-active #send_form { opacity: .35; pointer-events: none; }
 .gc-tr-text { white-space: pre-line; line-height: 1.5; }
 .gc-tr-engine .gc-tr-text, .gc-tr-plan .gc-tr-text { font-family: var(--monoFontFamily, monospace); font-size: .85em; }
 
-.gc-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-.gc-unit { border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
-.gc-side-player { border-left-width: 1px; box-shadow: inset 0 2px 0 var(--gc-accent); }
-.gc-side-enemy { box-shadow: inset 0 2px 0 var(--gc-orange); }
+.gc-roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+/* one combatant: two lines (type · name · controller · loaded ammo / resources that fit · position), chevron for the rest.
+   The HP bar is the card's bottom edge, not a line of its own. */
+.gc-unit {
+    --c: var(--gc-accent); border: 1px solid var(--gc-border); border-left: 3px solid var(--c); border-radius: 8px; padding: 5px 8px 7px;
+    display: flex; flex-direction: column; gap: 4px; min-width: 0;
+    background: linear-gradient(var(--c), var(--c)) no-repeat left bottom / var(--hp, 100%) 3px;
+}
+.gc-unit-ally { --c: #5fcf98; }
+.gc-unit-enemy { --c: var(--gc-orange); }
 .gc-unit-out { opacity: .5; }
-.gc-unit-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.gc-hpbar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); }
-.gc-hpbar > div { height: 6px; border-radius: 3px; background: var(--gc-accent); }
-.gc-side-enemy .gc-hpbar > div { background: var(--gc-orange); }
+.gc-unit-l1 { display: flex; gap: 6px; align-items: center; min-width: 0; white-space: nowrap; }
+.gc-unit-type { flex: none; font-size: .7em; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #1b1406; background: var(--c); border-radius: 4px; padding: 1px 5px; }
+.gc-unit-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gc-unit-ctl { flex: none; font-size: .85em; }
+.gc-unit-ammo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .85em; }
+.gc-unit-ammo::before { content: '· '; opacity: .6; }
+.gc-unit-toggle { margin-left: auto; flex: none; }
+.gc-unit-l2 { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.gc-unit-res { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; height: 30px; overflow: hidden; }
+.gc-unit-open .gc-unit-res { height: auto; row-gap: 4px; }
+.gc-unit-res > *, .gc-unit-pos { display: flex; align-items: center; gap: 3px; height: 30px; white-space: nowrap; font-size: .9em; }
+.gc-unit-pos { flex: none; }
+.gc-unit-l2 input { width: 3.6em; height: 26px; margin: 0; padding: 1px 3px; box-sizing: border-box; }
+.gc-unit-more { display: flex; flex-direction: column; gap: 4px; }
 .gc-unit-fields { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .gc-unit-fields label { display: flex; align-items: center; gap: 4px; }
 .gc-unit-fields input { width: 4.2em; margin: 0; }
@@ -205,8 +233,7 @@ body.gc-combat-active #send_form { opacity: .35; pointer-events: none; }
     .gc-right { flex: none; width: 100%; gap: 10px; }
     .gc-turn { max-height: none; overflow: visible; }
     .gc-panel { padding: 10px; border-radius: 10px; }
-    .gc-roster { grid-template-columns: 1fr; gap: 8px; }
-    .gc-unit-fields input { width: 3.8em; }
+    .gc-roster { grid-template-columns: 1fr; gap: 6px; }
     .gc-form .gc-btn { justify-content: center; }
     .gc-btn { min-height: 44px; }
     .gc-btn-small, .gc-icon-btn { min-height: 36px; min-width: 36px; }
@@ -340,7 +367,7 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 
 /* ══ Combat screen: desktop design (window wider than tall; arena.js adds .gc-desk, views/desktop.js draws it) ══
    A floating card over SillyTavern, not the whole screen: minimize / maximize / close (= end combat) in its header.
-   The three sides as card groups side by side (each as wide as its cards need), then transcript | turn panel.
+   Your party over allies | enemies, then transcript | turn panel.
    The phone design above is unchanged and used when the window is taller than wide. */
 #gc_overlay.gc-desk {
     inset: 3vh 2.5vw; display: block; overflow: hidden; justify-content: initial;
@@ -367,12 +394,15 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 @media (max-width: 1300px) { .gc-desk .gc-dk-stages .gc-stage:not(.gc-stage-on) { display: none; } }
 .gc-desk.gc-win-min .gc-dk-stages .gc-stage:not(.gc-stage-on) { display: none; }
 
-/* the three sides */
-.gc-desk .gc-dk-sides { display: grid; gap: 10px; max-height: 40vh; min-height: 0; }
+/* the sides: party over allies | enemies. Cards never get wider than their column; their content wraps downwards. */
+.gc-desk .gc-dk-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; max-height: 40vh; min-height: 0; }
+.gc-desk .gc-dk-friends { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+.gc-desk .gc-dk-friends > .gc-dk-side-party { flex: 1 1 auto; }
+.gc-desk .gc-dk-friends > .gc-dk-side-ally { flex: 0 1 auto; }
 .gc-desk .gc-dk-side {
     --c: var(--dk-party); border: 1px solid var(--gc-border); border-top: 4px solid var(--c); border-radius: 8px; padding: 6px 8px;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px; align-content: start;
-    min-width: 0; min-height: 0; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 6px; align-content: start;
+    min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto;
 }
 .gc-desk .gc-dk-side-ally { --c: var(--dk-ally); }
 .gc-desk .gc-dk-side-enemy { --c: var(--dk-enemy); }
@@ -386,21 +416,23 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 .gc-desk .gc-dk-enemy { --c: var(--dk-enemy); }
 .gc-desk .gc-dk-out { opacity: .45; }
 .gc-desk .gc-dk-unit-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.gc-desk .gc-dk-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-desk .gc-dk-name { flex: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gc-desk .gc-dk-name .gc-muted { font-size: .85em; }
-.gc-desk .gc-dk-fields { display: flex; align-items: center; gap: 6px; flex: none; }
+.gc-desk .gc-dk-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .gc-desk .gc-dk-fields label { display: flex; align-items: center; gap: 3px; font-size: .9em; }
 .gc-desk .gc-dk-fields input { width: 5ch !important; margin: 0 !important; padding: 1px 3px; }
 .gc-desk .gc-dk-fields select { width: 11ch !important; margin: 0 !important; padding: 1px 3px; }
-.gc-desk .gc-dk-hp { display: flex; align-items: center; gap: 6px; font-size: .8em; opacity: .9; white-space: nowrap; }
-.gc-desk .gc-dk-hp .gc-hpbar { flex: 1 1 auto; height: 5px; }
+.gc-desk .gc-dk-hp { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: .8em; opacity: .9; }
+.gc-desk .gc-dk-hp > span { white-space: nowrap; }
+.gc-desk .gc-dk-hp .gc-hpbar { flex: 1 1 120px; height: 5px; }
 .gc-desk .gc-dk-hp .gc-hpbar > div { height: 5px; background: var(--c); }
-.gc-desk .gc-dk-info { font-size: .8em; opacity: .75; line-height: 1.35; }
+.gc-desk .gc-dk-info { font-size: .8em; opacity: .75; line-height: 1.35; overflow-wrap: anywhere; }
 .gc-desk .gc-dk-info .gc-conds { display: inline-flex; opacity: 1; }
 .gc-desk .gc-dk-unit { position: relative; }
 .gc-desk .gc-dk-addcond, .gc-desk .gc-dk-addcond:not([open]) { position: static; display: block; width: 100%; }
 .gc-desk .gc-dk-addcond .gc-unit-fields input, .gc-desk .gc-dk-addcond .gc-unit-fields select { width: auto !important; margin: 0 !important; }
 .gc-desk .gc-dk-addcond .gc-unit-fields input[type="number"] { width: 5ch !important; }
+.gc-desk .gc-dk-addcond .gc-unit-fields > * { min-width: 0; max-width: 100%; }
 
 /* transcript | turn panel */
 .gc-desk .gc-dk-main { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr); gap: 10px; min-height: 0; }
@@ -425,9 +457,14 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 .gc-desk .gc-next { flex-wrap: nowrap; gap: 12px; }
 .gc-desk .gc-next > .gc-grow { font-size: .85em; opacity: .75; }
 .gc-desk .gc-next .gc-btn { flex: none; white-space: nowrap; min-height: 36px; }
-.gc-desk .gc-next, .gc-desk .gc-turn > .gc-row-end:has(> [data-act="apply"]) {
+.gc-desk .gc-next {
     position: sticky; bottom: -14px; z-index: 1; margin: 0 -14px -14px; padding: 10px 14px 12px; border-top: 1px solid var(--gc-border);
     background: linear-gradient(var(--gc-panel), var(--gc-panel)), var(--SmartThemeBlurTintColor, #15161a); border-radius: 0 0 12px 12px;
+}
+/* stage 1: Ask again / Run plan stay at the top of the panel, above the narration */
+.gc-desk .gc-turn > .gc-rv-actions {
+    position: sticky; top: -14px; z-index: 1; margin: -4px -14px 0; padding: 8px 14px; border-bottom: 1px solid var(--gc-border);
+    background: linear-gradient(var(--gc-panel), var(--gc-panel)), var(--SmartThemeBlurTintColor, #15161a);
 }
 /* stage 1: plan | reactions */
 .gc-desk .gc-dk-rvcols { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; align-items: start; }
@@ -529,3 +566,9 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 /* An ability with charges: a target for each charge (views/player.js) */
 .gc-charges { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-end; border: 1px dashed var(--gc-blue); border-radius: 8px; padding: 4px 8px; }
 .gc-charges > span { flex-basis: 100%; }
+
+/* panels other extensions add (window.CombatMode.api.addPanel) */
+.gc-ext-panels { display: flex; flex-direction: column; gap: 10px; }
+.gc-ext-panel { border: 1px solid var(--gc-border); border-radius: 10px; padding: 8px 10px; }
+.gc-ext-title { margin: 0 0 6px; font-size: .95em; }
+.gc-pos-text { width: 7em; }

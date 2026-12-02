@@ -25,10 +25,12 @@ import { headerView } from './views/header.js';
 import { transcriptView } from './views/transcript.js';
 import { rosterView } from './views/roster.js';
 import { turnPanelView } from './views/turnPanel.js';
+import { narrationCard } from './views/review.js';
 import { choiceModal, choiceClick } from './views/choice.js';
 import { desktopView, wantsDesktop, arrangeReview, DESK_SCROLLERS } from './views/desktop.js';
 import { esc } from '../core/text.js';
-import { hooks } from '../engine/hooks.js';
+import { hooks, emit } from '../engine/hooks.js';
+import { drawPanels } from './panels.js';
 import { REACTIONS_ID } from '../reactions/table.js';
 import { addCombatant } from '../engine/scenario.js';
 import { characterNamed, pickJoiner } from './joining.js';
@@ -41,7 +43,7 @@ let desk = false;      // desktop design on screen (window wider than tall); oth
 let win = 'normal';    // desktop card: 'normal' | 'max' | 'min'
 
 function freshUi() {
-    return { editTr: null, manual: false, error: '', form: {}, def: { mod: 0, retreat: false }, dbgOpen: {}, check: null, judging: false, judgeError: '' };
+    return { editTr: null, unitOpen: {}, error: '', form: {}, def: { mod: 0, retreat: false }, dbgOpen: {}, check: null, judging: false, judgeError: '' };
 }
 
 export const isOpen = () => !!root;
@@ -69,14 +71,30 @@ export function openArena(state) {
     win = 'normal';
     window.addEventListener('resize', onResize);
     lockChat(true);
+    emit('open', st);
     persist();
     render();
     if (st.phase === 'thinking') ask();
 }
 
+// ── for other extensions (window.CombatMode.api) ──────────────────────
+
+/** The open fight (null when the combat screen is closed). Live: change it only through act / edit. */
+export const current = () => st;
+
+/** A player-controlled combatant acts (step: { actor, action, target, weapon, yards, to, mod, … }), as the turn form does. */
+export function act(step) { change(s => playerAction(s, step)); }
+
+/** Change a combatant's field by hand, as the roster does (field: hp, fp, pos, posture, …). */
+export function edit(id, field, value) { change(s => editCombatant(s, id, field, value)); }
+
+/** Redraw the screen (a panel's own state changed). */
+export function refresh() { render(); }
+
 /** Close the screen. save=false leaves chat metadata untouched (used when the chat itself changes). */
 export function closeArena({ save = true } = {}) {
     if (save) persist();
+    if (st) emit('close', st);
     root?.remove();
     root = null;
     window.removeEventListener('resize', onResize);
@@ -98,6 +116,7 @@ function persist() {
     if (!chatMeta()) return;
     chatMeta()[MODULE] = st;
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
+    emit('change', st);
 }
 
 /** Switch design when the window changes between wider-than-tall and taller-than-wide. */
@@ -113,6 +132,7 @@ function renderDesktop() {
     const keep = switched ? [] : [...root.querySelectorAll(DESK_SCROLLERS)].map(el => el.scrollTop);
     root.innerHTML = desktopView(st, ui, win) + choiceModal(st, ui);
     if (st.phase === 'review' && !st.pending) arrangeReview(root);
+    drawPanels(root.querySelector('.gc-dk-main'), st, { prepend: true });
     [...root.querySelectorAll(DESK_SCROLLERS)].forEach((el, i) => { if (keep[i] !== undefined) el.scrollTop = keep[i]; });
     if (switched) { const tr = root.querySelector('.gc-dk-main .gc-transcript'); if (tr) tr.scrollTop = tr.scrollHeight; }
     if (st.phase === 'over' && !st.finale) queueMicrotask(runFinale);
@@ -124,17 +144,20 @@ function render() {
     desk = false;
     root.className = '';
     const scrollers = [...root.querySelectorAll('.gc-transcript, .gc-turn')].map(el => el.scrollTop);
+    const split = st.phase === 'review' && !st.pending;
     root.innerHTML = `
       <div class="gc-shell">
         ${headerView(st)}
         <div class="gc-main">
           ${transcriptView(st, ui)}
           <div class="gc-right">
-            ${rosterView(st)}
-            ${turnPanelView(st, ui)}
+            ${split ? narrationCard(st, ui) : ''}
+            ${rosterView(st, ui.unitOpen)}
+            ${turnPanelView(st, ui, split)}
           </div>
         </div>
       </div>${choiceModal(st, ui)}`;
+    drawPanels(root.querySelector('.gc-right'), st);
     [...root.querySelectorAll('.gc-transcript, .gc-turn')].forEach((el, i) => { if (scrollers[i] !== undefined) el.scrollTop = scrollers[i]; });
     if (st.phase === 'over' && !st.finale) queueMicrotask(runFinale);
 }
@@ -185,7 +208,6 @@ function change(fn, { undoable = true } = {}) {
 async function ask() {
     const mine = st;
     ui.error = '';
-    ui.manual = false;
     mine.phase = 'thinking';
     render();
     let raw = '', error = '', dbg = null;
@@ -300,7 +322,6 @@ async function onClick(e) {
         }
         case 'manual':
             setReview(st, emptyReview());
-            ui.manual = true;
             persist(); render();
             return;
         case 'ask': return ask();
@@ -414,6 +435,7 @@ async function onClick(e) {
         case 'rm-reaction':
             change(s => s.reactions.splice(Number(d.i), 1));
             return;
+        case 'unit-more': ui.unitOpen[d.id] = !ui.unitOpen[d.id]; return render();
         case 'tr-edit': ui.editTr = Number(d.i); return render();
         case 'tr-cancel': ui.editTr = null; return render();
         case 'tr-save': {
@@ -594,6 +616,7 @@ async function endCombat() {
     popup.dlg.querySelector('#gc_summary')?.addEventListener('input', () => { latest = text(); });
     const result = await showing;
     if (result !== c.POPUP_RESULT.AFFIRMATIVE && result !== 2) return;
+    emit('end', st, { summary: result === c.POPUP_RESULT.AFFIRMATIVE ? latest : null });
     delete chatMeta()[MODULE];
     (c.saveMetadataDebounced || c.saveMetadata)?.call(c);
     // End & send summary only: what the fight changed goes back to the sheets (End without summary leaves them as they

@@ -3,12 +3,12 @@
  * .gc-shell layout) is unchanged and still used when the window is taller than wide.
  *
  * A floating card, not the whole screen: header with the turn steps, Undo and the window buttons
- * (minimize, maximize, close = end combat); the three sides as card groups side by side, each as wide as its cards
- * need; below, the transcript on the left and the turn panel (turnPanel.js, every feature kept) on the right.
+ * (minimize, maximize, close = end combat); your party over allies on the left, enemies on the right; below, the
+ * transcript on the left and the turn panel (turnPanel.js, every feature kept) on the right.
  */
 import { poolText, fpText, shownValue, countsUp } from '../../engine/lookup.js';
 import { esc } from '../../core/text.js';
-import { options, button, icon } from '../html.js';
+import { options, button, icon, posInput } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';
 import { conditions, conditionText, effDr, effMove, STATS } from '../../engine/effects.js';
 import { transcriptView } from './transcript.js';
@@ -32,7 +32,7 @@ export function wantsDesktop() {
 }
 
 /** party = your characters, ally = fights on your side, enemy = the other side. */
-const groupOf = (c) => (c.side === 'enemy' ? 'enemy' : (c.role === 'ally' || (c.role !== 'party' && c.controller === 'llm')) ? 'ally' : 'party');
+export const groupOf = (c) => (c.side === 'enemy' ? 'enemy' : (c.role === 'ally' || (c.role !== 'party' && c.controller === 'llm')) ? 'ally' : 'party');
 
 function header(st, win) {
     const cur = st.phase === 'over' ? null : st.phase;
@@ -85,7 +85,7 @@ function card(st, c) {
           <div class="gc-dk-fields">
             <label>HP<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="hp" value="${c.hp}" title="max ${c.maxHp}"></label>
             ${c.maxFp > 0 ? `<label>${esc(c.fpName || 'FP')}<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="fp" value="${shownValue(st.rules, c.fpName || 'FP', c.fp, c.maxFp, c)}" title="max ${c.maxFp}"></label>` : ''}
-            <label>Pos<input class="text_pole" type="number" step="1" data-roster="${id}" data-f="pos" value="${c.pos}"></label>
+            <label>Pos${posInput(c)}</label>
             <select class="text_pole" data-roster="${id}" data-f="status" aria-label="Status of ${id}">${options(STATUSES, c.status)}</select>${c.posture ? `<select class="text_pole" data-roster="${id}" data-f="posture" aria-label="Posture of ${id}" title="${esc(postureText(c))}">${options((st.rules.postures?.list || []).map(x => x.name), c.posture.name)}</select>` : ''}
           </div>
         </div>
@@ -104,17 +104,21 @@ function card(st, c) {
       </article>`;
 }
 
-function sides(st) {
-    const groups = [['party', 'Your party'], ['ally', 'Allies'], ['enemy', 'Enemies']]
-        .map(([g, title]) => ({ g, title, list: st.combatants.filter(c => groupOf(c) === g) }));
-    const cols = groups.map(x => (x.list.length ? `minmax(300px, ${x.list.length}fr)` : 'minmax(150px, .5fr)')).join(' ');
+function side(st, g, title) {
+    const list = st.combatants.filter(c => groupOf(c) === g);
     return `
-      <div class="gc-dk-sides" style="grid-template-columns:${cols}">
-        ${groups.map(x => `
-          <section class="gc-dk-side gc-dk-side-${x.g}" aria-label="${x.title}">
-            <h4>${x.title} <span class="gc-muted">${x.list.filter(c => c.status === 'ok').length} standing</span></h4>
-            ${x.list.map(c => card(st, c)).join('') || '<div class="gc-muted gc-small">None</div>'}
-          </section>`).join('')}
+      <section class="gc-dk-side gc-dk-side-${g}" aria-label="${title}">
+        <h4>${title} <span class="gc-muted">${list.filter(c => c.status === 'ok').length} standing</span></h4>
+        ${list.map(c => card(st, c)).join('') || '<div class="gc-muted gc-small">None</div>'}
+      </section>`;
+}
+
+/** Your party over allies on the left, enemies on the right. */
+function sides(st) {
+    return `
+      <div class="gc-dk-sides">
+        <div class="gc-dk-friends">${side(st, 'party', 'Your party')}${side(st, 'ally', 'Allies')}</div>
+        ${side(st, 'enemy', 'Enemies')}
       </div>`;
 }
 

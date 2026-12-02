@@ -36,6 +36,8 @@ import { pool, isReady, countsUp, poolText } from './lookup.js';
 import { signed } from '../core/text.js';
 import { startCountdown, summon, endFight } from './scenario.js';
 import { knockedDown } from './wounds.js';
+import { dist } from './geometry.js';
+import { emit } from './hooks.js';
 import { handsMode } from './held.js';
 import { norm } from '../core/text.js';
 
@@ -96,6 +98,9 @@ export function runTriggers(st, stage, ctx) {
     ctx.stage = stage;
     ctx.vars = { ...(ctx.vars || {}) };
     if (!st?.combatants?.length) return ctx;
+    // other extensions see the stage first and may change ctx (mod, cancel, damage…) before the combatants' triggers
+    emit('stage', st, stage, ctx);
+    if (ctx.cancel) return ctx;
     st._trig = (st._trig || 0) + 1;
     try {
         if (st._trig > 4) return ctx; // a trigger's effect that sets off triggers: a few levels only
@@ -266,7 +271,7 @@ function applyEffect(st, x, other, E, ctx, vars) {
     if (E.defendWith?.stat) ctx.defendWith = { stat: E.defendWith.stat, mod: roll(E.defendWith.mod), by: x };
     if (E.strike) {
         // strike.target 'next': at another enemy of the owner (not the one in this event), the nearest
-        const next = E.strike?.target === 'next' ? st.combatants.filter(o => o.side !== x.side && o !== other && o.status === 'ok').sort((p, q) => Math.abs(p.pos - x.pos) - Math.abs(q.pos - x.pos))[0] : null;
+        const next = E.strike?.target === 'next' ? st.combatants.filter(o => o.side !== x.side && o !== other && o.status === 'ok').sort((p, q) => dist(p, x) - dist(q, x))[0] : null;
         if (E.strike?.target === 'next') { if (next) strikeAt(st, x, next, E.strike, vars); else log(st, `${x.id}: no one else to strike`); }
         else strikeAt(st, x, other, E.strike, vars);
     }
@@ -283,7 +288,7 @@ function applyEffect(st, x, other, E, ctx, vars) {
         const r = Math.max(0, roll(E.aura.radius ?? 0));
         const hits = E.aura.hits === 'enemies' ? 'enemies' : E.aura.hits === 'all' ? 'all' : 'allies';
         for (const o of st.combatants) {
-            if (o.status !== 'ok' || Math.abs(o.pos - x.pos) > r) continue;
+            if (o.status !== 'ok' || dist(o, x) > r) continue;
             if (hits === 'allies' && o.side !== x.side) continue;
             if (hits === 'enemies' && o.side === x.side) continue;
             for (const name of Array.isArray(E.aura.condition) ? E.aura.condition : [E.aura.condition]) if (name) putCondition(st, x, o, String(name), { margin: Number(vars.MARGIN) || 0 });

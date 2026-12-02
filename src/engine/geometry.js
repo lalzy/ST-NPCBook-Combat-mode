@@ -1,8 +1,18 @@
 import { active } from './state.js';
 import { formOf } from './homebrew.js';
+import { space } from './space.js';
 
-/** One line of positions, in yards. Distance is the gap between two combatants. */
-export const dist = (a, b) => Math.abs(a.pos - b.pos);
+/** Distance in yards between two combatants (the active space decides: engine/space.js). */
+export const dist = (a, b) => space().distance(a, b);
+
+/** Distance in yards from a combatant to a position (a spot an ability lands on, an area's center). */
+export const distTo = (c, pos) => space().distanceTo(c, pos);
+
+/** Where something that misses its spot by `yards` lands: { pos, text } (text: "short of", "past"…, read before "the spot"). */
+export const scatter = (pos, yards) => space().scatter(pos, yards);
+
+/** A position as text, for the log and the screen. */
+export const posText = (pos) => space().posText(pos);
 
 export const opponents = (st, c) => st.combatants.filter(o => o.side !== c.side && active(o));
 export const allies = (st, c) => st.combatants.filter(o => o.side === c.side && o.id !== c.id && active(o));
@@ -14,29 +24,21 @@ export function nearestOpponent(st, c) {
 }
 
 /** Move toward a target, stopping 1 yd from it. Returns yards moved. */
-export function moveToward(c, t, yards) {
-    const step = Math.max(0, Math.min(yards, dist(c, t) - 1));
-    const dir = Math.sign(t.pos - c.pos) || 1;
-    c.pos = round(c.pos + dir * step);
-    return round(step);
-}
+export const moveToward = (c, t, yards) => space().moveToward(c, t, yards);
 
 /** Move directly away from `from`. Returns yards moved. */
-export function moveAway(c, from, yards) {
-    const dir = (from && Math.sign(c.pos - from.pos)) || (c.side === 'enemy' ? 1 : -1);
-    const step = Math.max(0, yards);
-    c.pos = round(c.pos + dir * step);
-    return round(step);
-}
+export const moveAway = (c, from, yards) => space().moveAway(c, from, yards);
+
+/** Move toward a position (a step's `to`), at most `yards`. Returns yards moved; null when the space can't. */
+export const moveTo = (c, pos, yards) => (space().moveTo ? space().moveTo(c, pos, yards) : null);
 
 /**
- * A spot on the line (an ability that can target anywhere): `yards` from `c` toward `toward` (past it when farther);
+ * A spot (an ability that can target anywhere): `yards` from `c` toward `toward` (past it when farther);
  * toward itself or nobody: toward its nearest opponent.
  */
 export function spotPos(st, c, toward, yards) {
     const ref = toward && toward !== c ? toward : nearestOpponent(st, c);
-    const dir = (ref && Math.sign(ref.pos - c.pos)) || (c.side === 'enemy' ? -1 : 1);
-    return round(c.pos + dir * Math.max(0, Number(yards) || 0));
+    return space().spot(c, ref, yards);
 }
 
 /** The spot an ability is aimed at, in yards from its user: null when it isn't aimed at a spot. */
@@ -45,15 +47,17 @@ export const spotOf = (w, step) => (w?.anywhere && step?.spot !== null && step?.
 /** Can `w` reach a spot `yards` away? */
 export const spotInReach = (w, yards) => (w.ranged ? yards <= (w.range ?? 0) : yards <= Math.max(1, w.reach ?? 1));
 
+/** Why `c` can't use `w` on `t` though it is in range (the space's line of sight, walls…): '' = nothing in the way. */
+export const spaceBlocks = (c, w, t) => (space().blocked ? space().blocked(c, t, w) || '' : '');
+
 export function inReach(c, w, t) {
     const d = dist(c, t);
     // melee reach: the weapon's, plus what a condition's form adds (rules.conditions[].reach: an enlarged one)
-    return w.ranged ? d <= (w.range ?? 0) : d <= Math.max(1, (w.reach ?? 1) + formOf(c).reach);
+    const near = w.ranged ? d <= (w.range ?? 0) : d <= Math.max(1, (w.reach ?? 1) + formOf(c).reach);
+    return near && !spaceBlocks(c, w, t);
 }
 
 export function clampYards(yards, move) {
     const y = Number(yards);
     return Number.isFinite(y) && y > 0 ? Math.min(y, move) : move;
 }
-
-const round = (n) => Math.round(n * 10) / 10;

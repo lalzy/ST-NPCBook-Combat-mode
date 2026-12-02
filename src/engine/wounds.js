@@ -206,11 +206,11 @@ export function pushes(st, a, t, w, { damage = 0, injury = 0, margin = 0, from =
         const who = p.who === 'self' ? a : t;
         const other = p.who === 'self' ? t : (from || a);
         if (!who || !other) continue;
-        const before = other.pos !== undefined && who.pos !== undefined ? Math.abs(who.pos - other.pos) : null;
+        const before = dist(who, other);
         if (p.dir === 'toward') moveToward(who, other, yards);
         else moveAway(who, other, yards);
         const word = p.dir === 'teleport' ? 'is teleported' : p.dir === 'toward' ? 'is pulled' : 'is knocked back';
-        log(st, `${who.id} ${word} ${yards} yd${before !== null ? ` · ${before} → ${Math.abs(who.pos - other.pos)} yd` : ''}`);
+        log(st, `${who.id} ${word} ${yards} yd · ${before} → ${dist(who, other)} yd`);
         if (p.roll && p.dir !== 'teleport') {
             const mod = Math.round(num(p.roll.mod, { ...vars, YARDS: yards }, 0));
             const r = check(st, attrRoll(st, who, p.roll.stat) + mod);

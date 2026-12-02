@@ -1,7 +1,7 @@
 import { esc } from '../../core/text.js';
 import { options, button, icon } from '../html.js';
 import { reactionSentence } from '../../engine/turns.js';
-import { opponents, allies, nearestOpponent, inReach, spotInReach } from '../../engine/geometry.js';
+import { opponents, allies, nearestOpponent, inReach, spotInReach, dist } from '../../engine/geometry.js';
 import { helpless } from '../../engine/state.js';
 import { isStunned, conditions, conditionText, effMove } from '../../engine/effects.js';
 import { attrRoles, MODES, rollOptions, checkTarget, weaponText, capsOf, narrativeOf } from '../../engine/narrative.js';
@@ -137,11 +137,11 @@ export function playerView(st, form, ui = {}) {
   const canAnywhere = eff?.effect === 'ability' && !!actor.weapons.find(x => x.name === f.weapon)?.anywhere;
   const targets = [
     ...(canAnywhere ? [{ value: ANYWHERE, label: 'Anywhere (a spot)' }] : []),
-    ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${Math.abs(o.pos - actor.pos)} yd)` })),
-    ...st.combatants.filter(c => c.side !== actor.side && helpless(c)).map(o => ({ value: o.id, label: `${o.id} (${o.status}, helpless) (${Math.abs(o.pos - actor.pos)} yd)` })),
+    ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${dist(o, actor)} yd)` })),
+    ...st.combatants.filter(c => c.side !== actor.side && helpless(c)).map(o => ({ value: o.id, label: `${o.id} (${o.status}, helpless) (${dist(o, actor)} yd)` })),
     { value: actor.id, label: `${actor.id} (self)` },
     ...st.combatants.filter(c => c.side === actor.side && c.id !== actor.id && ['ok', 'down'].includes(c.status))
-      .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${Math.abs(o.pos - actor.pos)} yd)` })),
+      .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${dist(o, actor)} yd)` })),
   ];
   const lastUsed = f.weapon;
   const blank = fm.fields.includes('weapon') ? [] : [{ value: '', label: '(none)' }];

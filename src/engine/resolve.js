@@ -9,7 +9,8 @@ import { pickAmmo, ammoChoice, ammoLeft, loadAmmo } from './ammo.js';
 import { rollDice, rollDie, sum } from './dice.js';
 import { check, describeRoll, packOf, defenseActions, statMod, rollVars, lastRollOf } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
-import { dist, opponents, nearestOpponent, moveToward, moveAway, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
+import { dist, distTo, posText, opponents, nearestOpponent, moveToward, moveAway, moveTo, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
+import { emit, collect, firstOf } from './hooks.js';
 import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
@@ -67,7 +68,7 @@ export function runQueue(st) {
 }
 
 function runTask(st, task) {
-  if (task.t === 'step') execStep(st, task.step, task.source || 'plan');
+  if (task.t === 'step') { execStep(st, task.step, task.source || 'plan'); emit('step', st, task.step, task.source || 'plan'); }
   else if (task.t === 'reaction') execReaction(st, task);
   else if (task.t === 'trigger') { const c = byId(st, task.subject); if (c) runTriggers(st, task.stage, { subject: c }); }
   else if (task.t === 'charge') runCharge(st, task);
@@ -91,8 +92,8 @@ function hitWith(st, actor, t, w, step, finishing = false) {
   const spot = spotOf(w, step);
   if (spot !== null) {
     const at = spotPos(st, actor, step.target ? t : null, spot);
-    const there = st.combatants.filter(c => c !== actor && ['ok', 'down'].includes(c.status) && Math.abs(c.pos - at) <= 0.5)
-      .sort((a, b) => Math.abs(a.pos - at) - Math.abs(b.pos - at))[0];
+    const there = st.combatants.filter(c => c !== actor && ['ok', 'down'].includes(c.status) && distTo(c, at) <= 0.5)
+      .sort((a, b) => distTo(a, at) - distTo(b, at))[0];
     if (!there) { log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: nobody there`); return; }
     log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: ${there.id} stands there`);
     t = there;
@@ -145,6 +146,7 @@ export function checkOver(st) {
   st.queue = [];
   st.pending = null;
   log(st, enemyOut ? 'Combat over: no opponents left standing.' : 'Combat over: the player side is out of the fight.');
+  emit('over', st);
   return true;
 }
 
@@ -158,6 +160,9 @@ export function execStep(st, step, source) {
   const actor = byId(st, step.actor);
   if (!active(actor)) { log(st, `${step.actor}: can't act (${actor ? actor.status : 'unknown'}) · step skipped`); return; }
   if (isStunned(actor)) { log(st, `${actor.id} is stunned and loses this action · step skipped`); return; }
+  // another extension can refuse a step (a wall in the way, a square already taken): its reason goes to the log
+  const veto = firstOf('gate', st, step, source);
+  if (veto) { log(st, `${actor.id} ${step.action}: ${veto} · step skipped`); return; }
   let eff = effectOf(st.rules, step.action);
   if (!eff) { log(st, `${actor.id}: unknown action "${step.action}" · step skipped`); return; }
   // a move with dir '-' (the move form's −): away from the target instead of toward it
@@ -380,6 +385,7 @@ export function execStep(st, step, source) {
       return;
     }
     case 'move_toward': {
+      if (step.to !== undefined && step.to !== null) { moveToSpot(st, actor, step, source); return; }
       if (!target) { skip(`${actor.id} moves: nobody to move toward`); return; }
       if (runTriggers(st, 'move', { subject: actor, other: target, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
       const before = dist(actor, target);
@@ -389,6 +395,7 @@ export function execStep(st, step, source) {
       return;
     }
     case 'move_away': {
+      if (step.to !== undefined && step.to !== null) { moveToSpot(st, actor, step, source); return; }
       const from = target || nearestOpponent(st, actor);
       const threatened = threats(st, actor);
       const before = from ? dist(actor, from) : null;
@@ -734,7 +741,7 @@ export function saveAbility(st, a, t, w, { factor = 1, from = null } = {}) {
 /** An ability the target can't defend against (or used on an ally): skill roll, then resistance, then the effect. */
 function directAbility(st, a, t, w, mod) {
   const ally = t.side === a.side;
-  const parts = [...condParts(a, ally ? 'skill' : 'attack', w), ...(ally ? [] : theirs(t, condParts(t, 'attacked', w))), { label: 'mod', n: Number(mod) || 0 }, { label: 'range', n: t !== a ? rangeMod(st, w, dist(a, t)) : 0 }].filter(x => x.n);
+  const parts = [...condParts(a, ally ? 'skill' : 'attack', w), ...(ally ? [] : theirs(t, condParts(t, 'attacked', w))), { label: 'mod', n: Number(mod) || 0 }, { label: 'range', n: t !== a ? rangeMod(st, w, dist(a, t)) : 0 }, ...(ally ? [] : collect('attackMods', st, a, t, w))].filter(x => x.n);
   const bonus = sumParts(parts);
   const value = cappedSkill(st, a, t, w, w.skill + bonus);
   let r = check(st, value, { extra: diceMod(a, ally ? 'skill' : 'attack', w, ally ? null : t), parts: mathParts(w.name, w.skill, parts, value) });
@@ -972,6 +979,22 @@ function offHandMod(st, a) {
 }
 
 /** Opponents that could hit `c` in melee right now (used for retreat reactions). */
+/** A move to a position the step names (step.to, the active space's value: a grid square…), at most the mover's Move. */
+function moveToSpot(st, actor, step, source) {
+  if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't move (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
+  if (runTriggers(st, 'move', { subject: actor, other: null, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
+  const threatened = threats(st, actor);
+  const before = posText(actor.pos);
+  const moved = moveTo(actor, step.to, clampYards(step.yards, effMove(actor)));
+  if (moved === null) { log(st, `${actor.id} can't move to ${JSON.stringify(step.to)}: this space has no moveTo`); return; }
+  if (moved > 0) releaseHolds(st, actor);
+  log(st, `${actor.id} moves ${moved} yd · ${before} → ${posText(actor.pos)}`);
+  if (source !== 'player') return;
+  fireApproach(st, actor);
+  const still = threats(st, actor);
+  fireRetreat(st, actor, threatened.filter(id => !still.includes(id)));
+}
+
 function threats(st, c) {
   return opponents(st, c).filter(o => o.weapons.some(w => !w.ranged && inReach(o, w, c))).map(o => o.id);
 }
@@ -1113,6 +1136,7 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
     ...theirs(t, condParts(t, 'attacked', w)),
     { label: 'mod', n: Number(mod) || 0 }, ...(loc ? [{ label: loc.name, n: loc.mod }] : []),
     { label: 'range', n: rangeMod(st, w, dist(a, t)) }, { label: 'rapid fire', n: rofBonus },
+    ...collect('attackMods', st, a, t, w),
   ].filter(x => x.n);
   const bonus = sumParts(parts);
   a.aimed = false; a.aimTurns = 0;

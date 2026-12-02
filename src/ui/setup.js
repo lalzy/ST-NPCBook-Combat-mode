@@ -157,7 +157,11 @@ function checksHtml(model) {
 }
 
 /** "Set up the fight" dialog. On confirm, combat mode opens. */
-export async function openSetup({ scene = '', include = null, countdowns = [] } = {}) {
+/**
+ * `preset(ch)`: a side set by the story (a "combat" block: src/chat/startBlock.js), { side, count, pos } or null; it
+ * wins over the guess. `ambush`: 'enemy' | 'player' | ''.
+ */
+export async function openSetup({ scene = '', include = null, countdowns = [], preset = null, ambush = '' } = {}) {
     const c = ctx();
     let chars;
     try { chars = getCharacters(); } catch (e) { toastr.error(e.message, 'Combat Mode'); return; }
@@ -169,11 +173,14 @@ export async function openSetup({ scene = '', include = null, countdowns = [] } 
     let pack;
     try { pack = packFor(rules); } catch (e) { toastr.error(e.message, 'Combat Mode'); return; }
     const rows = chars.map(ch => {
-        const g = guessSide(ch);
+        const p = preset?.(ch) ?? null;
+        const g = p ? { side: p.side, why: 'the story set it', weak: false } : guessSide(ch);
         const stats = readStats(ch, rules);
         return {
             ch, sheet: readSheet(ch, rules, pack), stale: sheetChanged(ch), guess: g.side, why: g.why, weak: g.weak, side: g.side, remember: false, open: false,
-            include: g.side === 'party' || g.side === 'enemy' || !!include?.(ch), count: 1, pos: DEFAULT_POS[g.side], // enemies in the scene fight unless you untick them
+            // enemies in the scene fight unless you untick them; a side the story set is in the fight (or out of it)
+            include: p ? p.side !== 'neutral' : g.side === 'party' || g.side === 'enemy' || !!include?.(ch),
+            count: p?.count ?? 1, pos: p?.pos ?? DEFAULT_POS[g.side],
             hp: stats.hp, fp: stats.fp, move: stats.move, dr: stats.dr,
             // rules.postures: the character's own (its sheet's posture, e.g. lying down) or the default; changeable here
             posture: startPosture(rules, ch.posture)?.name || '', postures: (rules.postures?.list || []).map(p => p.name),
@@ -181,7 +188,7 @@ export async function openSetup({ scene = '', include = null, countdowns = [] } 
             ...heldRow(rules, ch, readSheet(ch, rules, pack), pack),
         };
     });
-    const model = { scene, first: 'player', ambush: '', allyCtl: 'llm', rows, situations: (rules.situations || []).filter(x => x.on).map(x => x.name),
+    const model = { scene, first: ambush === 'enemy' ? 'enemy' : 'player', ambush, allyCtl: 'llm', rows, situations: (rules.situations || []).filter(x => x.on).map(x => x.name),
         // the fight's countdowns: the LLM's [countdown …] lines (the rules' own are added at the start too); all changeable here
         countdowns: (Array.isArray(countdowns) ? countdowns : []).map(x => ({ text: x.text || '', turns: Number(x.turns) || 1, end: !!x.end, summon: x.summon ? { name: x.summon.name || '', count: Number(x.summon.count) || 1 } : null })) };
     const ordered = rules.initiative?.mode && rules.initiative.mode !== 'side';

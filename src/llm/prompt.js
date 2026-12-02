@@ -1,6 +1,7 @@
 import { packOf } from '../engine/system.js';
 import { defenseNumber, isStowed } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
+import { collect } from '../engine/hooks.js';
 import { poolText, fpText, countsUp, allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
 import { conditions, conditionText, liveConditionTexts, aimOf, fxOf, helpfulOf } from '../engine/effects.js';
 import { posturesOn, postureChoices, postureText, costText } from '../engine/posture.js';
@@ -115,6 +116,8 @@ export function buildPrompt(st) {
     if (locationsOn(st)) { const list = locationList(st).length ? locationList(st) : Object.values(st.rules.bodies || {}).find(b => b.list?.length)?.list || []; L.push(`[Hit locations] aim an attack with "at <location>" (e.g. "goblin attack bob at ${list[0]?.name || 'torso'} with Axe"); unaimed hits land at random.${locationList(st).length ? ` ${locationList(st).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}` : ''} Combatants with their own body list it.`); }
     const sit = activeSituations(st);
     if (sit.length) L.push(`[Situation] ${sit.map(x => `${x.name}${x.text ? `: ${x.text}` : ''}`).join('; ')}`);
+    // other extensions add their own lines (a grid's map, terrain…)
+    L.push(...collect('prompt', st).map(String));
     if (st.combatants.some(c => c.weapons.some(w => w.hb?.scale))) L.push('[Power] abilities that list "power 0-N" can spend more for more effect: add "power <n>" to the step, e.g. "mage cast Fireball at orc power 2"');
     return L.join('\n');
 }

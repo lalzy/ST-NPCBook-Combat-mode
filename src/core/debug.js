@@ -102,7 +102,7 @@ export function entryText(e) {
 
 // ── combat roll log (Debug on only) ─────────────────────────────────────
 
-import { hooks } from '../engine/hooks.js';
+import { on } from '../engine/hooks.js';
 import { describeRoll } from '../engine/system.js';
 
 const MAX_ROLLS = 3000;
@@ -122,8 +122,8 @@ function rollKind(what) {
 }
 
 export function startRollLog() {
-    hooks.roll = (r) => { if (debugOn()) { waiting.push(r); if (waiting.length > 20) waiting.shift(); } };
-    hooks.line = (st, line) => {
+    on('roll', (r) => { if (debugOn()) { waiting.push(r); if (waiting.length > 20) waiting.shift(); } });
+    on('line', (st, line) => {
         if (!waiting.length) return;
         const i = waiting.findIndex(r => line.includes(describeRoll(r)));
         if (i < 0) return;
@@ -134,7 +134,7 @@ export function startRollLog() {
         const what = sp > 0 ? head.slice(sp + 1) : '';
         rolls.push({ who, what, kind: rollKind(what), total: r.total, target: r.target, value: r.value, test: r.test, vs: r.vsLabel || '', chance: r.chance, success: r.success, crit: r.crit, margin: r.margin, dice: r.dice, round: st.round, fight: st.title, line });
         while (rolls.length > MAX_ROLLS) rolls.shift();
-    };
+    });
 }
 
 // chance that 3d6 rolls the target or less (rolls logged before game system packs; new rolls carry their own chance)

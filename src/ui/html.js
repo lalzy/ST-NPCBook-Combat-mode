@@ -1,4 +1,5 @@
 import { esc } from '../core/text.js';
+import { space } from '../engine/space.js';
 
 /** <option> list. items: [{ value, label }] or strings. */
 export function options(items, selected) {
@@ -19,4 +20,12 @@ export function flags(list, kind, uid) {
       <div class="gc-flag gc-flag-${f.level}">${icon(f.level === 'error' ? 'triangle-exclamation' : 'circle-info')} ${esc(f.msg)}
         ${f.fix ? button('fix', esc(f.fix.label), { cls: 'gc-btn-small', attrs: `data-kind="${kind}" data-uid="${esc(uid)}" data-field="${esc(f.fix.field)}" data-value="${esc(f.fix.value)}"` }) : ''}
       </div>`).join('');
+}
+
+/** A combatant's position field on the roster: yards on the line, else the active space's text for it. */
+export function posInput(c) {
+    const S = space();
+    return S.id === 'line'
+        ? `<input class="text_pole" type="number" step="1" data-roster="${esc(c.id)}" data-f="pos" value="${esc(c.pos)}">`
+        : `<input class="text_pole gc-pos-text" type="text" data-roster="${esc(c.id)}" data-f="pos" value="${esc(S.posText(c.pos))}" title="${esc(S.label || S.id)}">`;
 }

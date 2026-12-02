@@ -1,5 +1,5 @@
 import { norm } from '../core/text.js';
-import { inReach, dist, nearestOpponent } from './geometry.js';
+import { inReach, dist, nearestOpponent, spaceBlocks } from './geometry.js';
 import { fxOf, aimOf, helpfulOf, canDefend } from './effects.js';
 import { packOf } from './system.js';
 import { signed } from '../core/text.js';
@@ -318,7 +318,8 @@ export const weaponsOnly = (c) => c.weapons.filter(w => !w.ability);
 export const abilitiesOnly = (c) => c.weapons.filter(w => w.ability);
 
 export function reachText(c, w, t) {
-    return `${t.id} is ${dist(c, t)} yd away, ${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}`;
+    const why = spaceBlocks(c, w, t);
+    return `${t.id} is ${dist(c, t)} yd away, ${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}${why ? `, ${why}` : ''}`;
 }
 
 // ── resources shown counting up (rules.countUp) ────────────────────────

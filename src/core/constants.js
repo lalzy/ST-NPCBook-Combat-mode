@@ -137,10 +137,8 @@ export const DEFAULT_RULES = {
 };
 
 export const DEFAULT_SETTINGS = {
-    detectTag: true,
-    injectTagInstruction: true, // the chat LLM writes the start tag when a fight breaks out
-    autoStartCombat: true,     // start tag found: open the fight setup at once (enemies in the scene pre-ticked)
-    startTag: '[COMBAT START]',
+    llmStart: true,            // the story LLM starts fights: it is told to write a "combat" JSON block, and the block is read
+    autoStartCombat: true,     // a "combat" block (greeting or reply): open the fight setup at once. Off: a notice to click
     systemPrompt: '',          // '' = built-in prompt
     rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (None) is the default
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library

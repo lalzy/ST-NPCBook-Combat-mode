@@ -11,9 +11,8 @@ import { log, byId } from './state.js';
 import { condMod, diceMod, resists, applyEffect, fxOf, helpfulOf } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
 import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll } from './resolve.js';
-import { rollDie } from './dice.js';
 import { levelOf } from './homebrew.js';
-import { spotPos, spotOf } from './geometry.js';
+import { spotPos, spotOf, dist, distTo, posText, scatter } from './geometry.js';
 import { signed } from '../core/text.js';
 
 
@@ -24,7 +23,7 @@ const round1 = (n) => Math.round(n * 10) / 10;
 
 /** Who is within `radius` yards of the center position, by the area's `hits` rule. */
 function caught(st, a, pos, radius, hits) {
-    return st.combatants.filter(c => ['ok', 'down'].includes(c.status) && Math.abs(c.pos - pos) <= radius)
+    return st.combatants.filter(c => ['ok', 'down'].includes(c.status) && distTo(c, pos) <= radius)
         .filter(c => (hits === 'enemies' ? c.side !== a.side : hits === 'others' ? c !== a : true));
 }
 
@@ -58,7 +57,7 @@ export function areaAttack(st, a, t, w, step = {}) {
     let placed = null; // the margin of the placement roll ({MARGIN} for damage), when there is one
     let placedRoll = null;
     if (!(w.ability && (w.hits === 'auto' || dc))) {
-        const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (spot !== null ? rangeMod(st, w, spot) : selfCentred || !t ? 0 : rangeMod(st, w, Math.abs(a.pos - t.pos)));
+        const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (spot !== null ? rangeMod(st, w, spot) : selfCentred || !t ? 0 : rangeMod(st, w, dist(a, t)));
         a.aimed = false; a.aimTurns = 0;
         const r = check(st, w.skill + bonus, { extra: diceMod(a, w.ability ? 'skill' : 'attack', w, selfCentred ? null : t) });
         placed = r.margin;
@@ -69,19 +68,19 @@ export function areaAttack(st, a, t, w, step = {}) {
             const sc = A?.scatter || '';
             if (!sc) return;
             const yards = Math.max(0, Math.round(num(sc, { ...vars, MARGIN: -r.margin }, 0)));
-            const dir = rollDie(2) === 1 ? -1 : 1;
-            center = round1(center + dir * yards);
-            log(st, `${w.name} goes wide: lands ${yards} yd ${dir < 0 ? 'short of' : 'past'} the spot`);
+            const wide = scatter(center, yards);
+            center = wide.pos;
+            log(st, `${w.name} goes wide: lands ${yards} yd ${wide.text} the spot`);
         }
     } else log(st, `${a.id} ${w.name}${selfCentred ? ' around itself' : spot !== null || t ? ` at ${atText}` : ''}`);
     const from = { pos: center, id: 'the blast' };
     if (A) {
         const radius = Math.max(0, num(A.radius, vars, 0));
         const list = caught(st, a, center, radius, A.hits);
-        log(st, `${w.name}: ${radius} yd around ${round1(center)} · ${list.length ? list.map(c => `${c.id} (${round1(Math.abs(c.pos - center))} yd)`).join(', ') : 'nobody there'}`);
+        log(st, `${w.name}: ${radius} yd around ${posText(center)} · ${list.length ? list.map(c => `${c.id} (${round1(distTo(c, center))} yd)`).join(', ') : 'nobody there'}`);
         for (const c of list) {
             if (!['ok', 'down'].includes(c.status)) continue;
-            const yards = round1(Math.abs(c.pos - center));
+            const yards = round1(distTo(c, center));
             let factor = Math.max(0, num(A.falloff, { ...vars, YARDS: yards, RADIUS: radius }, 1));
             if (!(factor > 0)) { log(st, `${c.id} is too far from the center to be hurt`); continue; }
             if (A.defenses.length && c.status === 'ok' && areaDefense(st, c, A.defenses, w, placedRoll)) {
@@ -103,7 +102,7 @@ function fragments(st, a, w, F, center, vars, from) {
     const fw = { name: `${w.name} fragments`, skill: 0, ranged: true, damage: { n: F.damage.n, sides: F.damage.sides, add: F.damage.add, type: F.damage.type, mult: fragMult(a, w, F.damage.type) }, tags: `${w.tags || ''} fragments` };
     for (const c of caught(st, a, center, radius, 'all')) {
         if (!['ok', 'down'].includes(c.status)) continue;
-        const yards = round1(Math.abs(c.pos - center));
+        const yards = round1(distTo(c, center));
         const skill = Math.round(num(F.skill, { ...vars, YARDS: yards, RADIUS: radius }, 0));
         const r = check(st, skill);
         log(st, `Fragments → ${c.id} (${yards} yd): ${describeRoll(r)}`);

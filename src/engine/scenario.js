@@ -5,12 +5,13 @@
  *
  * st.countdowns = [{ id, text, left, effect }]: `left` rounds to go (it goes down at the end of each round), then
  * `effect` happens (a trigger effect, see triggers.js: endFight, summon, condition, text…) and the 'countdown' stage
- * runs. Countdowns come from the rules (rules.countdowns, every fight), the fight setup (the LLM's
- * [countdown …] line, or yours) and trigger effects (`countdown`).
+ * runs. Countdowns come from the rules (rules.countdowns, every fight), the fight setup (the story's "combat" block,
+ * or yours), the combat LLM's [countdown …] lines and trigger effects (`countdown`).
  */
 import { log, byId } from './state.js';
 import { runTriggers } from './triggers.js';
-import { hooks } from './hooks.js';
+import { hooks, emit } from './hooks.js';
+import { space } from './space.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { buildCombatant, slug } from './combatants.js';
 import { putCondition } from './effects.js';
@@ -77,6 +78,7 @@ export function endFight(st, why) {
     st.pending = null;
     st.endedBy = String(why || 'the fight ends');
     log(st, `Combat over: ${st.endedBy}`);
+    emit('over', st);
 }
 
 /** Countdowns as text, for the LLM and the screen: "the hostage is shot in 3 rounds (ends the fight)". */
@@ -105,6 +107,7 @@ export function addCombatant(st, ch, opts = {}) {
         if (Number(opts.turns) > 0 && !(c.leavesIn > 0 && c.leavesIn <= Number(opts.turns))) c.leavesIn = Math.floor(Number(opts.turns));
         if (by) c.summonedBy = by.id;
         st.combatants.push(c);
+        space().place?.(st, c, by);
         // an LLM combatant brings its reaction table (its card's, through the UI's hook)
         if (c.controller === 'llm' && hooks.reactions) st.reactions.push(...reactionsFor(hooks.reactions(c), c.id));
         // a turn order: it acts after the one who brought it in (or at the end)
@@ -152,7 +155,7 @@ export function tickSummons(st) {
 export const CD_RX = /\[\s*countdown\s+(\d+)\s*(?:rounds?|turns?)?\s*:\s*([^\]|]*?)\s*(?:\|\s*([^\]]*?)\s*)?\]/gi;
 
 /**
- * The countdowns in a story message: "[countdown 5: the hostage is shot | end]" →
+ * The countdowns in an LLM message (the combat LLM writes them during the fight): "[countdown 5: the hostage is shot | end]" →
  * [{ text: 'the hostage is shot', turns: 5, end: true }]; "| summon Guard 2" → summon: { name: 'Guard', count: 2 }.
  */
 export function parseCountdowns(text) {

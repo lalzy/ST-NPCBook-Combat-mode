@@ -62,3 +62,19 @@ export function uniqueId(base) {
     while (idTaken(`${id}_${n}`)) n++;
     return `${id}_${n}`;
 }
+
+/** The card id an "enemies" entry's id stands for: the id itself when it is a valid card id, else a slug of it ("goblin#1" → "goblin_1"). */
+export const cardIdFor = (ref) => { const r = String(ref ?? '').trim().toLowerCase(); return validId(r) ? r : slugify(r); };
+
+/**
+ * The card for a greeting's "enemies" entry (src/bestiary/enemiesBlock.js): the Bestiary's card with that id when there is
+ * one (an earlier chat made it), else a new card from the entry, kept like a card you saved. Returns its id.
+ */
+export function enemyCard(ref, card) {
+    const want = cardIdFor(ref);
+    if (getCard(want)) return want;
+    const id = idTaken(want) ? uniqueId(want) : want;
+    const c = { portrait: '', description: '', details: '', traits: {}, outfit: [], ext: {}, ...structuredClone(card), id, enemy: true, auto: false, kept: true, created: Date.now() };
+    delete c.folder;
+    return putCard(c).id;
+}

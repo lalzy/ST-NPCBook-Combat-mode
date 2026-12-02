@@ -62,10 +62,40 @@ Next is the reaction setup. This uses the pre-defined setup of the NPC/enemies d
 ![image of: combat turn - enemy-turn result](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/image8.png?raw=true)
 3. End of combat - Once all combatants have been incapacitated (on either-side) the end of combat screen wil open and an end-state will be narrated. Once closed this summary will be sent to the LLM as a user-message and it'll continue the narrative from there.
 
+### Starting combat as greeting
+Same as NPC Book (see it for details), the Json parameter to add is:
 
+```json
+"combat": {"enemies": [{"id": "goblin_1", "count": 3, "at": 10}], "ambush": "enemy",
+           "countdowns": [{"in": 5, "text": "the bridge falls", "end": true}]},
+
+"enemies": [{"id": "goblin_1", "name": "Goblin", "traits": {"race": "goblin"},
+  "ext": {"NPC_Book_character_sheet": {"enabled": true,
+    "attrs": {"Body": 6, "Mind": 4, "Personality": 3},
+    "skills": [{"name": "Short blade", "level": 40}, {"name": "Bow", "level": 30}],
+    "equipment": [
+      {"name": "Rusty shortsword", "category": "weapon", "blocks": [{"type": "attack", "skill": "Short blade", "damage": "1d6 cut"}]},
+      {"name": "Shortbow", "category": "ranged", "blocks": [{"type": "attack", "skill": "Bow", "damage": "1d6 pierce", "use": "ranged", "range": 40}]},
+      {"name": "Leather scraps", "category": "armor", "blocks": [{"type": "defense", "kind": "armor", "value": 1}]}]}}}]
+```
+
+
+As can be seen, defining enemies is very similar to defining NPCs.
+
+**NOTE: order is not required. you can define the "enemies" block after "combat" block** 
+
+To attach allies, simply add the Allies entry to the combat json (below as example). **NOTE THAT ENEMIES AND NPCs MUST ALL HAVE VALID CHARACTER SHEETS TO DO COMBAT**.
+
+``` json
+"combat":{"allies":["NPC_ID1", "NPC_ID2"]}
+```
 
 ### Data
 The data, such as what enemies are currently available is all stored in the current-message's meta-data, meaning reverting/swiping/regenerating will change what enemies are available (if any).
 
 ## Sister extensions
 [NPC Book Progression](https://github.com/lalzy/ST-NPCBook-Progression) gives a leveling system to the character sheet which pairs well with the combat system.
+
+
+# Creating new extensions
+This extension is extendible see [extensions.md](extensions.md) for creating things, such as Grid-battle modes or whatever.
