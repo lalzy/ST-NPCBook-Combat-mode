@@ -195,6 +195,10 @@ function conditionOf(x) {
         confused: x.confused === true,
         // temporary health: damage comes off this first (a formula, rolled when put on); it ends when used up
         absorb: formulaOr(x.absorb, '', true, COND_VARS, true),
+        // stops whole hits from the other side: the next N do nothing at all (no damage, no conditions); it ends when used up
+        blocksHits: formulaOr(x.blocksHits, '', true, COND_VARS, true),
+        // refuses its holder's next N reactions (block, parry, dodge, counter-spell…); it ends when used up
+        blocksReactions: formulaOr(x.blocksReactions, '', true, COND_VARS, true),
         // it ends on its own when its target is: 'down' (out of the fight) · 'dead' · '' (never)
         until: ['down', 'dead'].includes(x.until) ? x.until : '',
         // triggers (see engine/triggers.js) whoever has it gets while it lasts
@@ -349,6 +353,8 @@ export function normalizeRules(r) {
         out[k] = numOr(src[k], DEFAULT_RULES[k]);
     }
     out.fleeEndsFight = src.fleeEndsFight === true;
+    // the state of the corpse a combatant killed in the fight leaves (what animate effects read; '' = no corpses)
+    out.corpseState = String(src.corpseState ?? '').trim().toLowerCase();
     out.downAtHp = formulaOr(src.downAtHp, DEFAULT_RULES.downAtHp, false);
     out.deathAtHp = formulaOr(src.deathAtHp, DEFAULT_RULES.deathAtHp, true);
     out.hpRolls = (Array.isArray(src.hpRolls) ? src.hpRolls : []).filter(x => x && typeof x === 'object').map(normalizeHpRoll);
@@ -465,7 +471,9 @@ export function normalizeRules(r) {
     // home-brew callbacks for everyone, and reactions (allowed only at the stages listed; none by default)
     out.hooks = list(src.hooks).map(t => normalizeTrigger(t)).filter(Boolean);
     const RX = src.reactions && typeof src.reactions === 'object' && !Array.isArray(src.reactions) ? src.reactions : {};
-    out.reactions = { stages: words(RX.stages).map(x => STAGES.find(s => s.toLowerCase() === x)).filter(Boolean), list: list(RX.list).map(t => normalizeTrigger(t, { reaction: true })).filter(Boolean), ask: RX.ask === true };
+    out.reactions = { stages: words(RX.stages).map(x => STAGES.find(s => s.toLowerCase() === x)).filter(Boolean), list: list(RX.list).map(t => normalizeTrigger(t, { reaction: true })).filter(Boolean), ask: RX.ask === true,
+        // at most this many reactions a combatant uses on one event (one hit, one cast…), asked or not; 0 = no limit
+        perEvent: Math.max(0, Math.floor(Number(RX.perEvent) || 0)) };
     // what a roll's left-over symbols buy (the pack's spend option names), and when: [{ name, at, effect, text }]
     out.spend = list(src.spend).map(x => (x && typeof x === 'object' && String(x.name || '').trim() && STAGES.includes(String(x.at || '').trim())
         ? { name: String(x.name).trim(), at: String(x.at).trim(), effect: x.effect && typeof x.effect === 'object' ? structuredClone(x.effect) : {}, text: String(x.text || '').trim() } : null)).filter(Boolean);

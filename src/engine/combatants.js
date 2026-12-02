@@ -130,6 +130,8 @@ function attackOption(r, dmg, rules) {
     };
     // the inventory item it comes from (NPC Book Character Sheet item blocks)
     if (String(r.item ?? '').trim()) w.item = String(r.item).trim();
+    // the sheet skill it is rolled with (by name: what an effect's costSkill / severSkill matches)
+    if (String(r.skillName || '').trim()) w.skillName = String(r.skillName).trim();
     // an unarmed attack (the sheet's rules unarmedAttacks): always ready, never held
     if (r.unarmed === true) w.unarmed = true;
     // mixed pools (pack dice.kinds): the row's own dice counts ({ ability: 2, proficiency: 1 }) and variables ({ SKILL: 2 })

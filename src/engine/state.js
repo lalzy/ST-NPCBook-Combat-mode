@@ -27,6 +27,7 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         init: null,                 // with a turn order: { order, script, pos, ambush }
         combatants,
         countdowns: [],             // [{ id, text, left, effect }] (scenario.js): something happens after N rounds
+        zones: [],                  // [{ name, by, center, radius, left, damage, conditions }] (area.js): lasting hazards on the ground
         endedBy: '',                // why the fight ended early (a countdown, a trigger), for the LLM to narrate
         transcript: [],             // [{ who: 'narrator'|'engine'|'plan'|'note', text }]
         turnLog: ['Combat begins.'],

@@ -1,3 +1,7 @@
+# 0.8.4
+- massive core changes for better balancing and bug-fixing.
+- Changed Poison school to primal school. More naturalistic with summons and transformations.
+
 # 0.8.3
 - Added changelog.md
 - Created API for extensibility (such as creating 2D grid battles that run ontop of the extension)

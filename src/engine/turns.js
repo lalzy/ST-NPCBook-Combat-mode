@@ -9,6 +9,7 @@ import { putInPosture } from './posture.js';
 import { resetUse } from './economy.js';
 import { runTriggers, resetTriggerUses } from './triggers.js';
 import { tickCountdowns, tickSummons, startCountdown } from './scenario.js';
+import { tickZones } from './area.js';
 import { pool, canAfford, findWeapon, countsUp, shownValue, actionLabel, effectOf } from './lookup.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { applySituations, effectiveWeapon } from './abilityRules.js';
@@ -128,7 +129,7 @@ export function endTurn(st) {
         }
     }
     // a round went by: countdowns go down, and the ones at 0 go off
-    if (st.phase !== 'over' && st.round !== round) { tickSummons(st); tickCountdowns(st); checkOver(st); }
+    if (st.phase !== 'over' && st.round !== round) { tickZones(st); checkOver(st); if (st.phase !== 'over') { tickSummons(st); tickCountdowns(st); checkOver(st); } }
     if (st.phase === 'over') return true; // the end-of-turn lines stay on screen with the result
     st.lastResults = st.turnLog.slice();
     if (st.turnLog.length) st.transcript.push({ who: 'engine', text: st.turnLog.join('\n') });

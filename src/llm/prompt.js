@@ -11,6 +11,7 @@ import { economyOf, leftText, costWords, economyCostsText } from '../engine/econ
 import { handsMode, handsFor } from '../engine/held.js';
 import { effectiveWeapon, activeSituations } from '../engine/abilityRules.js';
 import { countdownTexts } from '../engine/scenario.js';
+import { zoneTexts } from '../engine/area.js';
 
 export const DEFAULT_SYSTEM_PROMPT = `You control one side in a turn-based combat. A rules engine does every dice roll and calculation; you only decide what your combatants try to do, and you narrate.
 Reply in exactly this format and nothing else:
@@ -106,6 +107,7 @@ export function buildPrompt(st) {
       }
     }
     if (st.countdowns?.length) L.push(`[Countdowns] ${countdownTexts(st).join('; ')}. The engine counts these down at the end of each round and makes them happen; narrate toward them.`);
+    if (st.zones?.length) L.push(`[Zones] ${zoneTexts(st).join('; ')}. Anyone inside at the end of a round is hit by it (friend or foe).`);
     L.push(`[Actions] ${allActionIds(st.rules).map(id => { const a = (st.rules.actions || []).find(x => x.id === id); const e = a?.effect === 'attack' ? 'an inventory weapon' : a?.effect === 'ability' ? 'an ability' : ''; return e ? `${id} (${e})` : id; }).join(', ')}`);
     if (!econ.legacy) L.push(`[Action economy] each turn: ${econ.kinds.map(k => `${k.per} ${k.name}`).join(', ')} (extra actions are ${econ.extra || econ.kinds[0].name}). Costs: ${economyCostsText(st.rules)}.${Object.entries(econ.uses || {}).filter(([, v]) => v.length).map(([k, v]) => ` A ${k} cost can be paid with ${v.join(' or ')} when no ${k} is left.`).join('')} Steps that can't be paid are skipped.`);
     if (posturesOn(st.rules)) L.push(`[Postures] ${st.rules.postures.list.map(p => `${p.name}${p.words.length ? ` (${p.words.join(', ')})` : ''}`).join('; ')}. Change with "${POSTURE_ACTION} <posture>" (e.g. "goblin ${POSTURE_ACTION} ${st.rules.postures.list[0].name}") or the words in brackets; what it costs is shown on each combatant.`);

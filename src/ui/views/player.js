@@ -16,6 +16,7 @@ import { locationsOn, locationList } from '../../engine/locations.js';
 import { scaleMax, effectiveWeapon, activeSituations } from '../../engine/abilityRules.js';
 import { pickAmmo, ammoChoice, ammoOptionText, loadedText, ammoLeft } from '../../engine/ammo.js';
 import { chargesOf } from '../../engine/multi.js';
+import { corpseOf, animateAs } from '../../engine/resolve.js';
 
 export const FREEFORM = 'freeform';
 /** The Target choice of an ability that can target anywhere: a spot on the field (Spot (yd) says where). */
@@ -142,6 +143,10 @@ export function playerView(st, form, ui = {}) {
     { value: actor.id, label: `${actor.id} (self)` },
     ...st.combatants.filter(c => c.side === actor.side && c.id !== actor.id && ['ok', 'down'].includes(c.status))
       .map(o => ({ value: o.id, label: `ally: ${o.id}${o.status === 'down' ? ' (down)' : ''} (${dist(o, actor)} yd)` })),
+    // an ability that raises a corpse (attack field animate): the corpses it can raise
+    ...(() => { const w = eff?.effect === 'ability' ? actor.weapons.find(x => x.name === f.weapon) : null;
+      return w?.hb?.animate ? st.combatants.filter(c => c.status === 'dead' && animateAs(st, c, w))
+        .map(o => ({ value: o.id, label: `corpse: ${o.id} (${corpseOf(st, o)}, rises as ${animateAs(st, o, w)}) (${dist(o, actor)} yd)` })) : []; })(),
   ];
   const lastUsed = f.weapon;
   const blank = fm.fields.includes('weapon') ? [] : [{ value: '', label: '(none)' }];

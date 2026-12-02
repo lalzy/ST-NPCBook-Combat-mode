@@ -106,10 +106,27 @@ function woundEffect(st, t, loc, e, what, injury) {
 }
 
 /**
- * Injury landed at a location: crippling / severing as the location's rules say. `raw` is the injury before the
- * location's cap (a hit that would do more than the cap still counts in full toward crippling).
+ * How much easier attacker `a`'s attack `w` severs (its effects' severRules: dismember): the product of the matching
+ * rules' multipliers (skill by w.skillName, damage type) and their names. { mult: 1, from: [] } when none match.
  */
-export function locationWound(st, t, loc, injury, w, raw = injury, crit = null) {
+export function severFactor(a, w) {
+    let mult = 1;
+    const from = [];
+    for (const x of a?.homebrew?.severRules || []) {
+        if (x.skill && String(w?.skillName || '').trim().toLowerCase() !== x.skill) continue;
+        if (!typeOk(w, x.types)) continue;
+        mult *= x.mult;
+        from.push(x.from);
+    }
+    return { mult, from };
+}
+
+/**
+ * Injury landed at a location: crippling / severing as the location's rules say. `raw` is the injury before the
+ * location's cap (a hit that would do more than the cap still counts in full toward crippling). `a`: the attacker
+ * (its dismember effects lower the severing threshold).
+ */
+export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, a = null) {
     if (!loc || !(loc.cripple || loc.sever || loc.severOnCrit) || formOf(t).noWounds || !(injury > 0)) return;
     t.wounds ||= {};
     const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
@@ -121,10 +138,13 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null) 
     // severOnCrit: a critical hit aimed at this location severs it, whatever the injury
     const critSever = loc.severOnCrit && crit === 'success' && w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase();
     const severAmount = (loc.severTrack || loc.track) === 'total' ? s.injury : raw;
-    if (critSever || (loc.sever && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever))) {
+    const sf = severFactor(a, w);
+    const plainSever = loc.sever && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever);
+    const easier = !plainSever && loc.sever && sf.from.length && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever) * sf.mult;
+    if (critSever || plainSever || easier) {
         const was = s.state;
         s.state = 'severed';
-        log(st, `${t.id}'s ${loc.name} is severed`);
+        log(st, `${t.id}'s ${loc.name} is severed${easier ? ` (${sf.from.join(', ')}: at ×${sf.mult} the usual injury)` : ''}`);
         if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
         woundEffect(st, t, loc, loc.onSever, 'severed', injury);
         trimHeld(st, t);

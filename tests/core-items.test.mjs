@@ -150,7 +150,7 @@ test('block params: a buckler (block 2 1) blocks twice a round at 1 Fatigue each
     const s = soldier('bo', { shield: true });
     const bo = { ...s, name: 'bo', macros: [{ name: 'block', args: ['2', '1'], from: 'Shield', row: 'item' }] };
     const st = duel(plain('ash', {}, [trait('extra-primary'), trait('extra-primary')]), bo);
-    for (let i = 0; i < 3; i++) shoot(st, 'Sword', 10, 3);
+    for (let i = 0; i < 3; i++) shoot(st, 'Sword', 10, 3, 3); // the attack, the block's roll (Body 25: made), the damage when it lands
     const b = by(st, 'bo');
     assert.equal(b.fp, 13, 'two blocks at 1 Fatigue');
     assert.ok(b.hp < 10, 'the third hit lands');

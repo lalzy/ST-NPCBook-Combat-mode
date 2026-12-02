@@ -27,7 +27,7 @@
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { check, describeRoll, packOf, rollVars } from './system.js';
 import { log } from './state.js';
-import { attrRoll, attrName, conditions, putCondition, endConditions, nameMatches, isStunned, diceFormula, dropOrphans } from './effects.js';
+import { attrRoll, attrName, hasStat, conditions, putCondition, endConditions, nameMatches, isStunned, diceFormula, dropOrphans } from './effects.js';
 import { onlyMatches, isRow } from './homebrew.js';
 import { defenseNumber, strikeAt, afterHpChange } from './resolve.js';
 import { askFirst, askReaction, askSpend, autoSpend } from './choices.js';
@@ -105,6 +105,25 @@ export function runTriggers(st, stage, ctx) {
     try {
         if (st._trig > 4) return ctx; // a trigger's effect that sets off triggers: a few levels only
         const allowed = st.rules?.reactions?.stages || [];
+        // reactions.perEvent: how many reactions each combatant may use on this one event (0 = no limit)
+        const cap = Number(st.rules?.reactions?.perEvent) || 0;
+        const used = new Map();
+        // a condition that refuses reactions (conditions[].blocksReactions: guard broken): the first reaction its holder
+        // could make on this event is refused, one use of it is gone, and it can't react on this event at all
+        const broken = new Set();
+        const refused = (x, t) => {
+            if (!t.reaction) return false;
+            if (broken.has(x)) return true;
+            const y = conditions(x).find(z => Number(z.blocksReactions) > 0);
+            if (!y || !ready(st, stage, ctx, x, t, allowed)) return false;
+            broken.add(x);
+            y.blocksReactions -= 1;
+            log(st, `${x.id} can't react (${y.name})${y.blocksReactions > 0 ? '' : `: no longer ${y.name}`}`);
+            if (!(y.blocksReactions > 0)) x.conditions = conditions(x).filter(z => z !== y);
+            return true;
+        };
+        const capped = (x, t) => !!t.reaction && ((cap > 0 && (used.get(x) || 0) >= cap) || refused(x, t));
+        const count = (x, t) => { if (t.reaction) used.set(x, (used.get(x) || 0) + 1); };
         const seen = new Set();
         for (let pass = 0; pass < 3 && !ctx.cancel; pass++) {
             const order = [...st.combatants.filter(x => x !== ctx.subject), ...st.combatants.filter(x => x === ctx.subject)];
@@ -114,14 +133,14 @@ export function runTriggers(st, stage, ctx) {
             const asked = new Set();
             for (const [x, t] of todo) {
                 if (ctx.cancel || st.phase === 'over') break;
-                if (!askFirst(st, x, t)) { fire(st, stage, ctx, x, t, allowed); continue; }
+                if (!askFirst(st, x, t)) { if (!capped(x, t) && fire(st, stage, ctx, x, t, allowed)) count(x, t); continue; }
                 // the player's choice: every reaction of x that may be used now, asked once (use one, or none)
                 if (asked.has(x)) continue;
                 asked.add(x);
-                const list = todo.filter(([y, u]) => y === x && askFirst(st, y, u)).map(([, u]) => ({ t: u, prep: ready(st, stage, ctx, x, u, allowed) })).filter(e => e.prep);
+                const list = todo.filter(([y, u]) => y === x && askFirst(st, y, u) && !capped(y, u)).map(([, u]) => ({ t: u, prep: ready(st, stage, ctx, x, u, allowed) })).filter(e => e.prep);
                 if (!list.length) continue;
                 const i = askReaction(st, x, stage, ctx, list.map(e => ({ t: e.t, spend: e.prep.spend })));
-                if (i >= 0) go(st, stage, ctx, x, list[i].t, list[i].prep);
+                if (i >= 0) { go(st, stage, ctx, x, list[i].t, list[i].prep); count(x, list[i].t); }
                 else log(st, `${x.id} doesn't react`);
             }
         }
@@ -167,10 +186,11 @@ function onlyOk(only, stage, ctx) {
     return onlyMatches(only, ctx.w);
 }
 
-/** One trigger `t` of `x` at this stage: checks, cost, roll, effect. */
+/** One trigger `t` of `x` at this stage: checks, cost, roll, effect. True when it went off (whatever its roll did). */
 function fire(st, stage, ctx, x, t, allowed) {
     const prep = ready(st, stage, ctx, x, t, allowed);
     if (prep) go(st, stage, ctx, x, t, prep);
+    return !!prep;
 }
 
 /**
@@ -189,6 +209,8 @@ function ready(st, stage, ctx, x, t, allowed) {
     if (t.only?.length && !onlyOk(t.only, stage, ctx)) return null;
     if (!rowAllows(t, x, stage, ctx)) return null;
     if (t.held && !inHand(st, x, t)) return null;
+    // a roll with the weapon in hand (a parry): only with a melee weapon ready
+    if (t.roll?.stat && norm(t.roll.stat) === 'weapon' && !meleeInHand(st, x)) return null;
     if (t.reaction) {
         if (!allowed.includes(stage)) return null;
         if (x.status !== 'ok' || isStunned(x)) return null;
@@ -214,15 +236,20 @@ function ready(st, stage, ctx, x, t, allowed) {
 function triggerStat(st, x, t) {
     const s = String(t.roll.stat).trim().toLowerCase();
     if (s === 'weapon') {
-        const w = (x.weapons || []).filter(w => !w.ability && !w.ranged && isReady(st.rules, x, w)).sort((a, b) => b.skill - a.skill)[0];
+        const w = meleeInHand(st, x);
         if (w) return { value: Number(w.skill) || 0, name: w.name };
     }
     if (s === 'row' && t.row) {
         const w = (x.weapons || []).find(w => isRow(t.row, w));
         if (w) return { value: Number(w.skill) || 0, name: w.name };
     }
-    return { value: attrRoll(st, x, t.roll.stat), name: attrName(x, t.roll.stat, packOf(st)) };
+    // roll.fallback: what it rolls with when `x` has no such stat or skill (untrained Shield: Body)
+    const stat = t.roll.fallback && !hasStat(x, t.roll.stat) ? t.roll.fallback : t.roll.stat;
+    return { value: attrRoll(st, x, stat), name: `${attrName(x, stat, packOf(st))}${stat !== t.roll.stat ? ` (no ${t.roll.stat})` : ''}` };
 }
+
+/** The best ready melee weapon `x` has (not an ability), or null. */
+const meleeInHand = (st, x) => (x.weapons || []).filter(w => !w.ability && !w.ranged && isReady(st.rules, x, w)).sort((a, b) => b.skill - a.skill)[0] || null;
 
 /** Trigger `t` of `x` goes off (ready() said it may): paid, counted, rolled, its effect. */
 function go(st, stage, ctx, x, t, { other, vars, spend }) {
@@ -348,7 +375,7 @@ export function normalizeTrigger(t, { reaction = false } = {}) {
     if (!STAGES.includes(at)) return null;
     const words = (v) => (Array.isArray(v) ? v : v ? [v] : []).map(x => String(x).trim().toLowerCase()).filter(Boolean);
     const E = t.effect && typeof t.effect === 'object' ? t.effect : {};
-    const R = t.roll && typeof t.roll === 'object' && String(t.roll.stat || '').trim() ? { stat: String(t.roll.stat).trim(), mod: String(t.roll.mod ?? ''), dc: String(t.roll.dc ?? '') } : null;
+    const R = t.roll && typeof t.roll === 'object' && String(t.roll.stat || '').trim() ? { stat: String(t.roll.stat).trim(), mod: String(t.roll.mod ?? ''), dc: String(t.roll.dc ?? ''), ...(String(t.roll.fallback || '').trim() ? { fallback: String(t.roll.fallback).trim() } : {}) } : null;
     return {
         name: String(t.name || '').trim(),
         at,

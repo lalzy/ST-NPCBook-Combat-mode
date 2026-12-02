@@ -67,6 +67,12 @@ export function effectiveWeapon(st, actor, w, power = 0) {
         if (r.castTime) cast = Math.max(0, Math.floor(num(r.castTime, { ...v, COST: cost }, cast)));
     }
     for (const x of activeSituations(st)) if (x.cost && onlyMatches(x.only, w)) cost = Math.max(0, Math.round(num(x.cost, { ...base, COST: cost }, cost)));
+    // the user's effects that change what its abilities cost (abilityCost: a focus on one school of magic)
+    for (const x of actor?.homebrew?.costRules || []) {
+        if (x.only?.length && !onlyMatches(x.only, w)) continue;
+        if (x.skill && String(w.skillName || '').trim().toLowerCase() !== x.skill) continue;
+        cost = Math.max(0, Math.round(num(x.cost, { ...base, COST: cost }, cost)));
+    }
     out.cost = cost;
     out.castTime = cast;
     const mt = maintainOf(st, w);

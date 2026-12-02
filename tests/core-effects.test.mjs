@@ -42,6 +42,9 @@ test('every core effect reads, and the conditions they bring are in the rules', 
     assert.equal(normalizeMacroDefs(CORE_EFFECTS, bad).length, CORE_EFFECTS.length);
     assert.deepEqual(bad, []);
     const r = normalizeRules({ ...CORE_RULES, macros: CORE_EFFECTS });
+    // and again as the rules hold them (a param named like a built-in variable is caught only there)
+    normalizeMacroDefs(r.macros, bad);
+    assert.deepEqual(bad, []);
     for (const n of ['Burning', 'Shielded', 'Frightened', 'Charmed', 'Taunted', 'Confused', 'Hasted', 'In darkness', 'Sundered']) assert.ok(r.conditions.some(c => c.name === n), n);
     // the rules' own condition of the same name wins
     const r2 = normalizeRules({ ...CORE_RULES, conditions: [...CORE_RULES.conditions, { name: 'Burning', turns: 5 }], macros: CORE_EFFECTS });
@@ -85,14 +88,15 @@ test('cleave: taking one down carries on into the next enemy', () => {
     assert.ok(by(st, 'cy').hp < 10, l);
 });
 
-test('protection: a shield takes the damage first; reflect hurts back', () => {
-    let st = duel(plain('ash'), plain('bo'));
+test('protection: Arcane Shield (Shielded) stops the next hit and is gone, the second hit of the turn lands; reflect hurts back', () => {
+    let st = duel(plain('ash', {}, [trait('extra-primary')]), plain('bo'));
     putCondition(st, by(st, 'bo'), by(st, 'bo'), 'Shielded');
-    hit(st, 30, 6); // 6 + 2 = 8: all of it on the shield (10)
-    assert.equal(by(st, 'bo').hp, 10, logOf(st));
-    hit(st, 30, 6); // 8 more: 2 on the shield, 6 on Health
-    assert.equal(by(st, 'bo').hp, 4, logOf(st));
+    let l = hit(st, 30); // hit #1: stopped outright, no damage roll
+    assert.equal(by(st, 'bo').hp, 10, l);
+    assert.match(l, /Shielded stops ash's Sword Attack and is gone/);
     assert.ok(!conditions(by(st, 'bo')).some(c => c.name === 'Shielded'));
+    l = hit(st, 30, 1); // hit #2, the same turn: lands (1 + 2 = 3)
+    assert.equal(by(st, 'bo').hp, 7, l);
     st = duel(plain('ash'), plain('bo', {}, [trait('reflect')]));
     hit(st, 30, 4); // 6: ash takes 3
     assert.equal(by(st, 'ash').hp, 7, logOf(st));

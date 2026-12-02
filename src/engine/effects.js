@@ -231,6 +231,8 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     if (def.fixed) { x.fixed = true; if (def.behavior && def.behavior !== 'attack') x.behavior = def.behavior; }
     if (def.confused) x.confused = true;
     if (def.absorb) { const n = Math.max(0, Math.round(perTurnValue(def.absorb, vars).n)); if (n) x.absorb = n; }
+    if (def.blocksHits) { const n = Math.max(0, Math.round(perTurnValue(def.blocksHits, vars).n)); if (n) x.blocksHits = n; }
+    if (def.blocksReactions) { const n = Math.max(0, Math.round(perTurnValue(def.blocksReactions, vars).n)); if (n) x.blocksReactions = n; }
     if (target) x.target = target.id || target;
     if (def.on?.length) x.on = structuredClone(def.on); // its triggers, while it lasts
     // a weapon coating: on the weapon in its primary hand now (else on whatever weapon it uses), hits left
@@ -407,7 +409,7 @@ export function conditionText(x) {
     if (x.kind === 'bleedroll') return `${x.name} (a ${x.bleed?.stat || 'roll'} every ${Number(x.every) > 1 ? `${x.every} turns` : 'turn'})`;
     if (x.kind === 'state') {
         const bits = [...Object.entries(x.mods || {}).map(([k, v]) => `${signed(v)} ${k}`), x.stuck && "can't move away", x.noActions && "can't act", x.noDefense && "can't defend"].filter(Boolean);
-        return `${x.name}${x.holder ? ` by ${x.holder}` : ''}${x.fixed && x.target ? (x.behavior === 'flee' ? ` (must get away from ${x.target})` : x.behavior === 'spare' ? ` (won't harm ${x.target})` : ` (must attack or move toward ${x.target})`) : x.target ? ` (on ${x.target})` : ''}${x.confused ? ' (attacks at random)' : ''}${Number(x.absorb) > 0 ? ` (absorbs ${x.absorb} more)` : ''}${bits.length ? `: ${bits.join(', ')}` : ''}${x.permanent ? ' (lasting)' : ''}`;
+        return `${x.name}${x.holder ? ` by ${x.holder}` : ''}${x.fixed && x.target ? (x.behavior === 'flee' ? ` (must get away from ${x.target})` : x.behavior === 'spare' ? ` (won't harm ${x.target})` : ` (must attack or move toward ${x.target})`) : x.target ? ` (on ${x.target})` : ''}${x.confused ? ' (attacks at random)' : ''}${Number(x.absorb) > 0 ? ` (absorbs ${x.absorb} more)` : ''}${Number(x.blocksHits) > 0 ? ` (stops ${x.blocksHits} more hit${x.blocksHits === 1 ? '' : 's'})` : ''}${bits.length ? `: ${bits.join(', ')}` : ''}${x.permanent ? ' (lasting)' : ''}`;
     }
     if (Number(x.defenses) > 0) return `${x.name}: ${x.defenses} extra defense${x.defenses === 1 ? '' : 's'}`;
     return `${x.name} ${signed(x.mod)} ${x.stat} (${x.turns})`;
@@ -528,6 +530,14 @@ export function attrRoll(st, c, key) {
     // a skill found by name is already the number rolled with: the pack's statMod is for attributes only
     if (isSkillKey(c, key)) return attrValue(c, key);
     return statMod(st, attrValue(c, key), key);
+}
+/** Does `c` have `key`: one of its attributes, roles (the pack's stats) or skills by name. */
+export function hasStat(c, key) {
+    const k = String(key ?? '').toLowerCase().trim();
+    if (!k) return false;
+    if (roleOf(key) || (c.stats && k in c.stats)) return true;
+    if (Object.keys(c.attrs || {}).some(x => x.toLowerCase() === k)) return true;
+    return (c.skills || []).some(s => s.name.toLowerCase() === k);
 }
 /** `key` names none of `c`'s attributes or roles, but one of its skills. */
 function isSkillKey(c, key) {

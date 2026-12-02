@@ -3,7 +3,7 @@
  * Work is a queue of tasks so an attack on a user-controlled combatant can pause for the
  * user's defense choice (st.pending) and resume afterwards.
  */
-import { endFight } from './scenario.js';
+import { endFight, summon } from './scenario.js';
 import { signed, norm } from '../core/text.js';
 import { pickAmmo, ammoChoice, ammoLeft, loadAmmo } from './ammo.js';
 import { rollDice, rollDie, sum } from './dice.js';
@@ -23,7 +23,7 @@ import { economyOf, readCost, stepCost, pay, refund, grant, canPay, costWords, l
 import { handsMode, handsFor, heldName, handOf, takeInHand, takeInOffHand, dropFromHand, shieldsOf } from './held.js';
 import { fxOf, aimOf, helpfulOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, stunTarget, putCondition, endConditions, fixation, bearings, diceFormula, diceMod, noteLiveConditions, poolOpts, condParts } from './effects.js';
 import { actHpRolls, hitHpRolls, healedHpRolls, downedHpRolls } from './dying.js';
-import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf, cantDealTo, onlyMatches } from './homebrew.js';
+import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf, cantDealTo, onlyMatches, actionCostFor } from './homebrew.js';
 import { runTriggers } from './triggers.js';
 import { runUnit, resume, choosing } from './choices.js';
 import { onDamaged, disarm } from './effects.js';
@@ -48,6 +48,71 @@ export function immune(st, a, t, w) {
   if (!k) return false;
   log(st, `${t.id} is immune to ${k === '*' ? 'it' : k}: ${w.name} has no effect`);
   return true;
+}
+
+/**
+ * A condition that stops whole hits (conditions[].blocksHits: a magic shield): the next hit from the other side does
+ * nothing at all (no damage, no conditions), and one of its hits is used up; at 0 the condition is gone. True when it did.
+ */
+export function warded(st, a, t, w) {
+  if (!a || !t || a === t || a.side === t.side) return false;
+  const x = conditions(t).find(y => Number(y.blocksHits) > 0);
+  if (!x) return false;
+  x.blocksHits -= 1;
+  log(st, `${t.id}'s ${x.name} stops ${a.id}'s ${w.name}${x.blocksHits > 0 ? ` (${x.blocksHits} more)` : ' and is gone'}`);
+  if (!(x.blocksHits > 0)) t.conditions = conditions(t).filter(y => y !== x);
+  return true;
+}
+
+/** A hit that never lands: an immunity or phase (immune), or a condition that stops it (warded). */
+export const stopsHit = (st, a, t, w) => immune(st, a, t, w) || warded(st, a, t, w);
+
+/** The state of `c`'s corpse ('' = it left none, or isn't dead): its own (the corpse effect), else the rules'. */
+export const corpseOf = (st, c) => (c?.status === 'dead' ? String(c.corpse || st.rules?.corpseState || '').toLowerCase() : '');
+
+/** A hit's corpse field: the corpse of the one it hit is now in that state (burned to ash: destroyed). */
+function setCorpse(st, t, state, w) {
+  if (corpseOf(st, t) === state) return;
+  t.corpse = state;
+  log(st, `${t.id}'s corpse: ${state} (${w.name})`);
+}
+
+/** The creature `w` (an animate ability) raises from `c`'s corpse, or '' when its corpse can't be raised. */
+export function animateAs(st, c, w) {
+  const state = corpseOf(st, c);
+  return (state && (w.hb?.animate || []).find(x => x.state === state)?.name) || '';
+}
+
+/**
+ * Animate (attack field `animate`): a corpse rises as the Bestiary creature its state names, on the user's side, until
+ * it is killed (no time limit). One at a time from a corpse: once the risen one is killed, the corpse can rise again.
+ */
+function animateCorpse(st, a, t, w) {
+  if (t.status !== 'dead') { log(st, `${w.name}: ${t.id} is not a corpse · nothing happens`); return; }
+  const name = animateAs(st, t, w);
+  if (!name) { log(st, `${w.name}: ${t.id}'s corpse ${corpseOf(st, t) ? `is ${corpseOf(st, t)}` : 'is gone'} and can't be raised`); return; }
+  const was = t.risen ? byId(st, t.risen) : null;
+  if (was && ['ok', 'down'].includes(was.status)) { log(st, `${w.name}: ${t.id}'s corpse already walks (${was.id})`); return; }
+  const [c] = summon(st, { name, count: 1, turns: 0 }, a);
+  if (!c) return;
+  c.pos = t.pos;
+  c.raisedFrom = t.id;
+  t.risen = c.id;
+  log(st, `${t.id}'s ${corpseOf(st, t)} corpse rises as ${c.id}`);
+}
+
+/**
+ * A guardian (an effect with `guards`) on the target's side stands in the way: an active one strictly between the
+ * attacker and its target on the line (same direction, nearer) is attacked instead. Allies in front of it, or beside
+ * it, are not covered. Returns the guardian, or null.
+ */
+export function guardianFor(st, a, t) {
+  if (!a || !t || a === t || a.side === t.side) return null;
+  const d = (Number(t.pos) || 0) - (Number(a.pos) || 0);
+  if (!d) return null;
+  return st.combatants.filter(g => g !== t && g.side === t.side && g.status === 'ok' && g.homebrew?.guards)
+    .filter(g => { const e = (Number(g.pos) || 0) - (Number(a.pos) || 0); return Math.sign(e) === Math.sign(d) && Math.abs(e) < Math.abs(d); })
+    .sort((p, q) => Math.abs(p.pos - a.pos) - Math.abs(q.pos - a.pos))[0] || null;
 }
 
 // ── queue ──────────────────────────────────────────────────────────────
@@ -101,7 +166,7 @@ function hitWith(st, actor, t, w, step, finishing = false) {
   // always hits: no roll, no defense, no resistance
   if (w.hits === 'auto' && (w.ability || t.side !== actor.side)) {
     log(st, `${actor.id} ${w.name} → ${t.id === actor.id ? 'self' : t.id}: hits automatically`);
-    if (immune(st, actor, t, w)) return;
+    if (stopsHit(st, actor, t, w)) return;
     if (fxOf(w) === 'damage') applyDamage(st, actor, t, w);
     else applyEffect(st, actor, t, w);
     // its conditions too (macro attack field `condition`), like any hit
@@ -276,9 +341,12 @@ export function execStep(st, step, source) {
       // a coating on the weapon (an oil, a venom: a condition's weapon fields) goes on this attack
       if (!w.ability) w = coatedWeapon(actor, raw, w);
       // aimed at a spot with no target named (Target "Anywhere"): it needs nobody to aim at
-      const t = (w.ability ? abilityTarget(st, actor, w, step.target) : target) || (spotOf(w, step) !== null && !step.target ? actor : null);
+      let t = (w.ability ? abilityTarget(st, actor, w, step.target) : target) || (spotOf(w, step) !== null && !step.target ? actor : null);
       const finishing = source === 'player' && t && !w.ability && helpless(t); // a blow on a helpless foe: no roll, no defense
       if (!t || (!w.ability && !active(t) && !finishing)) { skip(`${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''}`); return; }
+      // a guardian in the way (between the attacker and its target): a single-target attack or ability goes at it
+      // instead (an area attack aimed at a spot lands where it is aimed)
+      if (!finishing && spotOf(w, step) === null && !hasArea(w)) { const g = guardianFor(st, actor, t); if (g) { log(st, `${g.id} guards the way to ${t.id}: ${actor.id}'s ${w.name} goes at ${g.id}`); t = g; } }
       // out of range: it is still tried, so the turn (the action) is spent, but it fails (no roll, its own cost not paid)
       // aimed at a spot (an ability that can target anywhere): the spot's distance is what must be in range
       const spot = spotOf(w, step);
@@ -531,7 +599,8 @@ function swapStep(st, c, w, kind, paid, source, why = '') {
   const quick = w.hb?.[kind] || null;
   // a weapon its sheet has put away (stowed: in the pack, not sheathed) costs ready_stowed to ready, when the rules say
   const stowed = kind === 'ready' && isStowed(c, w);
-  const plain = kind === 'reload' ? (E.costs?.reload ?? E.costs?.ready) : stowed ? (E.costs?.ready_stowed ?? E.costs?.ready) : E.costs?.ready;
+  // a character effect's own cost for it (quick-draw: readying is a minor action) wins over the rules' cost
+  const plain = actionCostFor(c, { effect: kind }) || (kind === 'reload' ? (E.costs?.reload ?? E.costs?.ready) : stowed ? (E.costs?.ready_stowed ?? E.costs?.ready) : E.costs?.ready);
   const run = (more) => {
     if (kind === 'reload') return reloadStep(st, c, w, !!quick);
     // taken out once, it is out for the rest of the fight
@@ -699,6 +768,11 @@ export function abilityTarget(st, actor, w, targetId) {
   const named = targetId ? byId(st, targetId) : null;
   // someone down can still be healed, woken, bandaged… (an effect that heals, revives, restores or ends conditions)
   const forDown = !!(w.hb?.heal || w.hb?.revive || w.hb?.restore || w.hb?.ends?.length);
+  // raising the dead (animate): only a corpse; none named, the nearest one that can be raised
+  if (w.hb?.animate) {
+    if (named) return named.status === 'dead' ? named : null;
+    return st.combatants.filter(c => c.status === 'dead' && animateAs(st, c, w)).sort((p, q) => dist(p, actor) - dist(q, actor))[0] || null;
+  }
   const usable = (c) => c && (active(c) || (forDown && c.status === 'down'));
   if (aim === 'self') return actor;
   if (named) {
@@ -732,7 +806,7 @@ export function saveAbility(st, a, t, w, { factor = 1, from = null } = {}) {
   const r = check(st, value, { ...(over ? { dc: Number(w.dc), vs: 'DC' } : {}), extra: diceMod(t, 'resist', w), parts });
   log(st, `${a.id} ${w.name} → ${t.id}: ${t.id} saves with ${attrName(t, w.resist, packOf(st))}: ${describeRoll(r)} → ${r.success ? 'saved' : 'fails'}`);
   if (r.success && !(w.save === 'half' && fxOf(w) === 'damage')) return;
-  if (immune(st, a, t, w)) return;
+  if (stopsHit(st, a, t, w)) return;
   if (fxOf(w) === 'damage') applyDamage(st, a, t, w, { half: r.success, factor, from, margin: -r.margin });
   else applyEffect(st, a, t, w);
   if (!r.success) hitConditions(st, a, t, w, -r.margin);
@@ -761,7 +835,7 @@ function directAbility(st, a, t, w, mod) {
 /** A hit landed (no defense or failed defense): resistance, then damage or the ability's effect. */
 function applyHit(st, a, t, w, margin = 0, crit = null) {
   spendCoatings(st, a, w);
-  if (immune(st, a, t, w)) return;
+  if (stopsHit(st, a, t, w)) return;
   if (w.ability && resists(st, a, t, w, margin)) return;
   if (fxOf(w) === 'damage') applyDamage(st, a, t, w, { crit, margin });
   else applyEffect(st, a, t, w);
@@ -815,6 +889,8 @@ export function hitConditions(st, a, t, w, margin = 0) {
 function hitExtras(st, a, t, w, margin) {
   const H = w?.hb;
   if (!H) return;
+  if (H.animate) animateCorpse(st, a, t, w);
+  if (H.corpse && t.status === 'dead') setCorpse(st, t, H.corpse, w);
   const vars = { ...formulaVars(a || t), MARGIN: Number(margin) || 0, N: Number(w.power) || 0, LEVEL: a ? levelOf(a, w) : 0 };
   const alive = ['ok', 'down'].includes(t.status);
   if (H.heal && alive) {
@@ -1135,6 +1211,8 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
     ...condParts(a, 'attack', w),
     ...theirs(t, condParts(t, 'attacked', w)),
     { label: 'mod', n: Number(mod) || 0 }, ...(loc ? [{ label: loc.name, n: loc.mod }] : []),
+    // effects' `aimed` mod (a marksman): off an aimed location's penalty, never past 0
+    ...(loc && loc.mod < 0 ? [{ label: 'aimed', n: Math.min(-loc.mod, Math.max(0, condMod(a, 'aimed', w))) }] : []),
     { label: 'range', n: rangeMod(st, w, dist(a, t)) }, { label: 'rapid fire', n: rofBonus },
     ...collect('attackMods', st, a, t, w),
   ].filter(x => x.n);
@@ -1602,7 +1680,7 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   if (injuryLeft > 0 && t.exhausted && t.status === 'down' && st.rules.fatigue?.wake?.onHit && t.hp > downThreshold(st.rules, t)) wakeUp(st, t, `${t.id} is jolted awake by the hit`, st.rules.fatigue.wake.hitCondition || '');
   if (injuryLeft > 0) {
     afterInjury(st, t, injuryLeft);
-    locationWound(st, t, loc, injuryLeft, w, raw, crit);
+    locationWound(st, t, loc, injuryLeft, w, raw, crit, a);
     injuryRolls(st, t, injuryLeft, loc, w);
     startBleeding(st, t, injuryLeft, w);
   }

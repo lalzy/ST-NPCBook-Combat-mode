@@ -10,7 +10,8 @@ import { check, describeRoll, packOf, lastRollOf } from './system.js';
 import { log, byId } from './state.js';
 import { condMod, diceMod, resists, applyEffect, fxOf, helpfulOf } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
-import { applyDamage, immune, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll } from './resolve.js';
+import { applyDamage, stopsHit, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll, damageParts } from './resolve.js';
+import { parseDamageText } from './homebrew.js';
 import { levelOf } from './homebrew.js';
 import { spotPos, spotOf, dist, distTo, posText, scatter } from './geometry.js';
 import { signed } from '../core/text.js';
@@ -87,14 +88,58 @@ export function areaAttack(st, a, t, w, step = {}) {
                 if (A.defended !== 'half') continue;
                 factor /= 2;
             }
-            if (immune(st, a, c, w)) continue;
+            if (stopsHit(st, a, c, w)) continue;
             if (dc && c !== a && !helpfulOf(w)) { saveAbility(st, a, c, { ...w, hitLoc: null }, { factor, from }); continue; }
             if (fxOf(w) === 'damage') { applyDamage(st, a, c, { ...w, hitLoc: null }, { factor, from, margin: placed }); hitConditions(st, a, c, w, placed || 0); }
             else if (!(w.ability && resists(st, a, c, w, 0))) { applyEffect(st, a, c, w); hitConditions(st, a, c, w, placed || 0); }
         }
     }
     if (F) fragments(st, a, w, F, center, vars, from);
+    if (w.hb.zone) startZone(st, a, w, center, vars);
 }
+
+/**
+ * A zone (attack field `zone`): the ground where an area attack landed stays a hazard for `turns` rounds. Its damage is
+ * `dice` of the attack's own damage type; its conditions are the attack's. Everyone inside at the end of a round (friend
+ * or foe) gets them again (tickZones).
+ */
+function startZone(st, a, w, center, vars) {
+    const Z = w.hb.zone;
+    const radius = Math.max(0, num(Z.radius, vars, 0));
+    const left = Math.max(0, Math.floor(num(Z.turns, vars, 0)));
+    if (!(radius > 0) || !(left > 0)) return;
+    const type = damageParts(w)[0]?.type || String(w.damage?.type || '').toLowerCase();
+    const d = Z.dice ? parseDamageText(Z.dice) : null;
+    const zone = { name: w.name, by: a.id, center: structuredClone(center), radius, left, damage: d ? { n: d.n, sides: d.sides, add: d.add, type: type || d.type } : null, conditions: [...(w.hb.condition || [])] };
+    st.zones = [...(st.zones || []), zone];
+    log(st, `${w.name} leaves a zone: ${radius} yd around ${posText(center)} for ${left} round${left === 1 ? '' : 's'}${zoneWhat(zone)}`);
+}
+
+const zoneWhat = (z) => { const bits = [z.damage ? `${z.damage.n ? `${z.damage.n}d${z.damage.sides}` : ''}${z.damage.add ? signed(z.damage.add) : ''}${z.damage.type ? ` ${z.damage.type}` : ''}` : '', ...z.conditions].filter(Boolean); return bits.length ? ` (inside at the end of a round: ${bits.join(', ')})` : ''; };
+
+/** The end of a round: everyone inside a zone takes its damage and conditions; then it goes down by one round. */
+export function tickZones(st) {
+    const list = st.zones || [];
+    if (!list.length) return;
+    for (const z of list) {
+        if (st.phase === 'over') break;
+        const a = byId(st, z.by) || null;
+        const w = { name: z.name, skill: 0, ability: true, damage: z.damage ? { ...z.damage, mult: 1 } : null, keywords: z.damage?.type ? [z.damage.type] : [], hb: { condition: [...z.conditions] }, hitLoc: null };
+        const inside = st.combatants.filter(c => ['ok', 'down'].includes(c.status) && distTo(c, z.center) <= z.radius);
+        log(st, `${z.name} (zone, ${z.left} round${z.left === 1 ? '' : 's'} left): ${inside.length ? inside.map(c => c.id).join(', ') : 'nobody inside'}`);
+        for (const c of inside) {
+            if (!['ok', 'down'].includes(c.status) || (a && stopsHit(st, a, c, w))) continue;
+            if (w.damage) applyDamage(st, a || c, c, w, { noPush: true });
+            hitConditions(st, a, c, w, 0);
+        }
+        z.left -= 1;
+        if (z.left <= 0) log(st, `${z.name}: the zone is gone`);
+    }
+    st.zones = list.filter(z => z.left > 0);
+}
+
+/** Zones as text, for the LLM and the screen: "Blizzard: 4 yd around 12 yd, 2 rounds left (1d6 cold, Slowed)". */
+export const zoneTexts = (st) => (st.zones || []).map(z => `${z.name}: ${z.radius} yd around ${posText(z.center)}, ${z.left} round${z.left === 1 ? '' : 's'} left${zoneWhat(z)}`);
 
 /** Fragments: everyone within the fragment radius is attacked; each hit does the fragment damage at its own location. */
 function fragments(st, a, w, F, center, vars, from) {

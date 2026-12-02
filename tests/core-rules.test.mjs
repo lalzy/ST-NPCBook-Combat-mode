@@ -47,9 +47,10 @@ test('Defense comes off the skill: 50 against Defense 10 needs 40 or less', () =
     assert.equal(by(st, 'bo').hp, 10);
     assert.ok(st.turnLog.some(l => /10 \(bo's Defense\) = 40 · failure/.test(l)), st.turnLog.join('\n'));
     st = duel();
-    forceDice(40, 99, 99, 3); swing(st); clearForcedDice(); // hit; parry and dodge fail; 3 + 2 damage
+    forceDice(40, 99, 3); swing(st); clearForcedDice(); // hit; the parry fails (one reaction a hit: no dodge after it); 3 + 2 damage
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
-    assert.equal(by(st, 'bo').fp, 13, 'parry and dodge cost 1 Fatigue each');
+    assert.equal(by(st, 'bo').fp, 14, 'the parry costs 1 Fatigue');
+    assert.ok(!st.turnLog.some(l => /reacts: Dodge/.test(l)), st.turnLog.join('\n'));
 });
 
 test('a parry stops a melee hit; a critical (01) is never stopped and does double dice', () => {
@@ -63,12 +64,42 @@ test('a parry stops a melee hit; a critical (01) is never stopped and does doubl
     assert.equal(by(st, 'bo').hp, 10 - (3 + 4 + 2));
 });
 
-test('a block (shield) stops the hit outright, 3 times a round', () => {
-    const st = duel(soldier('ash'), soldier('bo', { shield: true }));
-    forceDice(10); swing(st); clearForcedDice();
-    assert.equal(by(st, 'bo').hp, 10);
+test('a block (shield) rolls the Shield skill (untrained: Body); made, it stops the hit', () => {
+    const withShield = (name) => { const s = soldier(name, { shield: true }); return { ...s, rollables: [...s.rollables, { group: 'Skills & spells', name: 'Shield', target: 60 }] }; };
+    let st = duel(soldier('ash'), withShield('bo'));
+    forceDice(10, 60); swing(st); clearForcedDice();
+    assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').fp, 13);
-    assert.ok(st.turnLog.some(l => /bo reacts: Block/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /bo reacts: Block \(2 Fatigue\): Shield/.test(l)), st.turnLog.join('\n'));
+    // failed (61 > Shield 60): the hit lands, and no other reaction on the same hit
+    st = duel(soldier('ash'), withShield('bo'));
+    forceDice(10, 61, 3); swing(st); clearForcedDice();
+    assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
+    assert.ok(!st.turnLog.some(l => /reacts: (Parry|Dodge)/.test(l)), st.turnLog.join('\n'));
+    // no Shield skill: Body x 5 = 25
+    st = duel(soldier('ash'), soldier('bo', { shield: true }));
+    forceDice(10, 26, 3); swing(st); clearForcedDice();
+    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Body \(no Shield\)/.test(l)), st.turnLog.join('\n'));
+    assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
+    st = duel(soldier('ash'), soldier('bo', { shield: true }));
+    forceDice(10, 25); swing(st); clearForcedDice();
+    assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
+});
+
+test('one reaction a hit for those not asked (LLM side): never block + parry + dodge on the same hit', () => {
+    const st = duel(soldier('ash'), soldier('bo', { shield: true }));
+    forceDice(10, 99, 4); swing(st); clearForcedDice();
+    assert.equal(st.turnLog.filter(l => /bo reacts:/.test(l)).length, 1, st.turnLog.join('\n'));
+    assert.equal(by(st, 'bo').hp, 4);
+});
+
+test('a parry needs a melee weapon in hand', () => {
+    const s = soldier('bo', { shield: true });
+    const st = duel(soldier('ash'), { ...s, macros: s.macros.filter(m => m.name !== 'block'), held: { primary: '', off: 'Shield' } });
+    assert.deepEqual(by(st, 'bo').held, ['Shield'], 'the sword is not in hand');
+    forceDice(40, 10); swing(st); clearForcedDice();
+    assert.ok(!st.turnLog.some(l => /reacts: Parry/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /reacts: Dodge/.test(l)), st.turnLog.join('\n'));
 });
 
 test('100 is a fumble: no minor action next turn', () => {
@@ -122,8 +153,8 @@ test('Fatigue counts up: shown as what was gained, typed in the same way', async
     const { editCombatant } = await import('../src/engine/turns.js');
     const st = duel();
     const bo = by(st, 'bo');
-    forceDice(40, 99, 99, 3); swing(st); clearForcedDice(); // parry and dodge: 2 Fatigue gained
-    assert.equal(fpText(st.rules, bo), 'Fatigue 2/15');
+    forceDice(40, 99, 3); swing(st); clearForcedDice(); // the parry: 1 Fatigue gained
+    assert.equal(fpText(st.rules, bo), 'Fatigue 1/15');
     assert.ok(st.turnLog.every(l => !/spends 1 Fatigue/.test(l)));
     editCombatant(st, 'bo', 'fp', 5);
     assert.equal(bo.fp, 10, 'stored as what is left');
