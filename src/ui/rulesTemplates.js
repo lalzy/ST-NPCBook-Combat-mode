@@ -1,8 +1,13 @@
-// Rules templates: the shared block in the Extensions drawer of Roll Dice, NPC Book - Character Sheet and
-// NPC Book - Combat Mode. The SAME file is copied into all three so they look and work alike. Change it in one,
-// copy it to the other two, and bump RT_VERSION.
+// Rules templates: the shared block of the TTRPG extensions (Roll Dice, NPC Book - Character Sheet, NPC Book - Combat
+// Mode, NPC Book - Progression). The SAME file is copied into each so they look and work alike. Change it in one, copy
+// it to the others, and bump RT_VERSION.
 //
-// How it works (the same everywhere):
+// Where it shows: the "TTRPG Rules" drawer in Extensions, a settings panel of its own (not inside any extension's
+// drawer). Each loaded extension adds a tab there with its own rules templates; an extension that isn't loaded adds
+// nothing, so its tab simply isn't there. Whichever extension loads first makes the drawer; every one adds its tab.
+// The rules stay each extension's own: the drawer only hosts the blocks.
+//
+// How a block works (the same everywhere):
 //   - The dropdown is the active rules. Picking a template puts it in use. Built-in templates are read-only.
 //   - The box shows the picked template's rules. Save (bottom right) writes them back into that template.
 //   - Names are never read from the JSON. New, Duplicate and Rename ask for the name inline.
@@ -13,7 +18,7 @@
 // Built-in templates come from code and are never stored. Only the active template's id is kept (ids are internal,
 // made from the name); the extension reads the rules by that id each time it starts something (templateRules).
 
-export const RT_VERSION = 1;
+export const RT_VERSION = 2;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const copy = (o) => JSON.parse(JSON.stringify(o ?? {}));
@@ -85,6 +90,12 @@ const CSS = `
 .rtpl-msgs .info{opacity:.75}
 .rtpl-foot{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .rtpl-foot>div{display:flex;gap:6px;flex-wrap:wrap}
+#ttrpg_rules .rtpl-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0;border-bottom:1px solid var(--SmartThemeBorderColor,#555)}
+#ttrpg_rules .rtpl-tab{margin:0 0 -1px;border-bottom-left-radius:0;border-bottom-right-radius:0;opacity:.7}
+#ttrpg_rules .rtpl-tab.active{opacity:1;font-weight:bold;border-bottom-color:transparent}
+#ttrpg_rules .rtpl-pane{display:none;flex-direction:column;gap:6px}
+#ttrpg_rules .rtpl-pane.active{display:flex}
+#ttrpg_rules .rtpl-pane>hr{width:100%}
 `;
 
 function injectCss() {
@@ -101,8 +112,69 @@ function injectCss() {
 const btn = (act, icon, label, { title = '', cls = '', off = false, iconOnly = false } = {}) =>
     `<div class="menu_button${cls ? ` ${cls}` : ''}${off ? ' rtpl-off' : ''}" data-rt="${act}" role="button" tabindex="0" title="${esc(title || label)}" aria-label="${esc(label)}"><i class="fa-solid ${icon}"></i>${iconOnly ? '' : ` ${esc(label)}`}</div>`;
 
+const PANEL_ID = 'ttrpg_rules';
+
+/** The "TTRPG Rules" drawer in Extensions (made by the first extension that needs it). */
+function rulesPanel() {
+    let panel = document.getElementById(PANEL_ID);
+    if (panel) return panel;
+    const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+    host.insertAdjacentHTML('beforeend', `
+      <div id="${PANEL_ID}" class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+          <b><i class="fa-solid fa-scroll"></i> TTRPG Rules</b>
+          <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+          <small>The rules of every loaded TTRPG extension, one tab each. Each extension keeps its own rules templates; the rest of its settings stay in its own drawer.</small>
+          <div class="rtpl-tabs" role="tablist"></div>
+          <div class="rtpl-panes"></div>
+        </div>
+      </div>`);
+    panel = document.getElementById(PANEL_ID);
+    panel.addEventListener('click', (e) => {
+        const tab = e.target.closest('.rtpl-tab');
+        if (!tab || !panel.contains(tab)) return;
+        for (const el of panel.querySelectorAll('.rtpl-tab, .rtpl-pane')) el.classList.toggle('active', el.dataset.ext === tab.dataset.ext);
+    });
+    return panel;
+}
+
 /**
- * Mount the block into `host` (an element). Options:
+ * The tab of one extension in the TTRPG Rules drawer: section = { id, label, icon, order } (tabs sorted by order).
+ * Returns its pane (an element) to fill.
+ */
+export function rulesSection(section) {
+    injectCss();
+    const panel = rulesPanel();
+    const id = section.id;
+    const tabs = panel.querySelector('.rtpl-tabs');
+    const panes = panel.querySelector('.rtpl-panes');
+    const old = panes.querySelector(`.rtpl-pane[data-ext="${id}"]`);
+    if (old) return old;
+    const order = String(Number(section.order) || 0);
+    const tab = document.createElement('div');
+    tab.className = 'menu_button rtpl-tab';
+    tab.dataset.ext = id;
+    tab.dataset.order = order;
+    tab.setAttribute('role', 'tab');
+    tab.innerHTML = `<i class="fa-solid ${esc(section.icon || 'fa-scroll')}"></i> ${esc(section.label || id)}`;
+    const pane = document.createElement('div');
+    pane.className = 'rtpl-pane';
+    pane.dataset.ext = id;
+    pane.dataset.order = order;
+    const next = [...tabs.children].find(t => Number(t.dataset.order) > Number(order));
+    tabs.insertBefore(tab, next || null);
+    panes.appendChild(pane);
+    // the first tab (by order) is the one shown
+    const first = tabs.firstElementChild;
+    for (const el of panel.querySelectorAll('.rtpl-tab, .rtpl-pane')) el.classList.toggle('active', el.dataset.ext === first.dataset.ext);
+    return pane;
+}
+
+/**
+ * Mount the block in the extension's tab of the TTRPG Rules drawer. Options:
+ *   section     { id, label, icon, order } the extension's tab (see rulesSection)
  *   prefix      element id prefix, e.g. 'gc'
  *   title       heading (default 'Rules templates')
  *   intro       optional HTML from the extension's own code, shown under the heading
@@ -114,10 +186,12 @@ const btn = (act, icon, label, { title = '', cls = '', off = false, iconOnly = f
  *   validate(rules)   problems as text lines (shown as warnings; saving still works)
  *   exportName  file name start for Export (default 'rules')
  *   chatRow     optional { label, get(): id|'', set(id) } for a per-chat choice
- * Returns { refresh() } to redraw after something outside changed (e.g. another chat opened).
+ * Returns { refresh(), pane }: refresh redraws after something outside changed (e.g. another chat opened); pane is
+ * the extension's tab, for what belongs next to its rules (its libraries).
  */
-export function mountRulesTemplates(host, opts) {
+export function mountRulesTemplates(opts) {
     injectCss();
+    const pane = rulesSection(opts.section);
     const o = { title: 'Rules templates', intro: '', validate: () => [], exportName: 'rules', ...opts };
     if (!o.newRules) o.newRules = () => copy(o.builtIns[0]?.rules);
     const p = o.prefix;
@@ -161,7 +235,7 @@ export function mountRulesTemplates(host, opts) {
     const root = document.createElement('div');
     root.className = 'rtpl';
     root.id = `${p}_rt`;
-    host.appendChild(root);
+    pane.appendChild(root);
     const $ = (id) => root.querySelector(`#${p}_rt_${id}`);
 
     function inlineHtml() {
@@ -355,5 +429,5 @@ export function mountRulesTemplates(host, opts) {
     });
 
     render();
-    return { refresh: render };
+    return { refresh: render, pane };
 }

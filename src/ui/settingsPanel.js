@@ -11,8 +11,7 @@ import { updateTagInstruction } from './startDetection.js';
 import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system, diceLabel } from '../engine/system.js';
 import { ctx } from '../core/context.js';
-import { effectList, EFFECTS_EVENT } from '../effects/library.js';
-import { openEffectsLibrary } from './effectsPanel.js';
+import { mountEffectsLauncher } from './effectsPanel.js';
 
 /** Rules templates in the shared shape (settings() makes them; built-ins are never stored). */
 const templateStore = () => settings().rulesTemplates;
@@ -26,7 +25,7 @@ function rulesProblems(obj) {
     return bad;
 }
 
-/** Extensions → NPC Book - Combat Mode drawer. */
+/** Extensions → NPC Book - Combat Mode drawer, and Combat Mode's tab of the TTRPG Rules drawer. */
 export function mountSettingsPanel() {
     if (document.getElementById('gc_settings')) return;
     const host = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
@@ -55,10 +54,6 @@ export function mountSettingsPanel() {
           <label class="checkbox_label"><input type="checkbox" id="gc_bestiary_guess"${s.bestiaryGuess !== false ? ' checked' : ''}> When the LLM leaves out "enemy", guess from the new character's race / role (goblin, orc, undead, raider, bandit, attacker…)</label>
           <small>Open it with the <i class="fa-solid fa-dragon"></i> button in the NPC Book window. Needs NPC Book.</small>
           <hr>
-          <b>Effects library</b>
-          <small>Every effect a fight knows (resistances, extra actions, area attacks, burning…), defined once here. Abilities and items on character sheets pick their effects from this list. Import and export it as an effects template (effects.json).</small>
-          <div class="gc-row"><div class="menu_button" id="gc_effects_open"><i class="fa-solid fa-wand-magic-sparkles"></i> Effects library</div> <small id="gc_effects_count" class="gc-muted"></small></div>
-          <hr>
           <b>Debug</b>
           <label class="checkbox_label"><input type="checkbox" id="gc_debug"${s.debug ? ' checked' : ''}> Show debug panels in the combat screen: the exact prompt sent to the LLM, the endpoint and request body, the raw server reply, errors, and how the reply was parsed</label>
           <small>Kept in memory only (last 10 calls). Also in the browser console as <code>CombatMode.debug.entries()</code>.</small>
@@ -68,7 +63,7 @@ export function mountSettingsPanel() {
           <label>This chat <select id="gc_pack" class="text_pole"></select></label>
           <small id="gc_pack_info"></small>
           <hr>
-          <div id="gc_rules_tpl"></div>
+          <small>Rules templates and the effects library: Extensions → <b>TTRPG Rules</b> → Combat Mode.</small>
           </div>
         </div>
       </div>`);
@@ -82,10 +77,6 @@ export function mountSettingsPanel() {
     $('gc_bestiary_on').addEventListener('change', (e) => { settings().bestiaryEnabled = e.target.checked; saveSettings(); bestiarySettingChanged(); });
     $('gc_debug').addEventListener('change', (e) => { settings().debug = e.target.checked; saveSettings(); document.dispatchEvent(new CustomEvent('gc-debug-changed')); });
     $('gc_sys').addEventListener('change', (e) => { settings().systemPrompt = e.target.value; saveSettings(); });
-    const effectsCount = () => { const n = effectList().length; $('gc_effects_count').textContent = `${n} effect${n === 1 ? '' : 's'}`; };
-    $('gc_effects_open').addEventListener('click', () => openEffectsLibrary());
-    document.addEventListener(EFFECTS_EVENT, effectsCount);
-    effectsCount();
 
     // ── game system (Roll Dice) ──
     const fillPacks = () => {
@@ -113,7 +104,9 @@ export function mountSettingsPanel() {
     c.eventSource.on(c.event_types.CHAT_CHANGED, fillPacks);
     fillPacks();
 
-    mountRulesTemplates($('gc_rules_tpl'), {
+    // the rules and the effects library: Combat Mode's tab of the TTRPG Rules drawer
+    const { pane } = mountRulesTemplates({
+        section: { id: 'combat', label: 'Combat Mode', icon: 'fa-khanda', order: 30 },
         prefix: 'gc',
         intro: 'The extension ships generic mechanics only. Add your table\'s actions and values here from your own books. It\'s saved in your settings, never shipped. <code>downAtHp</code> and <code>deathAtHp</code> are formulas: e.g. <code>"0"</code>, <code>"-{HPMAX}"</code>, <code>"-{HPMAX} * 2"</code> or <code>"-2"</code> (variables {HPMAX} {HP} {FPMAX} {FP}; <code>""</code> = no death by HP). <code>hpRolls</code> sets rolls at low HP (death saves, staying conscious, waking up) and <code>initiative</code> the turn order (<code>side</code>, <code>stat</code> or <code>roll</code>); the README has examples.',
         builtIns: BUILT_INS,
@@ -134,4 +127,6 @@ export function mountSettingsPanel() {
         inherited: (rules) => fillRules(rules),
         inheritedLabel: 'Every key, with the defaults filled in',
     });
+    pane.appendChild(document.createElement('hr'));
+    mountEffectsLauncher(pane);
 }

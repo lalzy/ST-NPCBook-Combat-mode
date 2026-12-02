@@ -1,8 +1,8 @@
 # Rules pack (NPC Book - Combat Mode)
 
-Go to **Extensions → NPC Book - Combat Mode → Rules templates**, pick or create a template (the one built-in, *None*, is read-only: **Duplicate to edit**), write a JSON object into the box and click **Save**.
+Go to **Extensions → TTRPG Rules → Combat Mode**, pick or create a template (the one built-in, *None*, is read-only: **Duplicate to edit**), write a JSON object into the box and click **Save**.
 
-**Effects are not part of the rules any more.** Every effect (extra actions, resistances, area attacks, burning…) is defined once in the **Effects library** (Extensions → NPC Book - Combat Mode → Effects library) and shared as an *effects template* (`effects.json`). Abilities and items on character sheets pick their effects from that list. See *Effects library* below.
+**Effects are not part of the rules any more.** Every effect (extra actions, resistances, area attacks, burning…) is defined once in the **Effects library** (Extensions → TTRPG Rules → Combat Mode → Effects library) and shared as an *effects template* (`effects.json`). Abilities and items on character sheets pick their effects from that list. See *Effects library* below.
 
 This file describes exactly what the code reads (`src/core/rules.js`, `src/core/constants.js` and the engine in `src/engine/`). Character sheet numbers come from **NPC Book - Character Sheet** (see its RULES.md). How dice are rolled and read comes from the **Roll Dice game system pack** (see RollDice/RULES.md). This pack covers only the combat procedure.
 
@@ -603,7 +603,7 @@ What a **free-form action** (the *Free-form* action: anything typed in words, "I
 Used when a sheet gives no range, Move or HP.
 
 ### Effects library (and the old `macros` key)
-An effect is what a trait, item, attack or ability does by rule. You define each effect once, in **Extensions → NPC Book - Combat Mode → Effects library** (search, New, Edit as JSON, Delete, Import, Export). On a character sheet, an ability's or item's **Effects** field is then a picker over that library: you pick `haste`, or `resist` and type its value (`resist cold`). Without Combat Mode the sheet's field is free text.
+An effect is what a trait, item, attack or ability does by rule. You define each effect once, in **Extensions → TTRPG Rules → Combat Mode → Effects library** (search, **New**, **Import**, **Export**, **Restore defaults**, and a row per entry with **Edit**, **Export** and **Delete**; Edit is the effect as JSON). The character sheet's libraries use the same window. **Restore defaults** replaces the whole library with the template's defaults: every entry you made, and every change you made to a default, is deleted. It warns first, and its **Yes** only works after a 3-second countdown. Export the library first to keep a copy. On a character sheet, an ability's or item's **Effects** field is then a picker over that library: you pick `haste`, or `resist` and type its value (`resist cold`). Without Combat Mode the sheet's field is free text.
 
 The library is saved as an **effects template**: `effects.json`, `{ "format": "combat-mode-effects", "version": 1, "effects": [ … ] }`. Import accepts that file, a bare list, or a rules template that still has `macros`. On import, an effect with a name you already have is replaced, kept, or the whole library is replaced (you pick).
 
@@ -797,7 +797,7 @@ Ammo and charges show in the roster next to FP, and the end-of-combat summary sa
 
     The conditions these effects put on come with the effects (their `conditions`), not with the rules. Limb Health is the sheet's own (a trait's stats can change it), else Health ÷ 3 (`attrDefaults`).
 
-  The core effects are added to the effects library once; a newer version's new core effects are added the first time it runs (one you deleted isn't brought back, and an effect of your own with the same name stays yours). Edit or delete them like your own. **Core effects** in the library puts them all back as they shipped.
+  The core effects are added to the effects library once; a newer version's new core effects are added the first time it runs (one you deleted isn't brought back, and an effect of your own with the same name stays yours). Edit or delete them like your own. **Restore defaults** in the library makes it exactly the template's effects again (your own effects are deleted).
 - **None (no rules)**: the engine defaults listed above: make your own template from it, or import one. (The old *Generic (default)* template was removed; a stored copy of it stays as your own template.)
 
 ---
@@ -835,7 +835,7 @@ Here is a small pack:
 
 ## Buttons
 
-The **Rules templates** block works the same in Roll Dice, NPC Book - Character Sheet and NPC Book - Combat Mode:
+All rules templates live in their own settings panel: **Extensions → TTRPG Rules**. It has a tab for each loaded TTRPG extension (Roll Dice, Character Sheet, Combat Mode, Progression); an extension that isn't loaded has no tab. The block in each tab works the same:
 
 - **Dropdown**: your templates and the built-in ones. Picking one puts it in use at once.
 - **New** / **Duplicate** / **Rename** / **Delete** (the icons next to it): New and Duplicate ask for a name and make the new template the one in use. The name is never read from the JSON. Built-in templates can't be renamed, deleted or edited: use **Duplicate to edit**.

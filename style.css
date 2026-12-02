@@ -482,11 +482,6 @@ dialog.gc-su-dialog.gc-su-portrait .popup-controls .menu_button { flex: 1 1 0; m
 
 /* Effects library */
 #gc_settings .gc-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.gc-fx-lib .gc-fx-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
-.gc-fx-lib .gc-fx-search { flex: 1 1 200px; }
-.gc-fx-lib .gc-fx-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; text-align: left; }
-.gc-fx-row { display: flex; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--SmartThemeBorderColor, #444); border-radius: 6px; }
-.gc-fx-row .gc-fx-main { flex: 1; min-width: 0; }
 .gc-fx-editor { text-align: left; }
 .gc-fx-editor .gc-fx-json { width: 100%; font-family: monospace; font-size: 0.9em; }
 .gc-fx-editor .gc-fx-msg { color: var(--warning, #e0a030); min-height: 1.2em; }

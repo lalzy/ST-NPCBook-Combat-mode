@@ -21,6 +21,12 @@ https://github.com/lalzy/ST-NPCBook-Combat-mode
 
 Or install it manually: download this repository and put the files in `SillyTavern/data/<your-user>/extensions/ST-NPCBook-Combat-mode/`, then reload SillyTavern.
 
+# Settings
+Most of the plugins settings can be found under: TopBar->Extension->NPC Book - Combat Mode
+
+However Rules, and Effects are found under TTRPG Rules>Combat Mode
+
+
 
 ## Using the plugin
 Firstly the plugin comes with a bestiary/enemy-book system that utilizes the NPC-Book system to create a 'sister' version for enemies. You can access it by pressing ![Bestiary icon](https://github.com/lalzy/ST-NPCBook-Combat-mode/blob/main/icon.svg?raw=true) button in the NPC-Book (top-right next to import/export)

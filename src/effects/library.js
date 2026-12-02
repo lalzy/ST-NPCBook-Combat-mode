@@ -149,21 +149,33 @@ export function importEffects(json, mode = 'merge') {
 }
 
 /**
- * The core effects (block, parry, dodge, counter-spell…: src/core/core.js) come with the extension: added to the
- * library once (names already there are kept). After that they are yours to edit or delete; `restore` puts them back.
+ * Add the template's default effects (Core rules: block, parry, dodge, counter-spell…) to its library: each one once (a
+ * newer version's new defaults are added when it loads; one the user deleted isn't brought back). Same-named effects of
+ * the user's are kept.
  */
-/**
- * Add the core effects to the library: each one once (a newer version's new core effects are added when it loads; one
- * the user deleted isn't brought back). Same-named effects of the user's are kept. restore: every core effect again, as shipped.
- */
-export function seedCoreEffects(restore = false) {
+export function seedCoreEffects() {
     const sc = scope();
     const defaults = templateEffects();
     const seen = new Set(sc.coreSeen);
-    const todo = restore ? defaults : defaults.filter(d => !seen.has(d.name));
+    const todo = defaults.filter(d => !seen.has(d.name));
     sc.coreSeen = [...new Set([...seen, ...defaults.map(d => d.name)])];
     if (!todo.length) { saveSettings(); return 0; }
-    return importEffects(copy(todo), restore ? 'merge' : 'keep').added;
+    return importEffects(copy(todo), 'keep').added;
+}
+
+/** True when the template in use brings default effects (a Restore defaults button). */
+export const hasDefaultEffects = () => templateEffects().length > 0;
+
+/**
+ * Restore defaults: the library becomes exactly the template's default effects. Every effect the user made or changed
+ * is gone. Returns how many effects the library has now.
+ */
+export function restoreCoreEffects() {
+    const sc = scope();
+    const defaults = templateEffects();
+    sc.coreSeen = defaults.map(d => d.name);
+    importEffects(copy(defaults), 'replace');
+    return store().length;
 }
 
 /** Another rules template was picked: its own effects library (its defaults put in once), and the sheet is told. */
