@@ -77,6 +77,7 @@ const MY_GRID = {
     moveTo(c, pos, yards) {},      // move c toward a position, at most `yards`; set c.pos; return yards moved
     scatter(pos, yards) {},        // an area attack missed its spot by `yards`: return { pos, text }
     place(st, c, by) {},           // c enters the fight: set c.pos (by = the combatant who summoned it, or null)
+    inWall(c, center, wall) {},    // is c inside a wall standing at `center`? wall = { thick, span, from } (yards; from = its caster's position)
     blocked(a, t, weapon) {},      // '' = a can use `weapon` on t; any text = why not ("a wall is in the way")
     posText(pos) {},               // a position as text, for the log and the roster
     parsePos(text) {},             // the roster's text back into a position
@@ -91,7 +92,8 @@ const MY_GRID = {
 | `moveTo` | A step that carries `to` (see "Acting"). Without `moveTo`, such a step is logged as impossible. |
 | `spot` | An ability aimed at a spot ("anywhere" abilities, area centers). |
 | `scatter` | An area attack with `scatter` misses. `text` completes "lands N yd ___ the spot" (the line uses "short of" / "past"). |
-| `place` | `createCombat` (each combatant) and `addCombatant` (summons, joiners). On entry, `c.pos` holds the setup's line yards, which you may use as a hint. |
+| `place` | `createCombat` (each combatant) and `addCombatant` (summons, joiners). On entry, `c.pos` holds the setup's line yards, which you may use as a hint. A creature an ability places at a spot (`place`) already has `c.pos` = that spot, and a wall one (`wallLine`) has `c.wall = { thick, span, from }`: lay its squares out from them. |
+| `inWall` | A wall spell (attack field `wallLine`): who its area and zone catch. `thick` yards thick, `span` yards long, `from` where it was cast from (lay it across that line, or as you like). Without `inWall`, a wall catches whoever is within `thick` / 2 of `center`. |
 | `blocked` | Every `inReach` check. A non-empty answer makes the target out of reach, and the text appears in the log ("out of range (…, a wall is in the way)"). |
 | `posText` / `parsePos` | The log ("bo position → 7,2", "moves 4 yd · 0,0 → 4,1") and the roster's position field. Without them, positions are shown and read as JSON. |
 
@@ -117,7 +119,7 @@ Listen with `api.on(name, fn)`. Return values are ignored.
 
 ### `stage`: the decision points
 
-The same points the rules' triggers use (`RULES.md` → triggers): `turnStart`, `turnEnd`, `declare`, `cast`, `roll`, `hit`, `defense`, `defended`, `damage`, `damaged`, `condition`, `move`, `down`, `countdown`. Your listener runs **before** the combatants' own triggers. `ctx` holds:
+The same points the rules' triggers use (`RULES.md` → triggers): `turnStart`, `turnEnd`, `declare`, `cast`, `roll`, `hit`, `defense`, `defended`, `damage`, `damaged`, `condition`, `move`, `moved`, `down`, `countdown`, `resolved` (an area attack is done: `vars.KILLS`, `vars.KILLS_LIVING`), `summoned` (subject = the summoner, `other` = what came in, `ctx.race`), `fled` (it got away). Your listener runs **before** the combatants' own triggers. `ctx` holds:
 
 - `subject` and `other`: the combatants involved. For example, at `hit` the subject is the one hit and `other` is the attacker. At `move`, `other` is who the mover moves toward or away from (`null` for a move to a position).
 - `w`: the weapon or ability, where there is one.
@@ -135,12 +137,14 @@ The engine asks every listener and uses the answers. Empty answers (`null`, `und
 |---|---|---|---|
 | `attackMods` | `(fight, attacker, target, weapon)` | `{ label, n }` or a list of them | Added to attack rolls and to rolls of abilities aimed at an opponent (not on allies). Each modifier is named in the roll's math and the log, e.g. cover −2, flanking +1. |
 | `gate` | `(fight, step, source)` | `''`, or a reason | The first reason refuses the step before anything is paid. The log says `"<actor> <action>: <reason> · step skipped"`. Covers every step: the player's, the LLM's plan, reactions. |
+| `signal` | `(fight, { name, subject, npcId, vars })` | `{ conditions: [names], text }` | A trigger's effect `signal` (Core: *The Ritual*'s `the-ritual`, *Divinity*'s `divinity`). `npcId` is the subject's scene key (`'user'` or an NPC id). The conditions (rules conditions) go on the subject now, the text is logged. Progression's milestones answer it. |
 | `prompt` | `(fight)` | A line or a list of lines | Added to the LLM's turn prompt, after the situation lines, e.g. `[Map] goblin#2 is behind the barricade (cover −2)`. Use it so the LLM plans with your map in mind. |
 
 ```js
 api.on('attackMods', (st, a, t, w) => (behindCover(t, a) ? { label: 'cover', n: -2 } : null));
 api.on('gate', (st, step) => (step.to && occupied(step.to) ? 'that square is taken' : ''));
 api.on('prompt', (st) => `[Map] ${describeMap(st)}`);
+api.on('signal', (st, s) => (s.name === 'the-ritual' ? { conditions: ['Lichdom'] } : null));
 ```
 
 ## Acting

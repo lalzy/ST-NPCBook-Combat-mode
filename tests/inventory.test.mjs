@@ -80,7 +80,7 @@ test('Core and None ship; the old Generic rules (a test fixture now) still read 
     const r = normalizeRules(fillRules(GENERIC_RULES));
     assert.equal(r.name, 'Generic (default)');
     assert.equal(r.deathAtHp, '-{HPMAX}');
-    assert.deepEqual(r.initiative, { mode: 'stat', stat: 'Speed', ties: 'side' });
+    assert.deepEqual(r.initiative, { mode: 'stat', stat: 'Speed', ties: 'side', dice: '' });
     assert.equal(r.hitLocations.armor, 'location');
     assert.deepEqual(r.hitLocations.list.map(l => l.name), ['head', 'shoulders', 'torso', 'arms', 'hands', 'legs', 'feet']);
     assert.equal(r.castBreak.mod, '-{INJURY}');

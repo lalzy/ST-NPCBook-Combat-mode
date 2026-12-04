@@ -20,6 +20,7 @@ NARRATION:
 PLAN:
 - <actor_id> <action> <target_id> with <weapon or ability> <yards> yd
   (target, weapon and yards are optional)
+  (to back off without fleeing: "<actor_id> move away from <target_id> <yards> yd")
   (abilities: "<actor_id> cast <ability name> at <target_id>"; heal / buff abilities may target your own combatants;
    an ability with charges hits one target per charge: "<actor_id> cast <ability name> at <target_id>, <target_id>, …")
 Example reply (ids, weapons and abilities are made up: use the ones listed in the prompt):
@@ -39,6 +40,7 @@ export function buildPrompt(st) {
     const econ = economyOf(st.rules);
     const L = [];
     L.push(`[Scene] ${st.scene || st.title}`);
+    if (st.terrain) L.push(`[Terrain] ${terrainLine(st)}`);
     const turn = Array.isArray(st.turnIds) ? st.turnIds : null; // turn order: only these act now
     L.push(`[Round ${st.round}] Acting next: ${st.next === 'enemy'
         ? (turn ? `YOUR combatants ${turn.join(', ')} (turn order: no others act now) → write NARRATION and PLAN for them only` : 'YOUR side → write NARRATION and PLAN')
@@ -98,6 +100,7 @@ export function buildPrompt(st) {
         if (wounds.length) L.push(`  wounds: ${wounds.join(', ')}`);
         if (formOf(c).phase) L.push(`  phase: ${formOf(c).phase} (only things that reach this phase affect it${formOf(c).affects.length ? `; it affects ${formOf(c).affects.join(', ')}` : ''})`);
         if (c.fatigue?.bands?.length) L.push(`  fatigue: ${c.fatigue.bands.join(', ')}`);
+        if (c.shape) { const rv = (st.rules.actions || []).find(a => a.effect === 'revert'); L.push(`  transformed: a ${c.shape.race} (its own traits, abilities and items are gone until it changes back${rv ? `; "${rv.id}" changes back at no cost` : ''})`); }
         if (formOf(c).body && locationsOn(st, c)) L.push(`  body: ${locationList(st, c).map(l => `${l.name} ${l.mod >= 0 ? '+' : ''}${l.mod}`).join(', ')}`);
         const used = Object.entries(c.defUsed || {}).filter(([, n]) => n > 0).map(([k]) => k);
         if (used.length && packOf(st).defense.perTurn && Object.keys(packOf(st).defense.perTurn).length) L.push(`  used this turn: ${used.join(', ')}`);
@@ -165,7 +168,7 @@ RECAP:
 
 /** Everything the closing narration needs: the story so far, the final turn's engine results and the outcome. */
 export function buildFinalePrompt(st) {
-    const L = [`[Scene] ${st.scene || st.title}`, `[Rounds] ${st.round}`];
+    const L = [`[Scene] ${st.scene || st.title}`, ...(st.terrain ? [`[Terrain] ${terrainLine(st)}`] : []), `[Rounds] ${st.round}`];
     const story = st.transcript.filter(t => t.who === 'narrator').map(t => t.text);
     if (story.length) L.push('[Story so far]', ...story);
     const final = st.finaleTurn?.length ? st.finaleTurn : st.turnLog;
@@ -197,4 +200,10 @@ export function parseFinale(text) {
 function maneuverText(a) {
     const mods = (m) => Object.entries(m || {}).filter(([k]) => !['uses'].includes(k)).map(([k, v]) => (k === 'noDefense' ? 'no defense' : `${k} ${/^[-+]/.test(String(v)) ? v : `+${v}`}`)).join(', ');
     return [a.id, a.contest ? `contest ${a.contest.stat} vs ${a.contest.vs}` : '', a.self ? `self ${mods(a.self)}` : '', a.target ? `target ${mods(a.target)}` : '', a.then === 'attack' ? 'then attacks' : ''].filter(Boolean).join(' · ');
+}
+
+/** The fight's terrain (rules.terrains) as the LLM reads it: its name, and its text when it has one. */
+function terrainLine(st) {
+    const T = (st.rules?.terrains?.list || []).find(x => x.name === st.terrain);
+    return T?.text ? `${st.terrain}: ${T.text}` : st.terrain;
 }

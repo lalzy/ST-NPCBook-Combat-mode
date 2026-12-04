@@ -11,6 +11,7 @@ import { putCondition, conditions } from '../src/engine/effects.js';
 import { tickZones } from '../src/engine/area.js';
 import { runTriggers } from '../src/engine/triggers.js';
 import { hooks } from '../src/engine/hooks.js';
+import { leftOf } from '../src/engine/economy.js';
 import { CORE_RULES, CORE_EFFECTS } from '../src/core/core.js';
 import { CORE_D100, normalizePack } from '../../RollDice/src/system/packs.js';
 import { soldier } from './core-sim.mjs';
@@ -21,7 +22,7 @@ const spell = (ch, name, fx, args, row = {}) => ({ ...ch, macros: [...ch.macros,
     combat: [...ch.combat, { group: 'Abilities', kind: 'roll', name, target: 60, ability: 'spell', attack: true, use: 'ranged', aim: 'enemy', range: 20, hits: 'direct', cost: 1, resource: 'Fatigue', ...row }] });
 
 function duel(a, b, more = [], reactions = {}) {
-    const rules = normalizeRules({ ...CORE_RULES, reactions: { ...CORE_RULES.reactions, ask: false, ...reactions }, macros: CORE_EFFECTS });
+    const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, reactions: { ...CORE_RULES.reactions, ask: false, ...reactions }, macros: CORE_EFFECTS });
     const pack = normalizePack(CORE_D100);
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },
@@ -130,15 +131,19 @@ test('Deadeye: an aimed attack loses 10 less', () => {
     assert.equal(target(deadLog) - target(plainLog), 10, `${plainLog}\n---\n${deadLog}`);
 });
 
-test('Hardy: 1 Fatigue back at the start of its turn, only when it has spent any', () => {
-    const st = duel(plain('ash', {}, [trait('second-wind', '1')]), plain('bo'));
+test('Hardy (second wind 2): 2 Fatigue back at the start of its turn once it has gained 2, once a fight', () => {
+    const st = duel(plain('ash', {}, [trait('second-wind', '2')]), plain('bo'));
     const ash = by(st, 'ash');
     const full = ash.fp;
+    ash.fp = full - 1;
     runTriggers(st, 'turnStart', { subject: ash, other: null, vars: {} });
-    assert.equal(ash.fp, full);
+    assert.equal(ash.fp, full - 1, 'not before it has gained 2');
     ash.fp = full - 4;
     runTriggers(st, 'turnStart', { subject: ash, other: null, vars: {} });
-    assert.equal(ash.fp, full - 3, logOf(st));
+    assert.equal(ash.fp, full - 2, logOf(st));
+    ash.fp = full - 4;
+    runTriggers(st, 'turnStart', { subject: ash, other: null, vars: {} });
+    assert.equal(ash.fp, full - 4, 'once a fight only');
 });
 
 test('shield bash: rolled with Shield, pushes 1 yard and knocks down', () => {
@@ -173,21 +178,6 @@ test('Quick Draw: taking another weapon in hand is a minor action, not a primary
     }
 });
 
-test('shapeshifts: Crow form (+20 Defense, +10 Move, no spells) and Bear form (10 temporary health)', async () => {
-    const { condMod } = await import('../src/engine/effects.js');
-    const st = duel(spell(plain('ash'), 'Bolt', 'damage', ['1d4'], { aim: 'enemy', hits: 'auto' }), plain('bo'));
-    const ash = by(st, 'ash');
-    putCondition(st, ash, ash, 'Crow form');
-    assert.equal(condMod(ash, 'defense'), 20);
-    assert.equal(condMod(ash, 'move'), 10);
-    assert.match(act(st, { action: 'cast', target: 'bo', weapon: 'Bolt' }, 5), /can't cast in crow form/);
-    assert.equal(by(st, 'bo').hp, 10);
-    const st2 = duel(plain('ash'), plain('bo'));
-    putCondition(st2, by(st2, 'bo'), by(st2, 'bo'), 'Bear form');
-    st2.turnLog = []; forceDice(30, 6); playerAction(st2, { actor: 'ash', action: 'attack', target: 'bo', weapon: 'Sword Attack' }); clearForcedDice();
-    assert.equal(by(st2, 'bo').hp, 10, logOf(st2)); // 8 damage comes off the bear's 10 temporary health
-});
-
 test('dismember (Executioner): a cutting hit with that weapon skill severs a limb at half the usual injury', () => {
     const sword = (macros) => { const p = plain('ash', {}, macros); return { ...p, combat: p.combat.map(r => (r.name === 'Sword Attack' ? { ...r, skillName: 'Blades' } : r)) }; };
     const swing = (macros, dmg = 1) => { // 1d6+2 = 3: under 2 × Limb Health 3, at the halved 3
@@ -210,4 +200,21 @@ test('dismember (Executioner): a cutting hit with that weapon skill severs a lim
     by(st, 'bo').hp = 50;
     act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'left arm' }, 2, 1);
     assert.notEqual(limb(st), 'severed', 'not a cutting strike: no');
+});
+
+test('Caretaker: its risen zombies get +5 health and Tended (+4 damage); Necromancer casts it as a minor action', () => {
+    hooks.summon = (name) => ({ ...plain(name.toLowerCase()), name });
+    try {
+        const a = spell(plain('ash', {}, [trait('caretaker'), trait('necromancer')]), 'Animate Corpse', 'animate-corpse', ['Zombie', 'Skeleton'], { aim: 'any', hits: 'auto', range: 10 });
+        const st = duel(a, plain('bo'), [{ name: 'cy', ch: plain('cy'), side: 'enemy', controller: 'llm', pos: 2 }]);
+        by(st, 'bo').status = 'dead';
+        act(st, { action: 'cast', target: 'bo', weapon: 'Animate Corpse' }, 5);
+        const z = st.combatants.find(c => c.name === 'Zombie');
+        assert.ok(z, logOf(st));
+        assert.equal(z.hp, 15, logOf(st));
+        assert.ok(has(z, 'Tended'), logOf(st));
+        const left = leftOf(st.rules, by(st, 'ash'));
+        assert.equal(left.primary, 1, logOf(st));
+        assert.equal(left.minor, 0, logOf(st));
+    } finally { hooks.summon = null; }
 });

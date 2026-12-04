@@ -121,7 +121,7 @@ function sheetsBlock(st) {
     const p = packOf(st);
     const sys = `Game system: ${p.name} · ${p.dice.pool || p.dice.kinds ? `${diceLabel(p)} vs ${p.labels.target}` : p.test === 'under' ? `${diceLabel(p)} at or under the value` : `${diceLabel(p)} + bonus vs ${p.labels.target}`} · ${p.defense.model === 'passive' ? `attacks vs ${p.defense.passiveName}` : `defense rolls (${p.defense.names.join(', ')})${p.defense.model === 'opposed' ? ' against the attack roll' : ''}`} · armor ${p.armor === 'reduce' ? 'reduces damage' : `adds to ${p.defense.passiveName}`}`;
     return pre(sys) + st.combatants.map(c => {
-        const mods = ['attack', 'defense', 'skill', 'resist'].map(k => [k, condMod(c, k)]).filter(([, v]) => v);
+        const mods = ['attack', 'defense', 'skill', 'resist', 'reaction'].map(k => [k, condMod(c, k)]).filter(([, v]) => v);
         const dmod = condMod(c, 'defense');
         const lines = [
             `${c.id} (${c.name}) · side ${c.side}${c.role ? ` / ${c.role}` : ''} · played by ${c.controller === 'user' ? 'you' : 'the LLM'} · ${c.status}${c.acted ? ' · acted' : ''}`,

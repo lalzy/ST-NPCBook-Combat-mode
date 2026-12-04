@@ -10,8 +10,14 @@
 import { rollDice, rollDie, sum } from './dice.js';
 import { packOf, isOver, check, describeRoll, extendedDice, diceLabel } from './system.js';
 import { log, active } from './state.js';
-import { attrValue, attrRoll, attrName } from './effects.js';
+import { attrValue, attrRoll, attrName, condMod } from './effects.js';
 import { turnHpRolls } from './dying.js';
+
+/** rules.initiative.dice ("1d6", "2d10"): { n, sides }, or null to use the pack's dice. */
+function ownDice(src) {
+    const m = /^\s*(\d*)\s*d\s*(\d+)\s*$/i.exec(String(src || ''));
+    return m ? { n: Math.max(1, Number(m[1]) || 1), sides: Math.max(2, Number(m[2])) } : null;
+}
 
 export const byInitiative = (st) => st.rules?.initiative?.mode && st.rules.initiative.mode !== 'side';
 
@@ -51,7 +57,13 @@ export function setupInitiative(st, ambush = '') {
     const parts = [];
     for (const c of st.combatants) {
         const v = statOf(st, c, stat);
-        if (mode === 'roll' && extendedDice(p)) {
+        const own = mode === 'roll' ? ownDice(st.rules.initiative.dice) : null;
+        if (own) {
+            // initiative.dice ("1d6"): these dice instead of the pack's, plus the stat's score
+            const dice = rollDice(own.n, own.sides);
+            scores[c.id] = sum(dice) + v.score;
+            parts.push(`${c.id} ${dice.join(' + ')}${v.score ? ` ${v.score > 0 ? '+' : '-'} ${Math.abs(v.score)}` : ''} = ${scores[c.id]}`);
+        } else if (mode === 'roll' && extendedDice(p)) {
             // custom faces / pools: the pack's own roll, its total is the score
             const r = check(st, isOver(st) ? v.roll : v.score);
             scores[c.id] = r.total;
@@ -75,9 +87,11 @@ export function setupInitiative(st, ambush = '') {
     const order = [...st.combatants].sort((a, b) => (scores[b.id] - scores[a.id])
         || (statOf(st, b, stat).score - statOf(st, a, stat).score)
         || tieBreak(a, b)).map(c => c.id);
-    const label = mode === 'roll' ? `${diceLabel(p)}${stat ? ` + ${stat}` : ''}` : stat || 'order';
+    const own = mode === 'roll' ? ownDice(st.rules.initiative.dice) : null;
+    const label = mode === 'roll' ? `${own ? `${own.n}d${own.sides}` : diceLabel(p)}${stat ? ` + ${stat}` : ''}` : stat || 'order';
     log(st, `Initiative (${label}): ${parts.join(', ')}`);
-    const ambushers = ambush ? order.filter(id => st.combatants.find(c => c.id === id)?.side === ambush) : [];
+    // an effect with noAmbush (honourbound) never acts first in an ambush
+    const ambushers = ambush ? order.filter(id => { const c = st.combatants.find(x => x.id === id); return c?.side === ambush && !c.homebrew?.noAmbush; }) : [];
     if (ambushers.length) log(st, `Ambush: ${ambushers.join(', ')} act${ambushers.length === 1 ? 's' : ''} first`);
     st.init = { order, script: [...ambushers, ...order], pos: 0, ambush: ambushers.length > 0 };
     advance(st, true);
@@ -94,12 +108,16 @@ export function advance(st, first = false) {
     for (let guard = 0; guard < 3; guard++) {
         while (I.pos < I.script.length) {
             const c = get(I.script[I.pos]);
-            if (c && active(c)) break;
+            // a wall (effect `wall`) takes no turns
+            if (c && active(c) && !c.homebrew?.wall) break;
             if (c && c.status === 'down' && !first) turnHpRolls(st, c);
             I.pos += 1;
         }
         if (I.pos < I.script.length) break;
-        // end of the order: a new round
+        // end of the order: a new round. Modifier key `initiative` (a Storm Shield: +2) moves a combatant up or down the
+        // order from the next round on (its rolled score + its modifiers now; ties keep the rolled order)
+        const score = (id) => { const c = get(id); return c ? (Number(c.initiative) || 0) + condMod(c, 'initiative') : -Infinity; };
+        if (!first) I.order = I.order.map((id, i) => ({ id, i, n: score(id) })).sort((a, b) => (b.n - a.n) || (a.i - b.i)).map(x => x.id);
         I.script = [...I.order];
         I.pos = 0;
         if (!first) st.round += 1;
@@ -110,7 +128,7 @@ export function advance(st, first = false) {
     const ids = [];
     while (I.pos < I.script.length) {
         const c = get(I.script[I.pos]);
-        if (c && active(c)) {
+        if (c && active(c) && !c.homebrew?.wall) {
             if (c.controller !== lead.controller) break;
             if (!ids.includes(c.id)) ids.push(c.id);
         } else if (c && c.status === 'down' && ids.length) {

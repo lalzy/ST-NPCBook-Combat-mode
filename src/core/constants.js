@@ -6,7 +6,7 @@ export const MODULE = 'NPC_Book_Combat';
 export const SHEET_ID = 'NPC_Book_character_sheet';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
-export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'reload', 'flee', 'surrender', 'posture', 'wake', 'none'];
+export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'reload', 'flee', 'surrender', 'posture', 'wake', 'revert', 'break_free', 'none'];
 
 /**
  * The standard actions: rule data, not engine data. The built-in templates list them in their `actions`; rules without
@@ -31,6 +31,8 @@ export const TRIGGERS = [
     { id: 'if_ally_down', aliases: ['if_ally_down', 'ally down', 'ally falls', 'ally is down', 'ally dies', 'ally goes down', 'friend falls', 'down'] },
     { id: 'if_retreats', aliases: ['if_retreats', 'retreat', 'backs off', 'backs away', 'falls back', 'withdraws', 'steps back'] },
     { id: 'if_approached', aliases: ['if_approached', 'approach', 'closes in', 'comes closer', 'gets close', 'moves closer', 'charges'] },
+    // asked to agree to an ability used on it (consent: Discarding the body): action 'agree' or 'refuse'
+    { id: 'if_asked_consent', aliases: ['if_asked_consent', 'asked to consent', 'consent', 'asked to agree', 'asked for a sacrifice'] },
     { id: 'if_attacked', aliases: ['if_attacked', 'attacked', 'attacks', 'is attacked', 'strikes', 'swings at', 'defend', 'defense'] },
 ];
 export const TRIGGER_IDS = TRIGGERS.map(t => t.id);
@@ -68,7 +70,8 @@ export const DEFAULT_RULES = {
     hitLocations: { random: '', default: '', list: [], armor: 'total', uncovered: 'all' },
     // Weapons in hand: off when `weapons` is 0. weapons: how many can be held at once (others need "ready", an action);
     // free: words for attacks that are always ready (punch, kick…). Parries need the weapon in hand.
-    held: { weapons: 0, free: [], hands: 0, offHand: '' },
+    // unarmedNeedsHand: unarmed attacks only with a free hand (no kicks).
+    held: { weapons: 0, free: [], hands: 0, offHand: '', unarmedNeedsHand: false },
     // How many times one weapon (or hand) may attack in a turn. 0 = no limit.
     attacksPerWeapon: 0,
     // Shock: injury gives a penalty to `applies` until the end of the victim's next turn: floor(injury / per), at most `max`. max 0 = off.
@@ -144,6 +147,7 @@ export const DEFAULT_SETTINGS = {
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
     bestiaryBy: {},            // { [rules template id]: { [id]: enemy card } }: each template has its own Bestiary
+    bestiarySeenBy: {},        // { [rules template id]: [creature ids] }: the template's own creatures already put in (seedTemplateBestiary)
     sideMemory: {},            // { [character key or name]: 'party'|'ally'|'enemy'|'neutral' } sides you fixed in the fight setup
     effectsBy: {},             // { [rules template id]: { effects: [definition], coreSeen: [names] } }: each template's effects library (src/effects/library.js)
     debug: false,              // show LLM debug panels (request, raw reply, errors, parse) in the combat screen

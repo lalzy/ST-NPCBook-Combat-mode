@@ -32,7 +32,7 @@ test('a block holding only "combat" goes with its fence', () => {
 });
 
 test('"combat": true starts a fight with nothing preset', () => {
-    assert.deepEqual(ex('```json\n{"combat": true}\n```').start, { scene: '', ambush: '', sides: [], countdowns: [] });
+    assert.deepEqual(ex('```json\n{"combat": true}\n```').start, { scene: '', ambush: '', terrain: '', sides: [], countdowns: [] });
 });
 
 test('countdowns: end, summon, a plain event; entries without rounds are dropped', () => {

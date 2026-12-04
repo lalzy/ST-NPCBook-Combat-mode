@@ -43,4 +43,5 @@ export const firstOf = (name, ...args) => collect(name, ...args)[0] ?? null;
 export const hooks = {
     summon: null, // (name) => Roll Dice character | null: who a summon brings in (the UI points it at the Bestiary and the scene)
     reactions: null, // (combatant) => reaction table | null: the table of an LLM combatant that joins a running fight
+    form: null, // (combatant, race) => Roll Dice character | null: that combatant as it is in that race's form (a transformation; the character sheet)
 };

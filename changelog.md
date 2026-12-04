@@ -1,3 +1,11 @@
+# 0.8.5
+- Bug fixing of mechanics.
+- Balancing for Core rules (such as fatigue being more punishing)
+- Fixed an issue with how reactions work (Were taking turns they shouldn't, picking results they shouldn't).
+- Added race system and link transformation to it.
+- Added terrain capability.
+- Added various engine changes to combat (such as hazardous terrain)
+
 # 0.8.4
 - massive core changes for better balancing and bug-fixing.
 - Changed Poison school to primal school. More naturalistic with summons and transformations.

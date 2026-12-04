@@ -16,6 +16,7 @@ import { closeArena, isOpen } from './src/ui/arena.js';
 import { openSetup } from './src/ui/setup.js';
 import { initBestiary } from './src/bestiary/npcbook.js';
 import { initReactions } from './src/reactions/npcbook.js';
+import { initRelationships } from './src/bridge/relationships.js';
 import { openBestiary } from './src/bestiary/modal.js';
 import { debugEntries, lastDebugEntry, clearDebug, startRollLog, rollLog, rollStats, clearRolls } from './src/core/debug.js';
 import { watchDeaths } from './src/ui/deaths.js';
@@ -34,6 +35,7 @@ import { extensionApi } from './src/api/extensions.js';
     updateStartInstruction();
     initBestiary(); // Bestiary of enemies, inside NPC Book's window
     initReactions(); // reaction tables on NPC Book and Bestiary cards
+    initRelationships(); // NPC Book Relationships (optional): dispositions answer consent questions
 
     const c = ctx();
     c.eventSource.on(c.event_types.CHAT_CHANGED, () => {

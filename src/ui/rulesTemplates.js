@@ -3,9 +3,11 @@
 // it to the others, and bump RT_VERSION.
 //
 // Where it shows: the "TTRPG Rules" drawer in Extensions, a settings panel of its own (not inside any extension's
-// drawer). Each loaded extension adds a tab there with its own rules templates; an extension that isn't loaded adds
-// nothing, so its tab simply isn't there. Whichever extension loads first makes the drawer; every one adds its tab.
-// The rules stay each extension's own: the drawer only hosts the blocks.
+// drawer), with two tabs. Rules: each loaded extension adds a collapsible section there with its own rules templates.
+// Libraries: each extension with libraries adds a section with them (librariesSection), and Reset all to default puts
+// every library back to its rules template's defaults at once. An extension that isn't loaded adds nothing. Whichever
+// extension loads first makes the drawer; every one adds its sections. The rules and libraries stay each extension's
+// own: the drawer only hosts the blocks.
 //
 // How a block works (the same everywhere):
 //   - The dropdown is the active rules. Picking a template puts it in use. Built-in templates are read-only.
@@ -18,7 +20,7 @@
 // Built-in templates come from code and are never stored. Only the active template's id is kept (ids are internal,
 // made from the name); the extension reads the rules by that id each time it starts something (templateRules).
 
-export const RT_VERSION = 2;
+export const RT_VERSION = 3;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const copy = (o) => JSON.parse(JSON.stringify(o ?? {}));
@@ -93,9 +95,15 @@ const CSS = `
 #ttrpg_rules .rtpl-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0;border-bottom:1px solid var(--SmartThemeBorderColor,#555)}
 #ttrpg_rules .rtpl-tab{margin:0 0 -1px;border-bottom-left-radius:0;border-bottom-right-radius:0;opacity:.7}
 #ttrpg_rules .rtpl-tab.active{opacity:1;font-weight:bold;border-bottom-color:transparent}
-#ttrpg_rules .rtpl-pane{display:none;flex-direction:column;gap:6px}
-#ttrpg_rules .rtpl-pane.active{display:flex}
+#ttrpg_rules .rtpl-view{display:none;flex-direction:column;gap:6px}
+#ttrpg_rules .rtpl-view.active{display:flex}
+#ttrpg_rules .rtpl-secs{display:flex;flex-direction:column;gap:6px}
+#ttrpg_rules .rtpl-sec{border:1px solid var(--SmartThemeBorderColor,#555);border-radius:6px;padding:4px 8px}
+#ttrpg_rules .rtpl-sec>summary{cursor:pointer;padding:4px 0}
+#ttrpg_rules .rtpl-pane{display:flex;flex-direction:column;gap:6px;padding:4px 0}
 #ttrpg_rules .rtpl-pane>hr{width:100%}
+#ttrpg_rules .rtpl-libbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+#ttrpg_rules .rtpl-libbar .menu_button{margin:0}
 `;
 
 function injectCss() {
@@ -113,8 +121,16 @@ const btn = (act, icon, label, { title = '', cls = '', off = false, iconOnly = f
     `<div class="menu_button${cls ? ` ${cls}` : ''}${off ? ' rtpl-off' : ''}" data-rt="${act}" role="button" tabindex="0" title="${esc(title || label)}" aria-label="${esc(label)}"><i class="fa-solid ${icon}"></i>${iconOnly ? '' : ` ${esc(label)}`}</div>`;
 
 const PANEL_ID = 'ttrpg_rules';
+const VIEWS = [{ id: 'rules', label: 'Rules', icon: 'fa-scroll' }, { id: 'libraries', label: 'Libraries', icon: 'fa-book' }];
 
-/** The "TTRPG Rules" drawer in Extensions (made by the first extension that needs it). */
+/** The libraries' resets, by extension id ({ label, reset() }): Libraries → Reset all to default runs each. */
+const resets = () => (globalThis.__ttrpgLibraryResets ||= new Map());
+
+/**
+ * The "TTRPG Rules" drawer in Extensions (made by the first extension that needs it): two tabs, Rules (every loaded
+ * extension's rules templates, a collapsible section each) and Libraries (every extension's libraries, a section each,
+ * with Reset all to default).
+ */
 function rulesPanel() {
     let panel = document.getElementById(PANEL_ID);
     if (panel) return panel;
@@ -126,55 +142,78 @@ function rulesPanel() {
           <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
         </div>
         <div class="inline-drawer-content">
-          <small>The rules of every loaded TTRPG extension, one tab each. Each extension keeps its own rules templates; the rest of its settings stay in its own drawer.</small>
-          <div class="rtpl-tabs" role="tablist"></div>
-          <div class="rtpl-panes"></div>
+          <small>The rules and libraries of every loaded TTRPG extension. Each extension keeps its own rules templates (and each template its own libraries); the rest of its settings stay in its own drawer.</small>
+          <div class="rtpl-tabs" role="tablist">${VIEWS.map((v, n) => `<div class="menu_button rtpl-tab${n ? '' : ' active'}" role="tab" data-view="${v.id}"><i class="fa-solid ${v.icon}"></i> ${v.label}</div>`).join('')}</div>
+          ${VIEWS.map((v, n) => `<div class="rtpl-view${n ? '' : ' active'}" data-view="${v.id}">${v.id === 'libraries' ? `
+            <div class="rtpl-libbar"><small>Every library of every extension, for the rules templates in use.</small>
+              <div class="menu_button rtpl-resetall" role="button" tabindex="0" title="Put every library back to its rules template's defaults"><i class="fa-solid fa-rotate-left"></i> Reset all to default</div></div>
+            <div class="rtpl-libnone"><small>No extension has libraries.</small></div>` : ''}<div class="rtpl-secs"></div></div>`).join('')}
         </div>
       </div>`);
     panel = document.getElementById(PANEL_ID);
     panel.addEventListener('click', (e) => {
         const tab = e.target.closest('.rtpl-tab');
-        if (!tab || !panel.contains(tab)) return;
-        for (const el of panel.querySelectorAll('.rtpl-tab, .rtpl-pane')) el.classList.toggle('active', el.dataset.ext === tab.dataset.ext);
+        if (tab && panel.contains(tab)) {
+            for (const el of panel.querySelectorAll('.rtpl-tab, .rtpl-view')) el.classList.toggle('active', el.dataset.view === tab.dataset.view);
+            return;
+        }
+        if (e.target.closest('.rtpl-resetall')) resetAllLibraries();
     });
     return panel;
 }
 
-/**
- * The tab of one extension in the TTRPG Rules drawer: section = { id, label, icon, order } (tabs sorted by order).
- * Returns its pane (an element) to fill.
- */
-export function rulesSection(section) {
+/** One extension's section in a view of the drawer: section = { id, label, icon, order } (sorted by order). */
+function viewSection(view, section) {
     injectCss();
     const panel = rulesPanel();
+    const secs = panel.querySelector(`.rtpl-view[data-view="${view}"] .rtpl-secs`);
     const id = section.id;
-    const tabs = panel.querySelector('.rtpl-tabs');
-    const panes = panel.querySelector('.rtpl-panes');
-    const old = panes.querySelector(`.rtpl-pane[data-ext="${id}"]`);
+    const old = secs.querySelector(`.rtpl-sec[data-ext="${id}"] > .rtpl-pane`);
     if (old) return old;
     const order = String(Number(section.order) || 0);
-    const tab = document.createElement('div');
-    tab.className = 'menu_button rtpl-tab';
-    tab.dataset.ext = id;
-    tab.dataset.order = order;
-    tab.setAttribute('role', 'tab');
-    tab.innerHTML = `<i class="fa-solid ${esc(section.icon || 'fa-scroll')}"></i> ${esc(section.label || id)}`;
-    const pane = document.createElement('div');
-    pane.className = 'rtpl-pane';
-    pane.dataset.ext = id;
-    pane.dataset.order = order;
-    const next = [...tabs.children].find(t => Number(t.dataset.order) > Number(order));
-    tabs.insertBefore(tab, next || null);
-    panes.appendChild(pane);
-    // the first tab (by order) is the one shown
-    const first = tabs.firstElementChild;
-    for (const el of panel.querySelectorAll('.rtpl-tab, .rtpl-pane')) el.classList.toggle('active', el.dataset.ext === first.dataset.ext);
+    const sec = document.createElement('details');
+    sec.className = 'rtpl-sec';
+    sec.dataset.ext = id;
+    sec.dataset.order = order;
+    sec.innerHTML = `<summary><i class="fa-solid ${esc(section.icon || 'fa-scroll')}"></i> <b>${esc(section.label || id)}</b></summary><div class="rtpl-pane" data-ext="${esc(id)}"></div>`;
+    const next = [...secs.children].find(t => Number(t.dataset.order) > Number(order));
+    secs.insertBefore(sec, next || null);
+    if (view === 'libraries') panel.querySelector('.rtpl-libnone')?.remove();
+    return sec.querySelector('.rtpl-pane');
+}
+
+/** The extension's section of the Rules tab (its rules templates). Returns its pane (an element) to fill. */
+export const rulesSection = (section) => viewSection('rules', section);
+
+/**
+ * The extension's section of the Libraries tab: where its libraries go. `reset`: optional { label, reset() } that
+ * Reset all to default runs (every library of the extension back to its rules template's defaults). Returns the pane.
+ */
+export function librariesSection(section, reset = null) {
+    const pane = viewSection('libraries', section);
+    if (reset && typeof reset.reset === 'function') resets().set(section.id, { label: String(reset.label || section.label || section.id), reset: reset.reset });
     return pane;
 }
 
+/** Libraries → Reset all to default: one warning, then every extension's libraries go back to their defaults. */
+async function resetAllLibraries() {
+    const all = [...resets().values()];
+    if (!all.length) return;
+    const c = SillyTavern.getContext();
+    const ok = await c.callGenericPopup(`<h3>Reset all libraries to default?</h3>
+      <p>Every library below goes back to the defaults of the rules template in use. Entries you made or changed in them are gone (export a library first to keep a copy).</p>
+      <ul>${all.map(r => `<li>${esc(r.label)}</li>`).join('')}</ul>`, c.POPUP_TYPE.CONFIRM, '', { okButton: 'Yes, reset all', cancelButton: 'Cancel' });
+    if (!ok) return;
+    const done = [];
+    for (const r of all) {
+        try { await r.reset(); done.push(r.label); } catch (e) { console.error(`[TTRPG Rules] ${r.label}: reset failed`, e); globalThis.toastr?.error?.(`${r.label}: reset failed (${e.message})`, 'TTRPG Rules'); }
+    }
+    if (done.length) globalThis.toastr?.success?.(`Reset to default: ${done.join(', ')}.`, 'TTRPG Rules');
+}
+
 /**
- * Mount the block in the extension's tab of the TTRPG Rules drawer. Options:
- *   section     { id, label, icon, order } the extension's tab (see rulesSection)
+ * Mount the block in the extension's section of the TTRPG Rules drawer's Rules tab. Options:
+ *   section     { id, label, icon, order } the extension's section of the Rules tab (see rulesSection)
  *   prefix      element id prefix, e.g. 'gc'
  *   title       heading (default 'Rules templates')
  *   intro       optional HTML from the extension's own code, shown under the heading
@@ -187,7 +226,7 @@ export function rulesSection(section) {
  *   exportName  file name start for Export (default 'rules')
  *   chatRow     optional { label, get(): id|'', set(id) } for a per-chat choice
  * Returns { refresh(), pane }: refresh redraws after something outside changed (e.g. another chat opened); pane is
- * the extension's tab, for what belongs next to its rules (its libraries).
+ * the extension's section of the Rules tab, for what belongs next to its rules (its libraries go in librariesSection).
  */
 export function mountRulesTemplates(opts) {
     injectCss();

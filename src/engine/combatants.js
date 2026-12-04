@@ -256,7 +256,8 @@ export function applyCurrent(c, cur, { hpSet = false } = {}) {
     if (!cur || typeof cur !== 'object') return;
     c.hadCurrent = true; // the sheet has something stored: written back even when the fight ends at full
     const n = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.floor(Number(v)));
-    if (!hpSet && n(cur.hp) !== null) c.hp = Math.min(c.maxHp, n(cur.hp));
+    // overfill (home-brew: health it ate): above its max too
+    if (!hpSet && n(cur.hp) !== null) c.hp = c.homebrew?.overfill ? n(cur.hp) : Math.min(c.maxHp, n(cur.hp));
     const R = cur.resources && typeof cur.resources === 'object' ? cur.resources : {};
     for (const [name, v] of Object.entries(R)) {
         if (n(v) === null) continue;
@@ -299,6 +300,8 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         key: ch.key || '',
         npcId: npcId(ch),
         name: String(ch.name || opts.id).replace(/ \(you\)$/, ''),
+        race: String(ch.race || ''), // its race, from the character sheet ('' without one): the stage 'summoned' reads it
+        level: Number(ch.level) || 0, // its level, from the character sheet (0 without one): the fight variables (fightVars)
         side: opts.side,
         role: opts.role || (opts.side === 'enemy' ? 'enemy' : opts.controller === 'user' ? 'party' : 'ally'),
         controller: opts.controller,
@@ -410,6 +413,9 @@ export function buildCombatant(ch, opts, rules, pack = null) {
     // rules conditions that are on by themselves while their formula is true (conditions[].while)
     c.autoConditions = structuredClone((rules?.conditions || []).filter(x => x.while));
     c.wounds = {};       // hit location → { injury, state: 'crippled' | 'severed' }
+    // an effect's `missing` locations (a missing arm, leg or eye): gone from the start (no bleeding: long healed);
+    // `from`: the trait that says so (a regrown limb takes it off the sheet)
+    for (const n of homebrew.missing || []) c.wounds[n] = { injury: 0, state: 'severed', missing: true, ...(homebrew.missingFrom?.[n] ? { from: homebrew.missingFrom[n] } : {}) };
     // what it can hold and how many hands each takes (NPC Book Character Sheet: holdable [{ name, hands }])
     c.itemHands = {}; c.itemNames = {};
     c.handLabels = { primary: String(ch.hands?.primary || '').trim() || 'primary hand', off: String(ch.hands?.off || '').trim() || 'off-hand' };
@@ -419,6 +425,15 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         c.itemHands[norm(n)] = Number(x.hands) === 2 ? 2 : 1;
         c.itemNames[norm(n)] = n;
     }
+    // each item's tags (engine/vars.js {WORN_<tag>} / {HELD_<tag>}): the effects written on the item itself, names and arguments
+    c.itemTags = {};
+    for (const m of Array.isArray(ch.macros) ? ch.macros : []) {
+        if (m?.row !== 'item' || !String(m.from || '').trim()) continue;
+        const k = norm(m.from);
+        c.itemTags[k] = [...new Set([...(c.itemTags[k] || []), String(m.name || '').toLowerCase(), ...macroArgs(m).map(x => String(x).toLowerCase())].filter(Boolean))];
+    }
+    // an item tagged unarmed (knuckles): its attacks count as unarmed ones (the "unarmed" attack keyword)
+    for (const w of c.weapons || []) if (w.item && (c.itemTags[norm(w.item)] || []).includes('unarmed')) w.unarmed = true;
     // what is put away (NPC Book Character Sheet: stowed [item names], only when its rules define an equipFlag, e.g. in the
     // pack rather than sheathed): readying one of them costs economy.costs.ready_stowed when the rules set that
     c.stowed = (Array.isArray(ch.stowed) ? ch.stowed : []).map(n => norm(n)).filter(Boolean);
@@ -427,6 +442,8 @@ export function buildCombatant(ch, opts, rules, pack = null) {
     // (a setup pick with both hands empty: empty hands)
     const asked = opts.held?.set || (opts.held && (opts.held.primary || opts.held.off)) ? opts.held : ch.held;
     startInHand(rules, c, asked && typeof asked === 'object' ? asked : null);
+    // hands that can hold nothing (home-brew noHold): empty, whatever was asked
+    if (c.homebrew?.noHold) { c.held = []; if (c.inHand) c.inHand = { primary: '', off: '' }; }
     if (c.inHand) c.startHand = { ...c.inHand };
     return c;
 }

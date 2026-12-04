@@ -19,8 +19,21 @@ const varKey = (k) => String(k).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
 export const formulaVars = (c) => {
     const v = { HPMAX: Number(c?.maxHp) || 0, HP: Number(c?.hp) || 0, FPMAX: Number(c?.maxFp) || 0, FP: Number(c?.fp) || 0, FPUSED: (Number(c?.maxFp) || 0) - (Number(c?.fp) || 0), MOVE: Number(c?.move) || 0, DR: Number(c?.dr) || 0, AC: Number(c?.ac) || 0 };
     for (const [k, n] of Object.entries(c?.attrs || {})) if (Number.isFinite(Number(n))) v[`A_${varKey(k)}`] = Number(n);
+    // more variables from the engine (engine/vars.js: worn / held tags, effects, conditions, hit locations, terrain, allies)
+    if (c) for (const fn of SOURCES) Object.assign(v, fn(c) || {});
     return v;
 };
+
+/** Functions (c) => { NAME: n } adding formula variables to formulaVars (registered by the engine). */
+const SOURCES = [];
+export const addVarSource = (fn) => { if (!SOURCES.includes(fn)) SOURCES.push(fn); };
+
+/**
+ * Counting variables: {WORN_<tag>}, {HELD_<tag>}, {FX_<effect>}, {COND_<condition>}, {LOCS_<location or group>},
+ * {TERRAIN_<terrain>}, {SKILL_<skill>}, {HOLDING_<condition>} (and the other one's under T_). One that names nothing there is 0, not an error.
+ */
+const COUNT_RX = /^(T_)?(WORN|HELD|FX|COND|LOCS|TERRAIN|SKILL|HOLDING)_/;
+export { varKey };
 
 /** Variables of `a` with those of `t` added as T_… ({T_HP}, {T_ST} for the attribute ST). */
 export function pairVars(a, t, extra = {}) {
@@ -33,7 +46,7 @@ export function pairVars(a, t, extra = {}) {
  * Attribute variables ({A_x}, {T_x}) depend on the sheet, roll variables ({S_x} symbols, {L_x} result levels) on the
  * game system pack: accepted when a formula is checked.
  */
-const lenient = (vars) => new Proxy(vars, { has: (o, k) => k in o || /^(A|T|S|L)_/.test(String(k)), get: (o, k) => (k in o ? o[k] : 1) });
+const lenient = (vars) => new Proxy(vars, { has: (o, k) => k in o || /^(A|T|S|L)_/.test(String(k)) || COUNT_RX.test(String(k)) || ['ALLIES', 'ENEMIES', 'WORN', 'LOCS'].includes(String(k)), get: (o, k) => (k in o ? o[k] : 1) });
 
 /** Problem with a formula ('' when it is fine). An empty formula is fine (it means "off"). */
 export function formulaError(src, extra = []) {
@@ -64,7 +77,7 @@ function run(src, vars) {
         if (m[1] !== undefined) toks.push({ n: Number(m[1]) });
         else if (m[2] !== undefined) {
             const k = m[2].toUpperCase();
-            if (!(k in vars)) throw new Error(`unknown variable {${m[2]}}`);
+            if (!(k in vars) && !COUNT_RX.test(k)) throw new Error(`unknown variable {${m[2]}}`);
             toks.push({ n: Number(vars[k]) || 0 });
         } else if (m[3] !== undefined) {
             if (!FN[m[3].toLowerCase()]) throw new Error(`unknown name "${m[3]}" (variables go in braces, e.g. {HPMAX})`);

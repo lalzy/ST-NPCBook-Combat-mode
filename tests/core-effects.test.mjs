@@ -21,7 +21,7 @@ const on = (name, ...args) => ({ name, args, from: 'Sword', row: 'item' });
 const trait = (name, ...args) => ({ name, args, from: 'Trait', row: 'trait' });
 
 function duel(a = plain('ash'), b = plain('bo'), more = []) {
-    const rules = normalizeRules({ ...CORE_RULES, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
+    const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
     const pack = normalizePack(CORE_D100);
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },
@@ -69,10 +69,21 @@ test('on a weapon: armor-pierce, sunder, knockdown, disarm, drain', () => {
     hit(st, 30, 1);
     assert.ok(conditions(by(st, 'bo')).some(c => c.name === 'Sundered'), logOf(st));
     assert.equal(by(st, 'bo').posture.name, 'Prone');
+    // disarm: the one hit rolls its weapon (Sword 50) to keep hold: 99 fails, 10 keeps it
     st = duel(plain('ash', {}, [on('disarm')]), plain('bo'));
-    hit(st, 30, 1);
+    hit(st, 30, 1, 99);
+    assert.match(logOf(st), /bo keeps hold\? Sword Attack .*failure/, logOf(st));
     assert.match(logOf(st), /bo drops Sword/);
     assert.equal(by(st, 'bo').inHand.primary, '');
+    st = duel(plain('ash', {}, [on('disarm')]), plain('bo'));
+    hit(st, 30, 1, 10);
+    assert.match(logOf(st), /bo keeps hold\? .* keeps it/, logOf(st));
+    assert.equal(by(st, 'bo').inHand.primary, 'Sword');
+    // Iron Grip (no-condition Disarmed): never drops it
+    st = duel(plain('ash', {}, [on('disarm')]), plain('bo', {}, [{ name: 'no-condition', args: ['Disarmed'], from: 'Iron Grip', row: 'trait' }]));
+    hit(st, 30, 1, 99);
+    assert.match(logOf(st), /bo can't be disarmed/, logOf(st));
+    assert.equal(by(st, 'bo').inHand.primary, 'Sword');
     st = duel(plain('ash', {}, [on('drain')]), plain('bo'));
     by(st, 'ash').hp = 4;
     hit(st, 30, 3); // 3 + 2 = 5

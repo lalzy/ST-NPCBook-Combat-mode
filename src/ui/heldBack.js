@@ -1,6 +1,8 @@
 // What is in hand at the end of a fight goes back to the character sheet's Equipment tab, through the NPC Book
 // Character Sheet's API (window.NPCBookSheet.setHeld). Combat Mode never stores items itself.
 
+import { lastingRace } from '../engine/transform.js';
+
 /** For each scene character (its first copy in the fight) whose hands changed: the sheet is told. Returns how many. */
 export function heldBack(st) {
     const api = window.NPCBookSheet;
@@ -39,6 +41,16 @@ export function chargesBack(st) {
 }
 
 /**
+ * The traits a fight left `c` with for good (onSever.trait), for the locations still severed at the end (a limb
+ * regrown in the fight gives none), each once (the sheet skips a trait it already has).
+ */
+export function lostTraits(c) {
+    const out = [];
+    for (const x of c.lastingTraits || []) if (c.wounds?.[x.loc]?.state === 'severed' && !out.includes(x.trait)) out.push(x.trait);
+    return out;
+}
+
+/**
  * What a fight used up goes back to each sheet (window.NPCBookSheet v2.1): health and resources left (setCurrent),
  * ammo shot (setItemQty: the item's qty), item charges used (setItemCharges) and the ammo a weapon was last loaded with
  * (setLoadedWith). Pools that recharge after every fight
@@ -53,12 +65,22 @@ export function spentBack(st) {
     for (const c of st.combatants || []) {
         if (!c.npcId || done.has(c.npcId) || c.leaveAs) continue; // a summon (temporary) has nothing to go back to
         done.add(c.npcId);
+        // a transformation for good (an irreversible race condition: Living Lightning): the sheet becomes that race
+        const race = lastingRace(c);
+        if (race && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { race })?.ok, 'race');
+        // limbs lost for good (a location's onSever.trait: Missing Arm / Missing Leg), one trait per limb still severed
+        const lost = lostTraits(c);
+        if (lost.length && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { traits: { add: lost } })?.ok, 'lost limbs');
+        // limbs grown back (attack field regrow) that were missing from the start: that trait comes off
+        const back = (c.regrownTraits || []).filter(x => !lost.includes(x));
+        if (back.length && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { traits: { remove: back } })?.ok, 'regrown limbs');
         if (api.setCurrent) {
             const values = {};
             if (c.hpName) values[c.hpName] = c.hp;
             if (c.fpName && Number(c.maxFp) > 0) values[c.fpName] = c.fp;
             for (const p of c.pools || []) if (!p.kind && p.max > 0) values[p.name] = p.cur;
-            const below = Number(c.hp) < Number(c.maxHp) || Number(c.fp) < Number(c.maxFp) || (c.pools || []).some(p => !p.kind && p.cur < p.max);
+            // above its max too (overfill: health it ate, kept by the sheet)
+            const below = Number(c.hp) !== Number(c.maxHp) || Number(c.fp) < Number(c.maxFp) || (c.pools || []).some(p => !p.kind && p.cur < p.max);
             if (Object.keys(values).length && (below || c.hadCurrent)) tryWrite(() => api.setCurrent(c.npcId, values), 'health and resources');
         }
         for (const p of c.pools || []) {

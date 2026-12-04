@@ -24,7 +24,7 @@ export const soldier = (name, { ac = 10, shield = false, skill = 50 } = {}) => (
 
 export function fight(a, b, { log = false } = {}) {
     // your own side's reactions aren't asked here (a pop-up in the app): they fire on their own, like the LLM's
-    const rules = normalizeRules({ ...CORE_RULES, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
+    const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
     const pack = normalizePack(CORE_D100);
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },

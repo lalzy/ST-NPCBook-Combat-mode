@@ -10,32 +10,38 @@ import { rollDice, rollDie, sum } from './dice.js';
 import { check, describeRoll, packOf, defenseActions, statMod, rollVars, lastRollOf } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
 import { dist, distTo, posText, opponents, nearestOpponent, moveToward, moveAway, moveTo, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
+import { space } from './space.js';
 import { emit, collect, firstOf } from './hooks.js';
 import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
-import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor } from './locations.js';
+import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor, lifeLeft, locationList } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf, maintainOf } from './abilityRules.js';
-import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown } from './wounds.js';
-import { areaAttack, hasArea } from './area.js';
+import { endSustained } from './sustain.js';
+import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown, severOne } from './wounds.js';
+import { areaAttack, hasArea, groundHazard, wallOf } from './area.js';
 import { chargesOf, chargeTargets } from './multi.js';
 import { findPosture, postureCost, postureEntry, postureText } from './posture.js';
 import { economyOf, readCost, stepCost, pay, refund, grant, canPay, costWords, leftText, noneLeftText, lowerCost } from './economy.js';
 import { handsMode, handsFor, heldName, handOf, takeInHand, takeInOffHand, dropFromHand, shieldsOf } from './held.js';
-import { fxOf, aimOf, helpfulOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, stunTarget, putCondition, endConditions, fixation, bearings, diceFormula, diceMod, noteLiveConditions, poolOpts, condParts } from './effects.js';
+import { fxOf, aimOf, helpfulOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, stunTarget, putCondition, endConditions, fixation, bearings, diceFormula, diceMod, noteLiveConditions, poolOpts, condParts, unseenBy } from './effects.js';
 import { actHpRolls, hitHpRolls, healedHpRolls, downedHpRolls } from './dying.js';
-import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf, cantDealTo, onlyMatches, actionCostFor } from './homebrew.js';
+import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf, cantDealTo, healBlocked, onlyMatches, actionCostFor, actionCostRule, countCostUse, notExcepted, scopeMatches, parseDamageText, healTakenMult } from './homebrew.js';
 import { runTriggers } from './triggers.js';
-import { runUnit, resume, choosing } from './choices.js';
-import { onDamaged, disarm } from './effects.js';
+import { runUnit, resume, choosing, askConsent } from './choices.js';
+import { onDamaged, disarm, syncFormAttacks, nameMatches } from './effects.js';
+import { cancelForm } from './transform.js';
+import { bindFight } from './vars.js';
 
 /**
- * A home-brew immunity ({{immunity cold}}…) stops a hit from the other side, and combatants in different phases
- * (insubstantial…) can't touch each other at all: logged, true when it did.
+ * A home-brew immunity ({{immunity cold}}…) stops a hit, and combatants in different phases (insubstantial…) can't touch
+ * each other at all: logged, true when it did. From its own side (friendly fire, its own blast) only a hit that deals
+ * damage is stopped: a helpful ability (a heal, a ward) on an ally always lands.
  */
 export function immune(st, a, t, w) {
   const ph = phaseBlock(a, t, w);
   if (ph) { log(st, `${ph}: ${w.name} has no effect on ${t.id}`); return true; }
-  if (!a || !t || a.side === t.side) return false;
+  if (!a || !t) return false;
+  if (a.side === t.side && !w?.damage && !damageParts(w).length) return false;
   // with damage effects each part is judged on its own (applyDamage): the hit is stopped only when every part is
   if (damageParts(w).length && fxOf(w) === 'damage') {
     const ws = [...(w.damage ? [primaryOf(w)] : []), ...damageParts(w).map(p => partOf(st, a, w, p))];
@@ -93,12 +99,59 @@ function animateCorpse(st, a, t, w) {
   if (!name) { log(st, `${w.name}: ${t.id}'s corpse ${corpseOf(st, t) ? `is ${corpseOf(st, t)}` : 'is gone'} and can't be raised`); return; }
   const was = t.risen ? byId(st, t.risen) : null;
   if (was && ['ok', 'down'].includes(was.status)) { log(st, `${w.name}: ${t.id}'s corpse already walks (${was.id})`); return; }
-  const [c] = summon(st, { name, count: 1, turns: 0 }, a);
+  const [c] = summon(st, { name, count: 1, turns: 0, ...(w.hb?.animateSkills ? { skills: w.hb.animateSkills } : {}) }, a, { LEVEL: levelOf(a, w) });
   if (!c) return;
   c.pos = t.pos;
   c.raisedFrom = t.id;
   t.risen = c.id;
   log(st, `${t.id}'s ${corpseOf(st, t)} corpse rises as ${c.id}`);
+}
+
+/**
+ * Resurrect (attack field `resurrect`: the share of its max HP, a formula): a corpse that can still be raised (the
+ * ability's onCorpse states) lives again, on its own side, with that share of its HP (at least enough to stand). Not while it walks as something risen.
+ */
+function resurrect(st, a, t, w) {
+  if (t.status !== 'dead') { log(st, `${w.name}: ${t.id} is not dead · nothing happens`); return; }
+  const was = t.risen ? byId(st, t.risen) : null;
+  if (was && ['ok', 'down'].includes(was.status)) { log(st, `${w.name}: ${t.id}'s body walks as ${was.id} · it can't come back`); return; }
+  const share = Math.max(0, evalFormula(w.hb.resurrect, { ...formulaVars(a || t), LEVEL: a ? levelOf(a, w) : 0 }) ?? 0);
+  const hp = Math.max(downThreshold(st.rules, t) + 1, 1, Math.floor(t.maxHp * share));
+  t.status = 'ok';
+  t.hp = Math.min(t.maxHp, hp);
+  delete t.corpse; delete t.risen;
+  log(st, `${t.id} lives again (${w.name}${a && a !== t ? ` by ${a.id}` : ''}): HP ${t.hp}/${t.maxHp}`);
+}
+
+/**
+ * Regrow (attack field `regrow`): every severed or crippled location of `t` is whole again, and the conditions those
+ * wounds bring (the locations' onCripple / onSever conditions) end once no wound left needs them. A limb missing from
+ * the start (wounds[].from: a sheet trait such as Missing Arm) is noted in t.regrownTraits: that trait comes off the
+ * sheet after the fight (ui/heldBack.js).
+ */
+function regrow(st, t, w) {
+  const back = Object.entries(t.wounds || {}).filter(([, s]) => s && (s.state === 'severed' || s.state === 'crippled'));
+  if (!back.length) return;
+  for (const [loc, s] of back) {
+    if (s.missing && s.from && !(t.regrownTraits ||= []).includes(s.from)) t.regrownTraits.push(s.from);
+    delete t.wounds[loc];
+  }
+  // the conditions the healed wounds brought, unless a wound still left brings them too
+  const defs = locationList(st, t);
+  const condsOf = (name) => { const l = defs.find(x => x.name === name) || defs.find(x => (x.groups || []).includes(String(name).toLowerCase())); return l ? [...(l.onCripple?.condition || []), ...(l.onSever?.condition || [])] : []; };
+  const still = new Set(Object.keys(t.wounds || {}).flatMap(condsOf).map(n => n.toLowerCase()));
+  const gone = [...new Set(back.flatMap(([loc]) => condsOf(loc)))].filter(n => !still.has(n.toLowerCase()));
+  if (gone.length) endConditions(st, t, gone, { why: w.name });
+  log(st, `${t.id}: ${back.map(([loc]) => loc).join(', ')} whole again (${w.name})`);
+}
+
+/** The first one not on `a`'s side on the way from `a` toward `t` (the nearest, `t` included), within w's reach or range. */
+export function firstInPath(st, a, t, w) {
+  const d = (Number(t.pos) || 0) - (Number(a.pos) || 0);
+  const far = w.ranged ? Number(w.range) || 0 : Number(w.reach) || 1;
+  return st.combatants.filter(c => c !== a && c.side !== a.side && c.status === 'ok')
+    .filter(c => { const e = (Number(c.pos) || 0) - (Number(a.pos) || 0); return (d === 0 ? e === 0 : Math.sign(e) === Math.sign(d) || e === 0) && Math.abs(e) <= far; })
+    .sort((p, q) => Math.abs(p.pos - a.pos) - Math.abs(q.pos - a.pos))[0] || null;
 }
 
 /**
@@ -118,14 +171,16 @@ export function guardianFor(st, a, t) {
 // ── queue ──────────────────────────────────────────────────────────────
 
 export function enqueue(st, task) { st.queue.push(task); }
-function enqueueNow(st, tasks) { st.queue.unshift(...tasks); }
+export function enqueueNow(st, tasks) { st.queue.unshift(...tasks); }
 
 /** Run queued tasks until the queue is empty, a defense is needed, or the fight is over. */
 export function runQueue(st) {
+  bindFight(st);
   while (st.queue.length && !st.pending && st.phase !== 'over') {
     const task = st.queue.shift();
     // a task is a unit a player's choice can pause and run again (choices.js)
     runUnit(st, { t: 'task', task }, () => runTask(st, task));
+    endSustained(st);
     noteLiveConditions(st);
     checkOver(st);
   }
@@ -149,8 +204,74 @@ function runCharge(st, { actor, w, target, n, step }) {
   hitWith(st, a, t, w, step);
 }
 
+/**
+ * `t` dies now, whatever its HP (a shattered frozen body, an exploding caster): its corpse is left in state `corpse`
+ * ('' = the rules' usual; "mist": nothing is left).
+ */
+export function killNow(st, t, why = '', corpse = '') {
+  if (!t || t.status === 'dead') return;
+  const was = t.status;
+  releaseHolds(st, t);
+  t.status = 'dead';
+  t.hp = Math.min(t.hp, 0);
+  if (corpse) t.corpse = corpse;
+  log(st, `${t.id} is dead${why ? ` (${why})` : ''}${corpse ? `; its corpse: ${corpse}` : ''}`);
+  if (was === 'ok') fireAllyDown(st, t);
+  runTriggers(st, 'down', { subject: t, other: null, vars: { HP: t.hp, DEAD: 1 } });
+}
+
+/**
+ * Place (attack field `place`: a wall, a tree): aimed at a spot, it brings its Bestiary creature in there on the user's
+ * side, after the ability's own roll. The spot must be empty: anyone standing there (friend or foe) and it fails.
+ */
+function placeAt(st, actor, w, step, at, spot, there = null) {
+  if (!there && distTo(actor, at) <= 0.5) there = actor; // its user's own spot is taken too
+  if (there) { log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: ${there.id} stands there · the spot is taken, nothing happens`); return; }
+  if (w.hits !== 'auto') {
+    const bonus = condMod(actor, 'skill', w) + (Number(step.mod) || 0);
+    const r = check(st, w.skill + bonus, { extra: diceMod(actor, 'skill', w) });
+    actor.lastRoll = lastRollOf(r);
+    log(st, `${actor.id} ${w.name} → a spot ${spot} yd away${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+    if (!r.success) return;
+  } else log(st, `${actor.id} ${w.name} → a spot ${spot} yd away`);
+  const turns = Math.max(0, Math.floor(evalFormula(w.hb.place.turns, formulaVars(actor)) ?? 0));
+  // a wall (attack field wallLine): the placed creature is one ({ thick, span, from } on it as c.wall), standing at the spot
+  const wall = wallOf(actor, w, formulaVars(actor));
+  for (const c of summon(st, { name: w.hb.place.name, count: 1, turns, sustain: !!w.hb.sustain, at, ...(wall ? { wall } : {}) }, actor)) log(st, `${c.id} stands at ${posText(c.pos)}${c.wall ? ` (${c.wall.thick} yd thick${c.wall.span ? `, ${c.wall.span} yd long off the line` : ''})` : ''}`);
+}
+
 /** What an attack or ability `w` (paid, rolled where it needs to be) does to target `t`. */
 function hitWith(st, actor, t, w, step, finishing = false) {
+  hitOnly(st, actor, t, w, step, finishing);
+  // selfDestruct (attack field): the user dies once it is used (an explosion), leaving that corpse
+  if (w?.hb?.selfDestruct && actor.status !== 'dead') killNow(st, actor, `${w.name} takes its user with it`, w.hb.selfDestruct);
+}
+
+/**
+ * A volley (attack field volley: meteors): `count` strikes at `t` (or the spot), each with `miss` % to miss; a miss
+ * leaves hazardous ground where it fell (volley.ground). Each strike that lands does the ability's damage and conditions.
+ */
+function volley(st, a, t, w, at) {
+  const V = w.hb.volley;
+  const vars = formulaVars(a);
+  const n = Math.max(0, Math.round(diceFormula(V.count, vars).n));
+  log(st, `${a.id} ${w.name}: ${n} strike${n === 1 ? '' : 's'}${t ? ` at ${t.id}` : ` at ${posText(at)}`}`);
+  for (let i = 1; i <= n && st.phase !== 'over'; i++) {
+    const miss = Math.max(0, evalFormula(V.miss, vars) ?? 0);
+    const there = t && ['ok', 'down'].includes(t.status);
+    if (!there || rollDie(100) <= miss) {
+      log(st, `${w.name} ${i}/${n} misses${there ? ` ${t.id}` : ''}`);
+      if (V.ground) groundHazard(st, a, w, there ? t.pos : at, V.ground, vars);
+      continue;
+    }
+    log(st, `${w.name} ${i}/${n} strikes ${t.id}`);
+    if (stopsHit(st, a, t, w)) continue;
+    applyDamage(st, a, t, w);
+    hitConditions(st, a, t, w, 0);
+  }
+}
+
+function hitOnly(st, actor, t, w, step, finishing = false) {
   // area attacks (macro area / frag): everyone near the spot it lands on
   if (hasArea(w)) { areaAttack(st, actor, t, w, step); return; }
   // aimed at a spot with no area: whoever stands there (within half a yard) is the target
@@ -159,10 +280,13 @@ function hitWith(st, actor, t, w, step, finishing = false) {
     const at = spotPos(st, actor, step.target ? t : null, spot);
     const there = st.combatants.filter(c => c !== actor && ['ok', 'down'].includes(c.status) && distTo(c, at) <= 0.5)
       .sort((a, b) => distTo(a, at) - distTo(b, at))[0];
+    if (!there && w.hb?.volley) { volley(st, actor, null, w, at); return; }
+    if (w.hb?.place) { placeAt(st, actor, w, step, at, spot, there); return; }
     if (!there) { log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: nobody there`); return; }
     log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: ${there.id} stands there`);
     t = there;
   }
+  if (w.hb?.volley) { volley(st, actor, t, w, t.pos); return; }
   // always hits: no roll, no defense, no resistance
   if (w.hits === 'auto' && (w.ability || t.side !== actor.side)) {
     log(st, `${actor.id} ${w.name} → ${t.id === actor.id ? 'self' : t.id}: hits automatically`);
@@ -219,10 +343,15 @@ export function checkOver(st) {
 
 /**
  * Execute one action. step = { actor, action, target?, weapon?, yards?, mod? }
- * source: 'player' | 'plan' | 'reaction'
+ * source: 'player' | 'plan' | 'reaction' (free: a cast finishing) | 'planned' (a reaction table row: it pays its action like
+ * any step, from what the actor has left of its own turn; it can't be paid, it doesn't happen)
  */
+/** Is what a step costs held to what the actor has left? (the LLM's plan, and its reaction table rows) */
+const enforced = (source) => source === 'plan' || source === 'planned';
+
 export function execStep(st, step, source) {
   const actor = byId(st, step.actor);
+  syncFormAttacks(actor); // its natural attacks are those of the conditions it has now
   if (!active(actor)) { log(st, `${step.actor}: can't act (${actor ? actor.status : 'unknown'}) · step skipped`); return; }
   if (isStunned(actor)) { log(st, `${actor.id} is stunned and loses this action · step skipped`); return; }
   // another extension can refuse a step (a wall in the way, a square already taken): its reason goes to the log
@@ -232,6 +361,8 @@ export function execStep(st, step, source) {
   if (!eff) { log(st, `${actor.id}: unknown action "${step.action}" · step skipped`); return; }
   // a move with dir '-' (the move form's −): away from the target instead of toward it
   if (eff.effect === 'move_toward' && step.dir === '-') eff = { ...eff, effect: 'move_away' };
+  // an action its effects block (macro blocks: never flee or surrender)
+  if ((actor.homebrew?.blocks || []).includes(eff.effect)) { log(st, `${actor.id} can't ${step.action} (its ${blockSource(actor)}) · step skipped`); return; }
   // what it costs (rules.economy: a main action, a move…; without it one action for attacks, abilities, skills and
   // maneuvers); extra actions come from {{extra-turn}} traits / items and haste effects. Reactions and chained steps
   // don't pay; changing posture pays what rules.postures says (changePosture).
@@ -240,16 +371,19 @@ export function execStep(st, step, source) {
     ? (step.weapon ? findWeapon(actor, step.weapon) : (eff.effect === 'ability' ? pickAbility(st, actor, preTarget) : pickWeapon(actor, preTarget)))
     : null;
   let cost = source === 'reaction' || source === 'chain' || eff.effect === 'posture' ? 'free' : stepCost(st.rules, eff, actor, preW);
+  // an effect's cost that holds only so many times a turn (actionCostPerTurn: a free bandage once a turn) counts this one
+  const costRule = source === 'reaction' || source === 'chain' || eff.effect === 'posture' || (eff.cost !== undefined && eff.cost !== '') ? null : actionCostRule(actor, eff, preW);
   const counts = !readCost(st.rules, cost).free;
   let paid = [];
   if (counts) {
     // the LLM's plan is held to it; you decide for your own characters
-    const r = pay(st.rules, actor, cost, { enforce: source === 'plan' });
-    if (!r.ok) { log(st, `${actor.id} has ${noneLeftText(st.rules, actor, cost)} · step skipped`); return; }
+    const r = pay(st.rules, actor, cost, { enforce: enforced(source) });
+    if (!r.ok) { log(st, `${actor.id} has ${noneLeftText(st.rules, actor, cost)} · ${source === 'planned' ? `can't react with ${step.action}` : 'step skipped'}`); return; }
     paid = r.paid;
   }
+  countCostUse(actor, costRule);
   // a step that can't be done (no target, out of reach, nothing to use…) gives back what it paid
-  const skip = (text) => { refund(actor, paid); log(st, `${text} · step skipped`); };
+  const skip = (text) => { refund(actor, paid); countCostUse(actor, costRule, -1); log(st, `${text} · step skipped`); };
   // low-HP rolls made when acting (doing nothing needs none)
   if (eff.effect !== 'none' && source !== 'chain' && !actHpRolls(st, actor)) { checkOver(st); return; }
   // casting over several turns: "cast" with nothing named goes on with it; any other action gives it up
@@ -304,10 +438,11 @@ export function execStep(st, step, source) {
       // a weapon not in hand can't be used: readying it is an action of its own (the rules' ready / Swap held action)
       if (!isReady(st.rules, actor, w)) {
         refund(actor, paid);
+        if (w.unarmed) { log(st, `${actor.id} ${w.name}: no free hand · step skipped`); return; }
         log(st, `${actor.id} ${w.name}: not in hand${readyActionText(st.rules)} · step skipped`);
         return;
       }
-      const blocked = blockedBy(st, w);
+      const blocked = blockedBy(st, w, actor);
       if (blocked) { skip(`${actor.id} ${w.name}: can't be used (${blocked})`); return; }
       const perWeapon = Number(st.rules.attacksPerWeapon) || 0;
       if (!w.ability && perWeapon && (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) >= perWeapon) {
@@ -332,6 +467,16 @@ export function execStep(st, step, source) {
         else { actor.lastWeapon = w.name; actor.lastAttackOf = { ...(actor.lastAttackOf || {}), [String(w.item || w.name)]: w.name }; }
       }
       if (actor.charging && actor.charging.weapon !== w.name) { log(st, `${actor.id} stops casting ${actor.charging.weapon}`); actor.charging = null; }
+      // an ability that strikes with the melee weapon in hand (attack field withWeapon: a smash, a hook, a disarm): that
+      // weapon's skill, damage and effects, with the ability's own effects and cost on top
+      if (w.ability && w.hb?.withWeapon) {
+        const mw = meleeWeaponInHand(st, actor);
+        if (!mw) { skip(`${actor.id} ${w.name}: needs a melee weapon in hand`); return; }
+        w = weaponAbility(w, mw);
+      }
+      // uses a turn / a fight (attack fields perTurn / perFight)
+      const lim = limitHit(actor, w, st);
+      if (lim) { skip(`${actor.id} ${w.name}: ${lim}`); return; }
       // the weapon itself keeps its shots; the ability as used now gets the rules' cost / cast-time and extra energy
       const raw = w;
       const held = actor.charges?.find(x => x.weapon === raw.name);
@@ -342,11 +487,20 @@ export function execStep(st, step, source) {
       if (!w.ability) w = coatedWeapon(actor, raw, w);
       // aimed at a spot with no target named (Target "Anywhere"): it needs nobody to aim at
       let t = (w.ability ? abilityTarget(st, actor, w, step.target) : target) || (spotOf(w, step) !== null && !step.target ? actor : null);
+      // a spell cast over several turns at an area (an area, a volley: Inferno, Meteors) whose target fell during the
+      // cast lands where the target last was: it isn't lost
+      if (!t && w.ability && Number(w.castTime) > 1 && actor.charging?.weapon === w.name && (hasArea(w) || w.hb?.volley)) {
+        const fell = byId(st, actor.charging.target);
+        if (fell && fell !== actor && fell.pos !== undefined && fell.pos !== null) { t = fell; log(st, `${actor.id}'s ${w.name}: ${fell.id} fell during the cast · it lands where ${fell.id} was`); }
+      }
       const finishing = source === 'player' && t && !w.ability && helpless(t); // a blow on a helpless foe: no roll, no defense
       if (!t || (!w.ability && !active(t) && !finishing)) { skip(`${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''}`); return; }
       // a guardian in the way (between the attacker and its target): a single-target attack or ability goes at it
       // instead (an area attack aimed at a spot lands where it is aimed)
-      if (!finishing && spotOf(w, step) === null && !hasArea(w)) { const g = guardianFor(st, actor, t); if (g) { log(st, `${g.id} guards the way to ${t.id}: ${actor.id}'s ${w.name} goes at ${g.id}`); t = g; } }
+      // firstInPath (a wave): it travels from the user toward its target, and the first one not on the user's side in
+      // its way (within its reach or range) is the one it hits
+      if (w.hb?.firstInPath && t) { const f = firstInPath(st, actor, t, w); if (f && f !== t) { log(st, `${actor.id}'s ${w.name} runs into ${f.id} first`); t = f; } }
+      if (!finishing && spotOf(w, step) === null && !hasArea(w) && active(t)) { const g = guardianFor(st, actor, t); if (g) { log(st, `${g.id} guards the way to ${t.id}: ${actor.id}'s ${w.name} goes at ${g.id}`); t = g; } }
       // out of range: it is still tried, so the turn (the action) is spent, but it fails (no roll, its own cost not paid)
       // aimed at a spot (an ability that can target anywhere): the spot's distance is what must be in range
       const spot = spotOf(w, step);
@@ -373,15 +527,37 @@ export function execStep(st, step, source) {
       if (w.ability && w.hb?.deliver) { chargeAbility(st, actor, w, step.mod); return; }
       // a target in a phase this attack can't reach: nothing is rolled or paid (phases, rules.conditions / macros)
       { const ph = t !== actor && spot === null ? phaseBlock(actor, t, w) : ''; if (ph && (fxOf(w) === 'damage' || t.side !== actor.side)) { skip(`${ph}: ${actor.id}'s ${w.name} can't reach ${t.id}`); return; } }
+      // consent (attack field): used on someone else, they must agree first (a sacrifice: Discarding the body)
+      if (w.hb?.consent && t && t !== actor && ['ok', 'down'].includes(t.status) && !consents(st, actor, t, w)) { skip(`${t.id} refuses: ${actor.id}'s ${w.name} doesn't happen`); return; }
       // triggers 'declare': before anything is paid (mod: + to the roll; cancel: it doesn't happen)
-      // {LEVEL}: the ability's level, {COST}: what it costs in all, {N}: its extra energy steps
-      const useVars = { LEVEL: levelOf(actor, w), COST: costsOf(w).reduce((n, x) => n + (Number(x.cost) || 0), 0), N: Number(w.power) || 0 };
+      // {LEVEL}: the ability's level, {COST}: what it costs in all, {N}: its extra energy steps, {NOROLL}: 1 when its
+      // user makes no roll for it (it hits automatically, or the target saves): a roll's penalty can't reach it
+      const noRoll = w.ability && (w.hits === 'auto' || (hasDc(w) && t && t.side !== actor.side)) ? 1 : 0;
+      const useVars = { LEVEL: levelOf(actor, w), COST: costsOf(w).reduce((n, x) => n + (Number(x.cost) || 0), 0), N: Number(w.power) || 0, NOROLL: noRoll };
+      st.trigFx = null;
       const dec = runTriggers(st, 'declare', { subject: actor, other: t, w, vars: { ...useVars } });
       if (dec.cancel) { log(st, `${actor.id} ${w.name}: stopped before it starts · step skipped`); return; }
       if (dec.mod) step = { ...step, mod: (Number(step.mod) || 0) + dec.mod };
       spendFp(st, actor, w);
+      countUse(actor, w, st);
       // triggers 'cast': an ability is used and paid for (cancel: countered, the cost stays spent)
-      if (w.ability && runTriggers(st, 'cast', { subject: actor, other: t, w, vars: { ...useVars } }).cancel) { log(st, `${actor.id} ${w.name} is countered`); return; }
+      const cast = w.ability ? runTriggers(st, 'cast', { subject: actor, other: t, w, vars: { ...useVars } }) : {};
+      if (cast.cancel) { log(st, cast.cancelledBy?.own ? `${actor.id} ${w.name} fizzles${cast.cancelledBy.text ? ` (${cast.cancelledBy.text})` : ''}` : `${actor.id} ${w.name} is countered`); return; }
+      // its own triggers did something (a summon): not "no automatic effect" (effects.js applyEffect)
+      if (dec.fired || cast.fired) st.trigFx = `${actor.id}|${w.name}`;
+      // conditions that last a number of uses (uses + only: a prayer for the next holy spell) count this one
+      useConditions(st, actor, w);
+      // a backfire (macro backfire: a wild magic): harmful, it hits its user; a heal hurts; anything else fizzles
+      const bf = backfires(actor, w);
+      if (bf) {
+        log(st, `${actor.id} ${w.name} backfires (${bf})`);
+        if (!helpfulOf(w)) { t = actor; step = { ...step, target: actor.id, spot: null }; }
+        else if (w.hb?.heal) { applyDamage(st, actor, t, { ...w, ability: true, hb: { ...w.hb, heal: '', deals: [] }, damage: parseDamageText(w.hb.heal), hits: 'auto', name: `${w.name} (backfire)` }); return; }
+        else { log(st, `${w.name} fizzles`); return; }
+      }
+      // its effects spare its own side (macro spareAllies: a dragon's breath, controlled chaos): a harmful one at an ally does nothing
+      // (an area's target is only its centre: whom it spares is decided per victim, in the area)
+      if (t && t !== null && !hasArea(w) && spareOwn(actor, t, w)) { log(st, `${actor.id}'s ${w.name} spares ${t === actor ? 'itself' : t.id}: no effect`); return; }
       if (!w.ability) {
         actor.attacksBy = { ...(actor.attacksBy || {}), [weaponKey(w.name)]: (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) + 1 };
         if (raw.shots) {
@@ -427,6 +603,7 @@ export function execStep(st, step, source) {
       return;
     }
     case 'ready': {
+      if (actor.homebrew?.noHold) { refund(actor, paid); log(st, `${actor.id}: its hands can't hold anything · step skipped`); return; }
       const own = step.weapon ? findWeapon(actor, step.weapon) : null;
       if (own && !isReady(st.rules, actor, own)) {
         if (!canHoldMore(st, actor, own)) { refund(actor, paid); log(st, `${actor.id} ${own.name}: no working hand to hold it · step skipped`); return; }
@@ -453,23 +630,29 @@ export function execStep(st, step, source) {
       return;
     }
     case 'move_toward': {
+      { const h = heldInPlace(st, actor); if (h) { skip(`${actor.id} can't move: ${h.id} stands in the way (it holds the line)`); return; } }
       if (step.to !== undefined && step.to !== null) { moveToSpot(st, actor, step, source); return; }
       if (!target) { skip(`${actor.id} moves: nobody to move toward`); return; }
       if (runTriggers(st, 'move', { subject: actor, other: target, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
       const before = dist(actor, target);
-      const moved = moveToward(actor, target, clampYards(step.yards, effMove(actor)));
+      const fromPos = structuredClone(actor.pos);
+      const moved = wallStop(st, actor, fromPos, moveToward(actor, target, clampYards(step.yards, effMove(actor))));
       log(st, `${actor.id} moves ${moved} yd toward ${target.id} · ${before} → ${dist(actor, target)} yd`);
       if (source === 'player') fireApproach(st, actor);
+      // triggers 'moved': it has moved (others read {DIST_BEFORE} / {DIST} / {REACH}: it came into reach)
+      runTriggers(st, 'moved', { subject: actor, other: target, from: fromPos, vars: { YARDS: moved } });
       return;
     }
     case 'move_away': {
+      { const h = heldInPlace(st, actor); if (h) { skip(`${actor.id} can't move: ${h.id} stands in the way (it holds the line)`); return; } }
       if (step.to !== undefined && step.to !== null) { moveToSpot(st, actor, step, source); return; }
       const from = target || nearestOpponent(st, actor);
       const threatened = threats(st, actor);
       const before = from ? dist(actor, from) : null;
       if (conditions(actor).some(x => x.stuck)) { skip(`${actor.id} can't move away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
       if (runTriggers(st, 'move', { subject: actor, other: from, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
-      const moved = moveAway(actor, from, clampYards(step.yards, effMove(actor)));
+      const awayFrom = structuredClone(actor.pos);
+      const moved = wallStop(st, actor, awayFrom, moveAway(actor, from, clampYards(step.yards, effMove(actor))));
       if (moved > 0) releaseHolds(st, actor);
       log(st, `${actor.id} moves ${moved} yd away${from ? ` from ${from.id} · ${before} → ${dist(actor, from)} yd` : ''}`);
       if (source === 'player') fireRetreat(st, actor, threatened);
@@ -484,18 +667,26 @@ export function execStep(st, step, source) {
       return;
     }
     case 'flee': {
+      { const h = heldInPlace(st, actor); if (h) { skip(`${actor.id} can't get away: ${h.id} stands in the way (it holds the line)`); return; } }
       if (conditions(actor).some(x => x.stuck)) { skip(`${actor.id} can't get away (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
       releaseHolds(st, actor);
       const from = nearestOpponent(st, actor);
-      moveAway(actor, from, effMove(actor));
+      const fleeFrom = structuredClone(actor.pos);
+      wallStop(st, actor, fleeFrom, moveAway(actor, from, effMove(actor)));
       const near = nearestOpponent(st, actor);
       if (!near || dist(actor, near) >= st.rules.escapeDistance) {
         actor.status = 'fled';
         actor.ranAway = true;
         log(st, `${actor.id} flees and escapes`);
         fireAllyDown(st, actor);
-        // rules.fleeEndsFight: getting away ends the fight (flagged as ran away)
-        if (st.rules.fleeEndsFight) { st.ranAway = [...(st.ranAway || []), actor.id]; endFight(st, `${actor.id} ran away`); }
+        runTriggers(st, 'fled', { subject: actor, other: from || null, vars: {} });
+        // rules.fleeEndsFight: getting away ends the fight (flagged as ran away) once the user has nobody left in it, or
+        // the one who fled was the last of its side; one of several getting away leaves the others fighting
+        if (st.rules.fleeEndsFight) {
+          st.ranAway = [...(st.ranAway || []), actor.id];
+          const userGone = actor.controller === 'user' && !st.combatants.some(c => c.controller === 'user' && active(c));
+          if (userGone || sideOut(st, actor.side)) endFight(st, `${st.ranAway.filter(id => byId(st, id)?.side === actor.side).join(', ')} ran away`);
+        }
       } else {
         log(st, `${actor.id} flees ${effMove(actor)} yd · ${dist(actor, near)} yd from ${near.id}`);
       }
@@ -512,6 +703,29 @@ export function execStep(st, step, source) {
       const reach = Number(W.reach) >= 0 ? Number(W.reach) : 1;
       if (dist(actor, ally) > reach) { skip(`${actor.id}: ${ally.id} is ${dist(actor, ally)} yd away (wake needs ${reach} yd)`); return; }
       wakeUp(st, ally, `${actor.id} wakes ${ally.id}`);
+      return;
+    }
+    case 'revert':
+      // cancel a transformation (a condition with a race): back in its own body
+      if (!cancelForm(st, actor)) skip(`${actor.id} is not transformed`);
+      return;
+    case 'break_free': {
+      // break out of a hold (a condition with breakFree: a pin): its roll, when it has one, must be made
+      const holds = conditions(actor).filter(x => x.breakFree);
+      if (!holds.length) { skip(`${actor.id}: nothing to break free from`); return; }
+      for (const x of holds) {
+        // the hold's own roll, else the holder's holdFast (a peacekeeper's embrace: its variables T_ first)
+        const holder = x.putBy ? st.combatants.find(o => o.id === x.putBy && ['ok', 'down'].includes(o.status)) : null;
+        const R = x.breakFree.roll?.stat ? x.breakFree.roll : holder?.homebrew?.holdFast || null;
+        if (R?.stat) {
+          const mod = Math.round(evalFormula(R.mod, pairVars(actor, holder)) ?? 0) + condMod(actor, 'resist');
+          const r = check(st, attrRoll(st, actor, R.stat) + mod, {});
+          log(st, `${actor.id} tries to break free of ${x.name}: ${attrName(actor, R.stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}`);
+          if (!r.success) continue;
+        }
+        actor.conditions = conditions(actor).filter(y => y !== x);
+        log(st, `${actor.id} breaks free of ${x.name}`);
+      }
       return;
     }
     case 'surrender':
@@ -536,7 +750,7 @@ export function changePosture(st, c, name, source = 'plan') {
   const cost = postureCost(st.rules, from, p.name);
   if (readCost(st.rules, cost).never) { log(st, `${c.id} can't go from ${from || '?'} to ${p.name} (the rules don't allow it) · step skipped`); return false; }
   if (source !== 'reaction' && source !== 'chain') {
-    const r = pay(st.rules, c, cost, { enforce: source === 'plan' });
+    const r = pay(st.rules, c, cost, { enforce: enforced(source) });
     if (!r.ok) { log(st, `${c.id} can't become ${p.name} now: it costs ${costWords(st.rules, cost)} and ${leftText(st.rules, c)} ${economyOf(st.rules).legacy ? 'action(s) are' : 'are'} left · step skipped`); return false; }
   }
   c.posture = postureEntry(p);
@@ -546,6 +760,8 @@ export function changePosture(st, c, name, source = 'plan') {
 
 /** Can `c` take weapon `w` in hand? (not when every hand that holds things is crippled or gone, or it needs more hands) */
 function canHoldMore(st, c, w = null) {
+  // hands that can hold nothing (home-brew noHold)
+  if (c.homebrew?.noHold) return false;
   const h = handsOf(st, c);
   if (h.total && h.free <= 0) return false;
   if (w && handsMode(st.rules)) return handsFor(c, heldName(w)) <= usableHands(st, c);
@@ -607,7 +823,7 @@ function swapStep(st, c, w, kind, paid, source, why = '') {
     if (stowed) c.stowed = c.stowed.filter(n => n !== norm(heldName(w)) && n !== norm(w.name));
     return readyWeapon(st, c, w, more ? '' : why);
   };
-  const enforce = source === 'plan';
+  const enforce = enforced(source);
   if (!quick && (plain === undefined || E.legacy) && !(kind === 'reload' && c.homebrew?.reloadDown)) { run(false); return { done: true, more: false }; }
   refund(c, paid);
   if (quick?.roll) {
@@ -769,6 +985,12 @@ export function abilityTarget(st, actor, w, targetId) {
   // someone down can still be healed, woken, bandaged… (an effect that heals, revives, restores or ends conditions)
   const forDown = !!(w.hb?.heal || w.hb?.revive || w.hb?.restore || w.hb?.ends?.length);
   // raising the dead (animate): only a corpse; none named, the nearest one that can be raised
+  // used on a corpse (onCorpse: the states it takes): the one named, else the nearest
+  if (w.hb?.onCorpse?.length) {
+    const ok = (c) => c && c.status === 'dead' && w.hb.onCorpse.includes(corpseOf(st, c)) && dist(c, actor) <= Math.max(1, Number(w.ranged ? w.range : w.reach) || 1);
+    if (named) return ok(named) ? named : null;
+    return st.combatants.filter(ok).sort((p, q) => dist(p, actor) - dist(q, actor))[0] || null;
+  }
   if (w.hb?.animate) {
     if (named) return named.status === 'dead' ? named : null;
     return st.combatants.filter(c => c.status === 'dead' && animateAs(st, c, w)).sort((p, q) => dist(p, actor) - dist(q, actor))[0] || null;
@@ -874,12 +1096,34 @@ export function hitConditions(st, a, t, w, margin = 0) {
   hitExtras(st, a, t, w, margin);
   for (const name of w?.hb?.condition || []) {
     if (!['ok', 'down'].includes(t.status)) continue;
-    const x = putCondition(st, a, t, name, { margin });
+    const x = putCondition(st, a, t, name, { margin, skill: a ? levelOf(a, w) : 0, w });
+    // an instant condition (conditions[].instant: slain outright) runs its course at once
+    if (x?.instant) { t.conditions = conditions(t).filter(y => y !== x); if (x.onExpire) runExpire(st, { id: t.id, name: x.name, by: x.putBy || '', ...x.onExpire }); continue; }
+    if (x && a && w?.hb?.sustain) x.sustainedBy = a.id;
     // an ability with upkeep (ability rules `maintain`): what it puts on lasts while its user pays for it
     if (x && a && w.ability && w.maintain && !x.maintain) x.maintain = { ...w.maintain, caster: a.id, duration: Number(x.turns) || 1 };
     // kept up by concentration: what the same ability did to it (extra actions, buffs) is kept up by it too, and ends with it
     if (x?.keptBy && a) for (const y of conditions(t)) if (y !== x && y.source === a.id && y.name === w.name && !y.keptBy) { y.keptBy = a.id; y.keptWith = x.name; }
   }
+}
+
+/**
+ * A condition ran its course with an onExpire ({ id, name, by, die, rise, skills, level }): the one who had it dies
+ * (leaving that corpse) and what `rise` names rises from it on the side of the one who put it on. `skills` (a formula,
+ * {LEVEL}: the level of the ability that put it on) is the least what rises rolls at, like a summon's.
+ */
+export function runExpire(st, E) {
+  const c = byId(st, E.id);
+  if (!c || !['ok', 'down'].includes(c.status)) return;
+  killNow(st, c, `${E.name} runs its course`, E.die);
+  if (!E.rise) return;
+  const by = byId(st, E.by) || null;
+  const [r] = summon(st, { name: E.rise, count: 1, turns: 0, skills: E.skills || '' }, by, { LEVEL: Number(E.level) || 0 });
+  if (!r) return;
+  r.pos = structuredClone(c.pos);
+  r.raisedFrom = c.id;
+  c.risen = r.id;
+  log(st, `${c.id} rises as ${r.id}${by ? ` (${by.id}'s)` : ''}`);
 }
 
 /**
@@ -890,12 +1134,37 @@ function hitExtras(st, a, t, w, margin) {
   const H = w?.hb;
   if (!H) return;
   if (H.animate) animateCorpse(st, a, t, w);
+  if (H.resurrect) resurrect(st, a, t, w);
+  if (H.regrow && ['ok', 'down'].includes(t.status)) regrow(st, t, w);
+  // extraTurn: one more turn for the user right after this one (turns.js endTurn)
+  if (H.extraTurn && a && a.status === 'ok') { a.extraTurns = (Number(a.extraTurns) || 0) + 1; log(st, `${a.id} gets another turn after this one`); }
+  // gorge (home-brew: The Last Supper): a corpse it eats gives it the corpse's max health, on top of its own (uncapped)
+  if (H.corpse === 'eaten' && t.status === 'dead' && a && a !== t && a.homebrew?.gorge && ['ok', 'down'].includes(a.status)) {
+    const gain = Math.max(0, Math.floor(Number(t.maxHp) || 0));
+    if (gain) { const was = a.hp; a.hp += gain; log(st, `${a.id} devours ${t.id}: +${gain} health (${t.id}'s max) → HP ${a.hp}/${a.maxHp}`); afterHpChange(st, a, was); }
+  }
   if (H.corpse && t.status === 'dead') setCorpse(st, t, H.corpse, w);
+  // a push or pull on a hit that does no damage (a tongue that drags its prey in): damage's own path never runs, so it
+  // moves the one hit here
+  if (H.push?.length && (H.noDamage || !hasDamage(w)) && a && ['ok', 'down'].includes(t.status)) pushes(st, a, t, w, { margin });
+  // sever: [location names / groups]: the first of them it still has is removed (a limb given up)
+  if (H.sever?.length && ['ok', 'down'].includes(t.status)) severOne(st, t, H.sever, w);
+  if (H.selfCondition?.length && a && ['ok', 'down'].includes(a.status)) for (const name of H.selfCondition) putCondition(st, a, a, name, { margin, w });
   const vars = { ...formulaVars(a || t), MARGIN: Number(margin) || 0, N: Number(w.power) || 0, LEVEL: a ? levelOf(a, w) : 0 };
   const alive = ['ok', 'down'].includes(t.status);
   if (H.heal && alive) {
-    const { n: hn, rolls } = diceFormula(H.heal, vars); const n = Math.round(hn);
-    if (n > 0) { const was = t.hp; t.hp = Math.min(t.maxHp, t.hp + n); log(st, `${t.id} heals ${t.hp - was}${rolls.length ? ` (${rolls.join(' + ')})` : ''} → HP ${t.hp}/${t.maxHp}`); afterHpChange(st, t, was); revive(st, t); }
+    // mods.damage_dice: more dice of the heal's own size too
+    const more = a ? Math.max(0, Math.round(condMod(a, 'damage_dice', w))) : 0;
+    const sz = /\d*d(\d+)/i.exec(String(H.heal));
+    const { n: hn0, rolls: r0 } = diceFormula(H.heal, vars);
+    const extra = more && sz ? rollDice(more, Number(sz[1])) : [];
+    const rolls = [...r0, ...extra];
+    // healTaken (keywords): × mult; below 0 it hurts (holy healing on the undead)
+    const ht = healTakenMult(t, w);
+    const n = Math.round((hn0 + sum(extra)) * ht.mult);
+    if (n < 0) { log(st, `${w.name} hurts ${t.id} instead of healing it (${ht.why})`); applyDamage(st, a, t, { ...w, hb: { ...w.hb, heal: '', deals: [] }, damage: { n: 0, sides: 6, add: -n, type: '' }, hits: 'auto' }, { noPush: true }); }
+    if (n > 0 && healBlocked(t)) log(st, `${w.name}: no healing reaches ${t.id}`);
+    else if (n > 0) { const was = t.hp; t.hp = Math.min(t.maxHp, t.hp + n); log(st, `${t.id} heals ${t.hp - was}${rolls.length ? ` (${rolls.join(' + ')})` : ''} → HP ${t.hp}/${t.maxHp}`); afterHpChange(st, t, was); revive(st, t); }
   }
   for (const [name, f] of Object.entries(H.restore || {})) {
     if (!alive) break;
@@ -905,13 +1174,14 @@ function hitExtras(st, a, t, w, margin) {
     const was = p.cur;
     p.set(p.max > 0 ? Math.min(p.max, p.cur + d) : p.cur + d);
     log(st, `${t.id} ${p.name}: ${poolText(st.rules, p.name, was, p.max, t).slice(p.name.length + 1)} → ${poolText(st.rules, p.name, p.cur, p.max, t).slice(p.name.length + 1)}`);
+    fatigueCheck(st, t); // Fatigue taken off (rest): its bands follow
   }
   if (H.revive && t.status === 'down') {
     if (t.exhausted) wakeUp(st, t, `${t.id} is brought round by ${a?.id || 'it'}`);
     else if (t.hp > downThreshold(st.rules, t)) revive(st, t);
     else log(st, `${t.id} is too badly hurt to get up (HP ${t.hp})`);
   }
-  if (H.disarm && t.status === 'ok' && t !== a) {
+  if (H.disarm && t.status === 'ok' && t !== a && !keepsHold(st, t, H.disarm, vars)) {
     // with hands: what is in its primary hand; without: its best weapon (and the parry that goes with it)
     const n = handsMode(st.rules) ? dropFromHand(t, 'primary') : disarm(t)?.name || '';
     log(st, n ? `${t.id} drops ${n}${handsMode(st.rules) ? '' : ' (use "ready" to pick it up)'}` : `${t.id} has nothing in hand to drop`);
@@ -922,6 +1192,27 @@ function hitExtras(st, a, t, w, margin) {
     const yd = Math.max(0, Math.floor(evalFormula(H.blink, vars) ?? 0));
     if (from && yd) { moveAway(a, from, yd); log(st, `${a.id} blinks ${yd} yd away from ${from.id} (now ${dist(a, from)} yd)`); }
   }
+}
+
+/**
+ * A disarm with a roll (attack field disarm: { stat, fallback, mod, immune }): does `t` keep its weapon? Immune to the
+ * condition `immune` names (no-condition Disarmed), it always does; else it rolls `stat` ("weapon": the weapon in its
+ * primary hand, else its best one) and keeps it when the roll is made. disarm: true never rolls.
+ */
+function keepsHold(st, t, D, vars) {
+  if (!D || typeof D !== 'object') return false;
+  if (D.immune && nameMatches(t.homebrew?.immuneConditions, D.immune)) { log(st, `${t.id} can't be disarmed`); return true; }
+  if (!D.stat) return false;
+  const inHand = handsMode(st.rules) ? norm(t.inHand?.primary || '') : '';
+  const own = (t.weapons || []).filter(w => !w.ability && !w.natural);
+  const w = norm(D.stat) === 'weapon' ? (own.find(x => inHand && norm(heldName(x)) === inHand) || (inHand ? null : own.sort((x, y) => y.skill - x.skill)[0])) : null;
+  if (norm(D.stat) === 'weapon' && !w && !D.fallback) return false;
+  const stat = norm(D.stat) === 'weapon' ? D.fallback : D.stat;
+  const value = w ? Number(w.skill) || 0 : attrRoll(st, t, stat);
+  const mod = Math.round(evalFormula(D.mod, vars) ?? 0) + condMod(t, 'resist');
+  const r = check(st, value + mod, { extra: diceMod(t, 'resist') });
+  log(st, `${t.id} keeps hold? ${w ? w.name : attrName(t, stat, packOf(st))}${mod ? ` ${signed(mod)}` : ''} ${describeRoll(r)}${r.success ? ' · keeps it' : ''}`);
+  return r.success;
 }
 
 /** How much armor attack `w` ignores (its effects' armorPierce). */
@@ -959,7 +1250,7 @@ export function spendFrom(st, c, pl, cost, what) {
 }
 
 /** The first resource (FP) went down by `cost` from `before`: below 0 costs HP (rules.fatigue.hpPerFp), then the low-FP effects. */
-function fpDropped(st, c, before, cost) {
+export function fpDropped(st, c, before, cost) {
   const F = st.rules.fatigue || {};
   // spent below 0: HP too
   const below = Math.max(0, -Math.min(0, before - cost) - Math.max(0, -before));
@@ -990,7 +1281,8 @@ export function fatigueCheck(st, c, spent = false) {
     for (const [k, f] of Object.entries(e.mods || {})) mods[k] = (mods[k] || 0) + Math.round(evalFormula(f, vars) ?? 0);
   }
   const was = (c.fatigue?.bands || []);
-  c.fatigue = { mods, bands: now.map(e => e.text || e.below) };
+  const exempt = st.rules.fatigue?.exempt || [];
+  c.fatigue = { mods, bands: now.map(e => e.text || e.below), ...(exempt.length ? { exempt: [...exempt] } : {}) };
   for (const e of now) if (e.text && !was.includes(e.text)) log(st, `${c.id}: ${e.text}`);
   for (const e of now) {
     if (c.status !== 'ok') break;
@@ -1054,15 +1346,49 @@ function offHandMod(st, a) {
   return f ? Math.round(evalFormula(f, formulaVars(a)) ?? 0) : 0;
 }
 
+/**
+ * Something solid in the way (an effect with `solid`: an ice wall, a rooted tree): a move on the line that would go
+ * through or onto one stops a yard before it; one that passes through solid things (passesSolid: the immaterial) goes on.
+ * Returns the yards actually moved. Other spaces (a grid) decide their own obstacles.
+ */
+function wallStop(st, c, from, moved) {
+  if (c.homebrew?.passesSolid) return moved;
+  const a = Number(from), b = Number(c.pos);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return moved;
+  const dir = Math.sign(b - a);
+  // a standing wall (holdsLine) of the other side, while it is up and able, is a wall to its enemies too
+  const holds = (w) => w.homebrew?.holdsLine && w.side !== c.side && active(w) && !conditions(w).some(x => x.noActions);
+  const wall = st.combatants.filter(w => w !== c && ((w.homebrew?.solid && ['ok', 'down'].includes(w.status)) || holds(w)) && Number.isFinite(Number(w.pos)))
+    .filter(w => { const e = (Number(w.pos) - a) * dir; return e > 0 && e <= Math.abs(b - a); })
+    .sort((p, q) => Math.abs(p.pos - a) - Math.abs(q.pos - a))[0];
+  if (!wall) return moved;
+  c.pos = Math.abs(wall.pos - a) <= 1 ? a : Math.round((wall.pos - dir) * 10) / 10;
+  const went = Math.round(Math.abs(c.pos - a) * 10) / 10;
+  log(st, holds(wall) ? `${c.id} is stopped by ${wall.id} (it can't get past)` : `${c.id} is stopped by ${wall.id} (it can't pass through)`);
+  return went;
+}
+
+/**
+ * In a space other than the line, an enemy standing wall (holdsLine) next to `c` (within 1 yard), while it is up and
+ * able, keeps `c` where it is: the one holding it, or null. On the line it only stops passing (wallStop).
+ */
+function heldInPlace(st, c) {
+  if (space().id === 'line' || c.homebrew?.passesSolid) return null;
+  return st.combatants.find(w => w !== c && w.homebrew?.holdsLine && w.side !== c.side && active(w) && !conditions(w).some(x => x.noActions) && dist(w, c) <= 1) || null;
+}
+
 /** Opponents that could hit `c` in melee right now (used for retreat reactions). */
 /** A move to a position the step names (step.to, the active space's value: a grid square…), at most the mover's Move. */
 function moveToSpot(st, actor, step, source) {
   if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't move (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
+  { const h = heldInPlace(st, actor); if (h) { log(st, `${actor.id} can't move: ${h.id} stands in the way (it holds the line)`); return; } }
   if (runTriggers(st, 'move', { subject: actor, other: null, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
   const threatened = threats(st, actor);
   const before = posText(actor.pos);
-  const moved = moveTo(actor, step.to, clampYards(step.yards, effMove(actor)));
-  if (moved === null) { log(st, `${actor.id} can't move to ${JSON.stringify(step.to)}: this space has no moveTo`); return; }
+  const spotFrom = structuredClone(actor.pos);
+  const went = moveTo(actor, step.to, clampYards(step.yards, effMove(actor)));
+  if (went === null) { log(st, `${actor.id} can't move to ${JSON.stringify(step.to)}: this space has no moveTo`); return; }
+  const moved = wallStop(st, actor, spotFrom, went);
   if (moved > 0) releaseHolds(st, actor);
   log(st, `${actor.id} moves ${moved} yd · ${before} → ${posText(actor.pos)}`);
   if (source !== 'player') return;
@@ -1201,6 +1527,10 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
   // an aimed blow (hit locations on for the target): the location's penalty, and the hit lands there
   const loc = locationsOn(st, t) && location ? findLocation(st, location, t) : null;
   if (loc) w = { ...w, hitLoc: loc.name };
+  // the target doesn't see its attacker (rules conditions[].unseen: hidden and not spotted, invisible): no defense and
+  // no reactions to this attack; {UNSEEN} is 1 for the attacker's triggers (an assassin's sure hit)
+  const unseen = unseenBy(st, a, t);
+  if (unseen) w = { ...w, unseen };
   const rof = Math.max(1, Number(w.rof) || 1) * Math.max(1, Number(w.pellets) || 1);
   const rf = st.rules.rapidFire || {};
   const rofBonus = rof > 1 && rf.bonus ? Math.round(evalFormula(rf.bonus, { ROF: rof }) ?? 0) : 0;
@@ -1241,10 +1571,11 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
     if (!r.success) return;
     // hits direct: no defense reactions either (block, parry, dodge…)
     if (direct) log(st, `${w.name} hits direct: ${t.id} can't defend`);
+    else if (unseen) log(st, `${t.id} doesn't see ${a.id} (${unseen}): it can't defend or react`);
     const hm = direct ? r.margin : hitStage(st, a, t, w, r);
     if (hm === null) return;
     if (r.crit === 'success') log(st, `Critical hit on ${t.id}`);
-    passiveReaction(st, t, a);
+    if (!unseen) passiveReaction(st, t, a);
     hitTimes(st, a, t, w, hm, r.crit, hitsOf(hm));
     return;
   }
@@ -1257,12 +1588,14 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
   // critical failure); with nothing to defend with, the target number decides. Roll-under packs need the roll made.
   const vsRoll = p.defense.model === 'opposed' && p.test === 'over';
   if (!r.success && !(vsRoll && r.crit !== 'failure')) return;
-  if (!defendable(w)) {
-    // hits direct: rolled, but no defense roll and no defense reactions
+  if (!defendable(w) || unseen) {
+    // hits direct, or the target doesn't see the attacker: rolled, but no defense roll and no reactions
     if (!r.success) return;
-    log(st, `${w.name} hits direct: ${t.id} can't defend`);
-    passiveReaction(st, t, a);
-    hitTimes(st, a, t, w, r.margin, r.crit, hitsOf(r.margin));
+    log(st, unseen && defendable(w) ? `${t.id} doesn't see ${a.id} (${unseen}): it can't defend or react` : `${w.name} hits direct: ${t.id} can't defend`);
+    const hm = unseen ? hitStage(st, a, t, w, r) : r.margin;
+    if (hm === null) return;
+    if (!unseen) passiveReaction(st, t, a);
+    hitTimes(st, a, t, w, hm, r.crit, hitsOf(hm));
     return;
   }
   const hm = hitStage(st, a, t, w, r, vsRoll);
@@ -1288,8 +1621,13 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
  * roll (a spent luck point, a bless); cancel: it fails. A critical stays what it was. The roll as it now stands.
  */
 function rollStage(st, a, t, w, r) {
-  const x = runTriggers(st, 'roll', { subject: a, other: t, w, vars: { ROLL: Number(r.total) || 0, MARGIN: Number(r.margin) || 0, SUCCESS: r.success ? 1 : 0 } });
+  const x = runTriggers(st, 'roll', { subject: a, other: t, w, vars: { ROLL: Number(r.total) || 0, NATURAL: Number(r.natural ?? r.total) || 0, MARGIN: Number(r.margin) || 0, SUCCESS: r.success ? 1 : 0, AIMED: w.hitLoc ? 1 : 0, UNSEEN: w.unseen ? 1 : 0 } });
   if (x.cancel) { log(st, `${a.id} ${w.name}: the roll fails`); return { ...r, success: false, crit: r.crit === 'success' ? null : r.crit }; }
+  // effect crit 'failure': it becomes a critical failure (Jinxed) · sure: it succeeds whatever was rolled (Assassin)
+  if (x.crit === 'failure' && r.crit !== 'failure') { log(st, `${a.id} ${w.name}: critical failure (${x.critBy || 'jinxed'})`); return { ...r, success: false, crit: 'failure' }; }
+  if (x.sure && !r.success) { log(st, `${a.id} ${w.name}: hits anyway (${x.sureBy || 'sure hit'})`); r = { ...r, success: true, crit: null, margin: Math.max(0, Number(r.margin) || 0) }; }
+  // noCrit (an effect of the attacker): a critical success counts as a plain success
+  if (r.crit === 'success' && a?.homebrew?.noCrit) { log(st, `${a.id} can't score a critical: a plain success`); r = { ...r, crit: null }; }
   if (!x.mod) return r;
   const under = packOf(st).test === 'under';
   const margin = (Number(r.margin) || 0) + x.mod;
@@ -1303,7 +1641,7 @@ function rollStage(st, a, t, w, r) {
  * attack (the margin goes down by it: below 0 it misses); cancel: it misses. The margin left, or null for a miss.
  */
 function hitStage(st, a, t, w, r, opposed = false) {
-  const x = runTriggers(st, 'hit', { subject: t, other: a, w, vars: { ROLL: Number(r.total) || 0, MARGIN: Number(r.margin) || 0 } });
+  const x = runTriggers(st, 'hit', { subject: t, other: a, w, unseen: !!w.unseen, vars: { ROLL: Number(r.total) || 0, MARGIN: Number(r.margin) || 0, UNSEEN: w.unseen ? 1 : 0 } });
   if (x.cancel) { log(st, `${a.id} ${w.name} misses ${t.id}`); return null; }
   const margin = (Number(r.margin) || 0) - (x.mod || 0);
   if (x.mod && margin < 0 && !opposed && r.crit !== 'success') { log(st, `${a.id} ${w.name} misses ${t.id} now (${signed(-x.mod)})`); return null; }
@@ -1442,7 +1780,7 @@ function defenseVars(st, d) {
  * planned, never waiting for a choice); roll: false: the blow just lands (its damage and conditions). mod: a formula.
  */
 export function strikeAt(st, by, t, spec, vars = {}) {
-  if (!by || !t || by === t || t.status !== 'ok' && t.status !== 'down') return;
+  if (!by || !t || (by === t && spec?.roll !== false) || t.status !== 'ok' && t.status !== 'down') return;
   const S = spec && typeof spec === 'object' ? spec : {};
   const named = S.weapon ? findWeapon(by, String(S.weapon)) : null;
   const bw = named || pickWeapon(by, t) || by.weapons.find(v => !v.ability && fxOf(v) === 'damage' && isReady(st.rules, by, v));
@@ -1569,14 +1907,19 @@ export function applyDamage(st, a, t, w, opts = {}) {
   if (!parts.length) return applyDamageOnce(st, a, t, w, opts);
   // damage effects (deals): each part is its own damage roll with its own type, so an immunity, resistance or weakness
   // counts for that part only (a cold-immune enemy hit by a sword of cold takes the slash, not the cold)
+  // one hit, one 'damage' trigger round: the first part runs the triggers; the rest share what they did to the armor
+  // (pierce, armor) and a cancel, so an impaling spike of 1d6 cold + 2d6 pierce impales once, not once a part
   let injury = 0, loc = null, first = true;
-  if (w.damage) { const r = applyDamageOnce(st, a, t, primaryOf(w), opts); injury += r.injury; loc = r.loc; first = false; }
+  const hit = { dz: null };
+  if (w.damage) { const r = applyDamageOnce(st, a, t, primaryOf(w), { ...opts, hit }); injury += r.injury; loc = r.loc; first = false; }
   for (const p of parts) {
     if (t.status === 'dead') break;
     const wp = partOf(st, a, w, p);
-    const r = applyDamageOnce(st, a, t, wp, { ...opts, noPush: opts.noPush || !first });
+    const r = applyDamageOnce(st, a, t, wp, { ...opts, hit, noPush: opts.noPush || !first });
     injury += r.injury; loc = loc || r.loc; first = false;
   }
+  // the hit's 'damaged' stage, once, with all of its parts added up
+  if (hit.landed) damagedStage(st, a, t, w, hit.damage, hit.injury);
   return { injury, loc };
 }
 
@@ -1589,10 +1932,11 @@ export const damageParts = (w) => (Array.isArray(w?.hb?.deals) ? w.hb.deals.filt
 /** Does it do damage: a damage roll on the sheet, or a damage effect. */
 export const hasDamage = (w) => !!w?.damage || damageParts(w).length > 0;
 
-function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, from = null, noPush = false, margin = null } = {}) {
+function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, from = null, noPush = false, margin = null, hit = null } = {}) {
   if (immune(st, a, t, w)) return { injury: 0, loc: null }; // home-brew immunity / phases (also checked earlier on the normal hit path)
   // what the attacker can't deal (cantDeal: an immaterial one does no physical damage)
   { const k = a && w.damage ? cantDealTo(a, w) : ''; if (k) { log(st, `${a.id} can't deal ${k} damage: ${w.name}${w.damage.type ? ` (${w.damage.type})` : ''} does nothing to ${t.id}`); return { injury: 0, loc: null }; } }
+  if (w.hb?.noDamage) return { injury: 0, loc: null }; // a hit that does no damage by rule (a hook, a disarm)
   if (!w.damage) { log(st, `${a.id} ${w.name} hits ${t.id} · no damage linked on the sheet, adjust HP by hand if needed`); return { injury: 0, loc: null }; }
   const p = packOf(st);
   const { type } = w.damage;
@@ -1607,11 +1951,15 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   const marginAdd = mf && Number.isFinite(Number(margin)) ? Math.round(evalFormula(mf, { ...formulaVars(a), ...rollVars(st, a?.lastRoll), MARGIN: Number(margin), N: Number(w.power) || 0, LEVEL: a ? levelOf(a, w) : 0 }) ?? 0) : 0;
   const add = (Number(w.damage.add) || 0) + statBonus + dmgMod + marginAdd;
   const critEffect = crit === 'success' ? p.crit.effect : 'none';
-  const count = critEffect === 'double' ? n * 2 : n;
+  // mods.damage_dice: that many more dice of the attack's own size (a trait's +1 die on a spell school)
+  const moreOwn = a && n > 0 ? Math.max(0, Math.round(condMod(a, 'damage_dice', w))) : 0;
+  const count = (critEffect === 'double' ? (n + moreOwn) * 2 : n + moreOwn);
+  // from the off-hand (counting hands): the rules' held.offHandDamage ({DAMAGE}-free formula: 0.5 = half)
+  if (w.offHand && st.rules.held?.offHandDamage) { const f = evalFormula(st.rules.held.offHandDamage, a ? formulaVars(a) : {}); if (Number.isFinite(f) && f >= 0) factor *= f; }
   // dice of other sizes (1d8 + 2d6): doubled / maxed on a critical like the rest
   const extra = [...(Array.isArray(a?.homebrew?.damageDice) ? a.homebrew.damageDice : []), ...scopedDice(a, w)]; // dice from home-brew macros (mods.damage "1d6")
   const more = [...(Array.isArray(w.damage.more) ? w.damage.more : []), ...extra].map(m => ({ n: critEffect === 'double' ? m.n * 2 : m.n, sides: m.sides }));
-  const dice = critEffect === 'max' ? [...Array(n).fill(sides), ...more.flatMap(m => Array(m.n).fill(m.sides))]
+  const dice = critEffect === 'max' ? [...Array(n + moreOwn).fill(sides), ...more.flatMap(m => Array(m.n).fill(m.sides))]
     : [...rollDice(count, sides), ...more.flatMap(m => rollDice(m.n, m.sides))];
   const moreTxt = more.map(m => `+${m.n}d${m.sides}`).join('');
   const full = Math.max(st.rules.minDamage, sum(dice) + add);
@@ -1619,10 +1967,13 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   let total = factor !== 1 ? Math.max(0, Math.floor(halved * factor)) : halved;
   // triggers 'damage': the damage is rolled, before armor ({DAMAGE}). damage: it becomes this; mod: + to it;
   // armor: the armor against it; cancel: none of it lands
-  const dz = runTriggers(st, 'damage', { subject: t, other: a, w, vars: { DAMAGE: total }, damage: null, armor: null });
+  // (a hit of several damage parts runs them once, on its first part: the later parts share its armor, pierce and cancel)
+  const later = !!hit?.dz;
+  const dz = later ? { cancel: hit.dz.cancel, armor: hit.dz.armor, pierce: hit.dz.pierce } : runTriggers(st, 'damage', { subject: t, other: a, w, vars: { DAMAGE: total }, damage: null, armor: null });
+  if (hit && !later) hit.dz = dz;
   if (dz.cancel) { log(st, `${t.id} takes no damage from ${w.name}`); return { injury: 0, loc: null }; }
-  if (dz.damage !== null && dz.damage !== undefined) total = dz.damage;
-  if (dz.mod) total = Math.max(0, total + dz.mod);
+  if (!later && dz.damage !== null && dz.damage !== undefined) total = dz.damage;
+  if (!later && dz.mod) total = Math.max(0, total + dz.mod);
   // hit locations (when the target's table has them): aimed, else random / default; armor there, multiplier, cap
   let loc = null, locRoll = null;
   if (locationsOn(st, t)) {
@@ -1649,15 +2000,26 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   if (dz.armor !== null && dz.armor !== undefined) dr = dz.armor;
   // armor-pierce: that much of the armor doesn't count (packs with an armor class take it off the Defense number instead)
   if (soak && armored && dr > 0 && packOf(st).armor !== 'class') dr = Math.max(0, dr - armorPierceOf(a, w));
+  // a damage trigger's pierce (an impaling spike): that much more of the armor doesn't count
+  if (dz.pierce && dr > 0) dr = Math.max(0, dr - dz.pierce);
   const pen = Math.max(0, total - dr);
   const caps = [locationCap(loc, t), ...tf.injuryCaps.map(f => { const v = evalFormula(f, { ...formulaVars(t), INJURY: pen }); return v === null ? null : Math.max(0, Math.floor(v)); })].filter(x => x !== null);
   const cap = caps.length ? Math.min(...caps) : null;
-  // home-brew damageTaken (resistance / vulnerability by keyword): 0 stops the injury
-  const hb = a && t && a.side !== t.side ? damageTakenMult(t, w) : { mult: 1, why: '' };
+  // home-brew damageTaken (resistance / vulnerability by keyword): 0 stops the injury; friendly fire too
+  const hb = t ? damageTakenMult(t, w) : { mult: 1, why: '' };
+  // a damage it takes as healing (damageTaken below 0: necrotic blood)
+  if (hb.mult < 0 && pen > 0 && healBlocked(t)) { log(st, `${w.name} would heal ${t.id}, but no healing reaches it`); return { injury: 0, loc: null }; }
+  if (hb.mult < 0 && pen > 0) {
+    const n = Math.max(1, Math.floor(pen * Math.abs(hb.mult))), was = t.hp;
+    t.hp = Math.min(t.maxHp, t.hp + n);
+    log(st, `${t.id} is healed by ${w.name} (${hb.why}): +${t.hp - was} → HP ${t.hp}/${t.maxHp}`);
+    afterHpChange(st, t, was);
+    return { injury: 0, loc: null };
+  }
   const raw = pen > 0 && hb.mult > 0 && useMult > 0 ? Math.max(1, Math.floor(pen * useMult * hb.mult)) : 0;
   const injury = cap !== null ? Math.min(raw, cap) : raw;
   // a second damage track: the damage comes off that resource, not HP
-  if (track) { trackDamage(st, a, t, w, track, { injury, count, sides, moreTxt, add, type, dice, full, half, halved, factor, total, dr, soak, critEffect }); damagedStage(st, a, t, w, total, injury); return { injury: 0, loc: null }; }
+  if (track) { trackDamage(st, a, t, w, track, { injury, count, sides, moreTxt, add, type, dice, full, half, halved, factor, total, dr, soak, critEffect }); stageOrDefer(st, a, t, w, total, injury, hit); return { injury: 0, loc: null }; }
   const before = t.hp;
   // temporary health (a condition's absorb: a magic shield): the damage comes off it first
   let injuryLeft = injury;
@@ -1666,7 +2028,7 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
     const took = Math.min(Number(x.absorb), injuryLeft);
     x.absorb -= took; injuryLeft -= took;
     log(st, `${t.id}'s ${x.name} absorbs ${took}${x.absorb > 0 ? ` (${x.absorb} left)` : ` and is gone`}`);
-    if (!(x.absorb > 0)) t.conditions = conditions(t).filter(y => y !== x);
+    if (!(x.absorb > 0)) { t.conditions = conditions(t).filter(y => y !== x); syncFormAttacks(t); }
   }
   t.hp -= injuryLeft;
   t.lastHitBy = a && a !== t ? a.id : '';
@@ -1687,8 +2049,27 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   afterHpChange(st, t, before);
   t.lastHitBy = '';
   if (!noPush && a) pushes(st, a, t, w, { damage: total, injury: injuryLeft, from });
-  damagedStage(st, a, t, w, total, injuryLeft);
+  stageOrDefer(st, a, t, w, total, injuryLeft, hit);
+  // drain (Siphon life-force): the user gains a resource from the injury it did
+  if (a && injuryLeft > 0 && w.hb?.drain) for (const [name, f] of Object.entries(w.hb.drain)) {
+    const P = pool(a, name);
+    // drained health is healing: none for one that no healing reaches
+    if (healBlocked(a) && P?.hp) continue;
+    const d = Math.round(evalFormula(f, { ...formulaVars(a), INJURY: injuryLeft }) ?? 0);
+    if (!P || !d) continue;
+    const was = P.cur;
+    P.set(P.max > 0 ? Math.min(P.max, P.cur + d) : P.cur + d);
+    if (P.cur !== was) { log(st, `${a.id} drains ${Math.abs(P.cur - was)} ${P.name} from ${t === a ? 'itself' : t.id}`); fatigueCheck(st, a); }
+  }
   return { injury: injuryLeft, loc };
+}
+
+/** One part of a hit of several: what it did adds up, and 'damaged' runs once for the hit (applyDamage); else now. */
+function stageOrDefer(st, a, t, w, damage, injury, hit) {
+  if (!hit) { damagedStage(st, a, t, w, damage, injury); return; }
+  hit.damage = (hit.damage || 0) + (Number(damage) || 0);
+  hit.injury = (hit.injury || 0) + (Number(injury) || 0);
+  hit.landed = true;
 }
 
 /** After damage landed: conditions that end when hurt, keeping up concentration, and triggers 'damaged' ({DAMAGE}, {INJURY}). */
@@ -1725,6 +2106,8 @@ function afterInjury(st, t, injury) {
 const downedBy = (st, t) => (t.lastHitBy ? byId(st, t.lastHitBy) || null : null);
 
 export function afterHpChange(st, t, before) {
+  // it lost Health in this fight ({HARMED}: Mail order bride! wants a getaway without a scratch)
+  if (Number(t.hp) < Number(before)) t.harmed = true;
   if (t.status !== 'ok') releaseHolds(st, t);
   for (const r of st.reactions) {
     if (r.actor === t.id && r.trigger === 'if_hp_below' && !r.fired && before >= r.value && t.hp < r.value) {
@@ -1733,6 +2116,17 @@ export function afterHpChange(st, t, before) {
   }
   hitHpRolls(st, t, before); // low-HP rolls made when hurt (and failures from being hit while down)
   if (t.status === 'dead') { releaseHolds(st, t); return; }
+  // lifeLocations (a hydra's heads): HP can't take it down while one is left; with none left it dies
+  const life = lifeLeft(st, t);
+  if (life !== null && ['ok', 'down'].includes(t.status)) {
+    if (life > 0) { const floor = downThreshold(st.rules, t) + 1; if (t.hp < floor) t.hp = floor; return; }
+    const was = t.status;
+    t.status = 'dead';
+    log(st, `${t.id} is dead (no ${t.homebrew.lifeLocations} left)`);
+    if (was === 'ok') fireAllyDown(st, t);
+    runTriggers(st, 'down', { subject: t, other: downedBy(st, t), vars: { HP: t.hp, DEAD: 1 } });
+    return;
+  }
   const dies = deathThreshold(st.rules, t);
   if (dies !== null && t.hp <= dies && ['ok', 'down', 'bound', 'surrendered'].includes(t.status)) {
     const was = t.status;
@@ -1791,10 +2185,101 @@ function execReaction(st, task) {
   r.fired = true;
   if (defenseActions(st).includes(r.action)) return; // defenses are used inside attack()
   log(st, `${r.actor} reacts (pre-planned, ${r.trigger.replace('if_', 'if ')}): ${r.action}${r.arg ? ` ${r.arg}` : ''}`);
-  execStep(st, { actor: r.actor, action: r.action, target: task.target || r.target || null, weapon: r.arg || null }, 'reaction');
+  // a standing order is no free action: it is the step itself, paid from what the actor has left of its own turn
+  execStep(st, { actor: r.actor, action: r.action, target: task.target || r.target || null, weapon: r.arg || null }, 'planned');
 }
 
 /** Clear fired flags at the start of a turn. */
 export function rearmReactions(st) {
   for (const r of st.reactions) r.fired = false;
+}
+
+
+/** What a combatant's blocks come from, for the log ("War god's curse"). */
+const blockSource = (c) => (c.homebrew?.list || []).find(x => /block|curse|bound|pacif/i.test(x.name))?.from || 'effects';
+
+/** The best ready melee weapon `c` has in hand (not an ability, not a natural attack), or null. */
+function meleeWeaponInHand(st, c) {
+  return (c.weapons || []).filter(x => !x.ability && !x.ranged && !x.natural && isReady(st.rules, c, x)).sort((a, b) => b.skill - a.skill)[0] || null;
+}
+
+/**
+ * Ability `w` used as a strike with weapon `mw` (withWeapon): the weapon's skill, damage, reach and effects, with the
+ * ability's name, cost and its own effects (lists add up). A melee attack the target can defend against.
+ */
+export function weaponAbility(w, mw) {
+  const hb = { ...(mw.hb || {}) };
+  for (const [k, v] of Object.entries(w.hb || {})) {
+    if (k === 'withWeapon') continue;
+    hb[k] = ['push', 'condition', 'ends', 'deals'].includes(k) && Array.isArray(hb[k]) ? [...hb[k], ...v] : v;
+  }
+  return {
+    ...mw, name: `${w.name} (${mw.name})`, cost: w.cost, resource: w.resource, uses: [...(mw.uses || [])], hb,
+    keywords: [...new Set([...(mw.keywords || []), ...(w.keywords || [])])], ability: undefined, viaAbility: w.name,
+    perTurn: w.perTurn, perFight: w.perFight, skillName: mw.skillName,
+  };
+}
+
+const useKeyOf = (w) => norm(w.viaAbility || w.name);
+/** Why `w` can't be used again now (its perTurn / perFight uses are spent), or ''. */
+function limitHit(c, w, st = {}) {
+  const k = useKeyOf(w);
+  const T = Number(w.hb?.perTurn ?? w.perTurn) || 0, F = Number(w.hb?.perFight ?? w.perFight) || 0;
+  if (T && (Number(c.usesTurn?.[k]) || 0) >= T) return `already used ${T === 1 ? 'once' : `${T} times`} this turn`;
+  if (F && (Number(c.usesFight?.[k]) || 0) >= F) return `already used ${F === 1 ? 'once' : `${F} times`} this fight`;
+  const R = Number(w.hb?.perRound) || 0;
+  if (R && c.usesRound?.round === st.round && (Number(c.usesRound[k]) || 0) >= R) return `already used ${R === 1 ? 'once' : `${R} times`} this round`;
+  return '';
+}
+function countUse(c, w, st = {}) {
+  const k = useKeyOf(w);
+  c.usesTurn = { ...(c.usesTurn || {}), [k]: (Number(c.usesTurn?.[k]) || 0) + 1 };
+  c.usesFight = { ...(c.usesFight || {}), [k]: (Number(c.usesFight?.[k]) || 0) + 1 };
+  // uses a round (attack field perRound): counted again from the next round
+  if (w.hb?.perRound) { const R = c.usesRound?.round === st.round ? c.usesRound : { round: st.round }; c.usesRound = { ...R, [k]: (Number(R[k]) || 0) + 1 }; }
+}
+
+/** Conditions on `c` with `uses` whose `only` matches `w`: one use counted; used up, they end. */
+function useConditions(st, c, w) {
+  const keep = [];
+  for (const x of conditions(c)) {
+    const counts = x.countOnly?.length ? onlyMatches(x.countOnly, w) : onlyMatches(x.only, w) && notExcepted(x, w);
+    if (!(Number(x.usesLeft) > 0) || !counts) { keep.push(x); continue; }
+    x.usesLeft -= 1;
+    if (x.usesLeft > 0) keep.push(x); else log(st, `${c.id}'s ${x.name} is used up`);
+  }
+  c.conditions = keep;
+}
+
+/** A backfire roll for `c` using `w` (macro backfire: percent): the effect's name when it backfires, else ''. */
+function backfires(c, w) {
+  for (const x of c.homebrew?.backfires || []) {
+    if (!scopeMatches(x, w) || !(x.chance > 0)) continue;
+    if (rollDie(100) <= x.chance) return x.from;
+  }
+  return '';
+}
+
+/** Does `a`'s `w` spare `t` (macro spareAllies, `t` on its side or itself, `w` harmful)?
+ *  Harmful: aimed at an enemy, or it deals damage (a blast centred on the user is aimed 'self' yet still hurts). */
+export function spareOwn(a, t, w) {
+  const list = a?.homebrew?.spareAllies || [];
+  if (!list.length || !t || t.side !== a.side || w?.hb?.unsparing || (helpfulOf(w) && fxOf(w) !== 'damage')) return false;
+  return list.some(k => k === '*' || attackKeywords(w).includes(` ${k} `));
+}
+
+/**
+ * Does `t` agree to `a` using `w` (consent) on it? Its reaction table first (if_asked_consent: agree / refuse), then
+ * other extensions (hook "consent": true / false, e.g. NPC Book Relationships' disposition), then the one who controls
+ * it is asked (the player, or the LLM for its characters). Nobody to ask: it refuses.
+ */
+function consents(st, a, t, w) {
+  const row = (st.reactions || []).find(r => r.actor === t.id && r.trigger === 'if_asked_consent' && !r.off);
+  if (row) { const yes = row.action === 'agree'; log(st, `${t.id} ${yes ? 'agrees' : 'refuses'} (its reaction table)`); return yes; }
+  const said = collect('consent', st, a, t, w).find(x => typeof x === 'boolean' || (x && typeof x === 'object' && typeof x.yes === 'boolean'));
+  if (said !== undefined) { const yes = typeof said === 'boolean' ? said : said.yes; log(st, `${t.id} ${yes ? 'agrees' : 'refuses'}${said?.why ? ` (${said.why})` : ''}`); return yes; }
+  if (!st._choice) { log(st, `${t.id} isn't asked (no one to answer for it): it refuses`); return false; }
+  const yes = askConsent(st, a, t, w);
+  log(st, `${t.id} ${yes ? 'agrees' : 'refuses'}`);
+  return yes;
 }

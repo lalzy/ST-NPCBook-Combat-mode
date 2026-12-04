@@ -4,17 +4,22 @@ import { setupInitiative, sideStart } from './initiative.js';
 import { applySituations } from './abilityRules.js';
 import { fatigueCheck } from './resolve.js';
 import { defaultPosture, postureText } from './posture.js';
-import { noteLiveConditions } from './effects.js';
+import { noteLiveConditions, attrRoll, attrName, putCondition } from './effects.js';
+import { check, describeRoll, packOf } from './system.js';
 import { startCountdown } from './scenario.js';
 import { space } from './space.js';
+import { bindFight } from './vars.js';
 
 /**
  * A new fight. reactions: the LLM's combatants' reactions ([{ actor, trigger, value, action, arg, target, fired }],
  * src/reactions). first: who starts when turns go by side. ambush: 'player' | 'enemy' | '' — with a turn order
  * (rules.initiative), the ambushing side gets one turn before the order starts; by side, it simply goes first.
+ * 'player-hidden' / 'enemy-hidden': a hidden ambush, the same, and each ambusher rolls rules.ambushHidden (Core:
+ * Stealth) to start with its condition (Hidden).
  */
-export function createCombat({ title, scene, combatants, rules, first, ambush = '', countdowns = [], pack = null, situations = null, reactions = [] }) {
-    const amb = ambush === 'player' || ambush === 'enemy' ? ambush : '';
+export function createCombat({ title, scene, combatants, rules, first, ambush = '', countdowns = [], pack = null, situations = null, reactions = [], terrain = '' }) {
+    const [ambSide, ambMode] = String(ambush || '').split('-');
+    const amb = ambSide === 'player' || ambSide === 'enemy' ? ambSide : '';
     const st = {
         v: 1,
         title: title || 'Combat',
@@ -41,11 +46,17 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         history: [],
         // fight-wide situations that are on (rules.situations names); null = the rules' own "on" flags
         situations: Array.isArray(situations) ? situations : (rules?.situations || []).filter(x => x.on).map(x => x.name),
+        // rules.terrains: the ground it is fought on (inside / outside…), picked in the setup or by the story LLM
+        terrain: terrainOf(rules, terrain),
     };
+    bindFight(st);
     // the active space puts everyone where it wants them (a grid: on squares); the line keeps the setup's yards
     for (const c of combatants) space().place?.(st, c, null);
     setupInitiative(st, amb);
+    if (amb && ambMode === 'hidden') hideAmbushers(st, amb);
     if (!amb) { const s = sideStart(st, first); if (s) st.next = s; }
+    // turns by side: the side that starts each round (a round is over once the other side has had its turn)
+    st.firstSide = st.next;
     applySituations(st);
     for (const c of combatants) fatigueCheck(st, c);
     // rules.postures: who starts in another posture than the default (lying down, sitting…)
@@ -55,6 +66,15 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
     // countdowns: the rules' own, then the fight's (the LLM's [countdown …] line at setup, or yours)
     for (const x of [...(rules?.countdowns || []), ...(Array.isArray(countdowns) ? countdowns : [])]) startCountdown(st, x);
     return st;
+}
+
+/** The terrain a fight is on: `name` when the rules' terrains list it (matched case-insensitively), else their default ('' without terrains). */
+export function terrainOf(rules, name) {
+    const list = Array.isArray(rules?.terrains?.list) ? rules.terrains.list : [];
+    if (!list.length) return '';
+    const n = String(name || '').trim().toLowerCase();
+    const hit = list.find(x => x.name.toLowerCase() === n || (x.words || []).some(w => w.toLowerCase() === n));
+    return (hit || list.find(x => x.name.toLowerCase() === String(rules.terrains.default || '').toLowerCase()) || list[0]).name;
 }
 
 export const byId = (st, id) => st.combatants.find(c => c.id === id);
@@ -81,7 +101,9 @@ export function deathThreshold(rules, c) {
     return v === null ? null : Math.round(v);
 }
 
-export const sideOut = (st, side) => !st.combatants.some(c => c.side === side && active(c));
+/** Is `side` out of the fight: nobody of it still fighting (turned ones, a charmed animal, don't hold a side up alone). */
+// (a wall doesn't keep its side in the fight: effect `wall`)
+export const sideOut = (st, side) => !st.combatants.some(c => c.side === side && active(c) && !c.homeSide && !c.homebrew?.wall);
 
 /** Save the current state for undo (keeps the last 25). */
 export function snapshot(st) {
@@ -95,4 +117,17 @@ export function undo(st) {
     const prev = JSON.parse(h[h.length - 1]);
     prev.history = h.slice(0, -1);
     return prev;
+}
+
+/** A hidden ambush: each ambusher of `side` rolls rules.ambushHidden's roll; made, it starts with its condition (Hidden). */
+function hideAmbushers(st, side) {
+    const H = st.rules?.ambushHidden;
+    if (!H) { st.turnLog.push('Hidden ambush: these rules have no ambushHidden roll · a plain ambush'); return; }
+    for (const c of st.combatants.filter(x => x.side === side && !x.homebrew?.noAmbush)) {
+        const r = check(st, attrRoll(st, c, H.roll.stat) + (H.roll.mod || 0));
+        const name = attrName(c, H.roll.stat, packOf(st));
+        if (!r.success) { st.turnLog.push(`${c.id} tries to stay hidden: ${name} ${describeRoll(r)} → seen`); continue; }
+        st.turnLog.push(`${c.id} tries to stay hidden: ${name} ${describeRoll(r)} → ${H.condition}`);
+        putCondition(st, null, c, H.condition, { quiet: true });
+    }
 }

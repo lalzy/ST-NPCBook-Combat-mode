@@ -10,7 +10,7 @@ import { CORE_D100, normalizePack } from '../../RollDice/src/system/packs.js';
 import { soldier } from './core-sim.mjs';
 import { playerView, normalizeForm, dirTurn, offeredWeapons } from '../src/ui/views/player.js';
 test('player form: Move +/− toggle resets on a new turn; no weapon picked = previous used', () => {
-  const rules = normalizeRules({ ...CORE_RULES, macros: CORE_EFFECTS }); const pack = normalizePack(CORE_D100);
+  const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, macros: CORE_EFFECTS }); const pack = normalizePack(CORE_D100);
   const es = assignIds([{ name: 'ash', ch: soldier('ash'), side: 'player', controller: 'user', pos: 0 }, { name: 'bo', ch: soldier('bo'), side: 'enemy', controller: 'llm', pos: 3 }]);
   const st = createCombat({ title: 'x', combatants: es.map(e => buildCombatant(e.ch, e, rules, pack)), rules, first: 'player', pack });
   startPlayerTurn(st);
@@ -37,7 +37,7 @@ test('player form: Move +/− toggle resets on a new turn; no weapon picked = pr
 });
 
 test('player form: Swap held picks among weapons not in hand (never keeps the attack\'s pick); several attacks of one weapon get an Attack list, remembered per weapon', () => {
-  const rules = normalizeRules({ ...CORE_RULES, macros: CORE_EFFECTS }); const pack = normalizePack(CORE_D100);
+  const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, macros: CORE_EFFECTS }); const pack = normalizePack(CORE_D100);
   const a = { ...soldier('ash'), combat: [
     { group: 'Attack', kind: 'roll', name: 'Shortbow Shoot', target: 50, item: 'Shortbow', use: 'ranged', ranged: true, range: 50 },
     { group: 'Damage', kind: 'damage', name: 'Shortbow Shoot Damage', n: 1, sides: 6, add: 0, type: 'pierce', mult: 1, item: 'Shortbow' },

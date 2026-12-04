@@ -15,7 +15,7 @@ import { CORE_D100, normalizePack } from '../../RollDice/src/system/packs.js';
 import { soldier } from './core-sim.mjs';
 
 function duel(a = soldier('ash'), b = soldier('bo'), more = []) {
-    const rules = normalizeRules({ ...CORE_RULES, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
+    const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
     const pack = normalizePack(CORE_D100);
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },
@@ -64,26 +64,42 @@ test('a parry stops a melee hit; a critical (01) is never stopped and does doubl
     assert.equal(by(st, 'bo').hp, 10 - (3 + 4 + 2));
 });
 
-test('a block (shield) rolls the Shield skill (untrained: Body); made, it stops the hit', () => {
+test('a block (shield) rolls the Shield skill (untrained: Body), on the reaction curve; made, it stops the hit', () => {
     const withShield = (name) => { const s = soldier(name, { shield: true }); return { ...s, rollables: [...s.rollables, { group: 'Skills & spells', name: 'Shield', target: 60 }] }; };
     let st = duel(soldier('ash'), withShield('bo'));
-    forceDice(10, 60); swing(st); clearForcedDice();
+    // the reaction curve (rules.reactions.value): Shield 60 rolls at 54
+    forceDice(10, 54); swing(st); clearForcedDice();
     assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').fp, 13);
     assert.ok(st.turnLog.some(l => /bo reacts: Block \(2 Fatigue\): Shield/.test(l)), st.turnLog.join('\n'));
-    // failed (61 > Shield 60): the hit lands, and no other reaction on the same hit
+    // failed (55 > 54): the hit lands, and no other reaction on the same hit
     st = duel(soldier('ash'), withShield('bo'));
-    forceDice(10, 61, 3); swing(st); clearForcedDice();
+    forceDice(10, 55, 3); swing(st); clearForcedDice();
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
     assert.ok(!st.turnLog.some(l => /reacts: (Parry|Dodge)/.test(l)), st.turnLog.join('\n'));
-    // no Shield skill: Body x 5 = 25
-    st = duel(soldier('ash'), soldier('bo', { shield: true }));
-    forceDice(10, 26, 3); swing(st); clearForcedDice();
+    // no Shield skill: Body x 5 = 25, 23 on the curve (a shield is its only reaction here)
+    const shieldOnly = (name) => { const s = soldier(name, { shield: true }); return { ...s, macros: s.macros.filter(m => m.name === 'block') }; };
+    st = duel(soldier('ash'), shieldOnly('bo'));
+    forceDice(10, 24, 3); swing(st); clearForcedDice();
     assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Body \(no Shield\)/.test(l)), st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
-    st = duel(soldier('ash'), soldier('bo', { shield: true }));
-    forceDice(10, 25); swing(st); clearForcedDice();
+    st = duel(soldier('ash'), shieldOnly('bo'));
+    forceDice(10, 23); swing(st); clearForcedDice();
     assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
+});
+
+test('reacting on its own: the likeliest reaction is used (not the first one listed), and only it is rolled', () => {
+    // Shield 90, Sword 50, Athletics 40; the sheet lists parry and dodge before the shield's block
+    const tank = (name) => { const s = soldier(name, { shield: true }); return { ...s, rollables: [...s.rollables, { group: 'Skills & spells', name: 'Shield', target: 90 }], macros: [...s.macros.filter(m => m.name !== 'block'), ...s.macros.filter(m => m.name === 'block')] }; };
+    let st = duel(soldier('ash'), tank('bo'));
+    forceDice(10, 80); swing(st); clearForcedDice();
+    assert.deepEqual(st.turnLog.filter(l => /bo reacts:/.test(l)).map(l => /reacts: (\w+)/.exec(l)[1]), ['Block'], st.turnLog.join('\n'));
+    assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
+    // Athletics 70 beats Sword 50: it dodges
+    const dodger = (name) => { const s = soldier(name); return { ...s, rollables: s.rollables.map(r => (r.name === 'Athletics' ? { ...r, target: 70 } : r)) }; };
+    st = duel(soldier('ash'), dodger('bo'));
+    forceDice(10, 99, 3); swing(st); clearForcedDice();
+    assert.deepEqual(st.turnLog.filter(l => /bo reacts:/.test(l)).map(l => /reacts: (\w+)/.exec(l)[1]), ['Dodge'], st.turnLog.join('\n'));
 });
 
 test('one reaction a hit for those not asked (LLM side): never block + parry + dodge on the same hit', () => {
@@ -255,7 +271,7 @@ test('hits direct: rolled, but no Defense and no defense reactions', () => {
 test('actions come only from the rules: Weapon and Ability labels; Swap held (primary) and Reload; no aim, hold or retreat', async () => {
     const { allActionIds, actionLabel, effectOf } = await import('../src/engine/lookup.js');
     const r = normalizeRules(CORE_RULES);
-    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'wake', 'swap', 'reload', 'posture']);
+    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'wake', 'swap', 'reload', 'revert', 'break_free', 'posture']);
     assert.equal(actionLabel(r, 'swap'), 'Swap held');
     assert.equal(effectOf(r, 'swap').effect, 'ready');
     assert.equal(r.economy.costs.ready, 'primary', 'swapping what is held is a primary action');

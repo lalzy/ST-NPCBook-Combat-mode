@@ -121,6 +121,52 @@ export function normalizeMacroDef(d, bad = null) {
     aliases: arr(d.aliases).map(a => str(a).toLowerCase()).filter(a => MACRO_NAME_RX.test(a) && a !== name),
     // mods (and damage dice) only count for attacks / abilities whose keywords match one of these ([] = always)
     only: words(d.only),
+    // …and never for those whose keywords match one of these (insanity: spells, except holy ones)
+    except: words(d.except),
+    // …and only for attacks / abilities rolled with one of these sheet skills (an elf's aimed bonus with Bows)
+    skills: words(d.skills),
+    // its attacks and abilities that match (keywords, "*" = all) never harm its own side, itself included (an area
+    // spell passes over its allies; a harmful one aimed at an ally does nothing): a dragon's fire, controlled chaos
+    spareAllies: words(d.spareAllies),
+    // attacks / abilities (keywords) and actions (their effect: flee, surrender…) it can't use
+    blocks: words(d.blocks).map(x => x.toLowerCase()),
+    // reactions it can't use, by name or "*" (a berserker's no defense at all)
+    noReactions: words(d.noReactions).map(x => x.toLowerCase()),
+    // its rolls are never critical successes (a success instead)
+    noCrit: d.noCrit === true,
+    // an ambush (fight setup) never lets it act first
+    noAmbush: d.noAmbush === true,
+    // no healing reaches it: heals, regeneration, drain, damage it takes as healing… (endless hunger)
+    noHeal: d.noHeal === true,
+    // temporary health (a condition's absorb: a shield, a meal) does nothing for it
+    noTempHp: d.noTempHp === true,
+    // its health may stay above its max (health it ate: the sheet stores it, the next fight starts from it)
+    overfill: d.overfill === true,
+    // a corpse it eats (an attack with corpse: eaten) gives it the corpse's max health, on top of its own, uncapped
+    gorge: d.gorge === true,
+    // it can hold nothing (hands like clubs): no weapon, shield or item in hand; unarmed attacks still work
+    noHold: d.noHold === true,
+    // what it holds (a condition with breakFree it put on: a pin) is harder to break: the one held must make this roll
+    // to break free ({ stat, mod }: the mod a formula, the holder's variables T_ first), when the hold has no roll of its own
+    holdFast: d.holdFast && typeof d.holdFast === 'object' && str(d.holdFast.stat) ? { stat: str(d.holdFast.stat), mod: str(d.holdFast.mod) } : null,
+    // it dies only when every hit location of this name or group is severed (a hydra's heads); HP never takes it
+    // below 1 while one is left
+    lifeLocations: str(d.lifeLocations).toLowerCase(),
+    // hit locations it was born / fights without (a missing arm, leg or eye): gone from the start, no bleeding
+    missing: words(d.missing).map(x => x.toLowerCase()),
+    // hit locations that come several times: { name: formula } ("head": 5 → head 1 … head 5)
+    locationCopies: Object.fromEntries(Object.entries(d.locationCopies && typeof d.locationCopies === 'object' ? d.locationCopies : {})
+      .map(([k, v]) => [str(k).toLowerCase(), formulaOf(v, params, `${at} locationCopies.${k}`, bad)]).filter(([k, v]) => k && v)),
+    // healing that lands on it ×mult when its keywords match ("spell" 0: no healing by magic; "*" -1: healing hurts)
+    healTaken: arr(d.healTaken).filter(x => x && typeof x === 'object' && str(x.match))
+      .map((x, i) => ({ match: str(x.match).toLowerCase(), mult: formulaOf(x.mult, params, `${at} healTaken[${i}].mult`, bad) || '1' })),
+    // matching abilities (only) are paid from this resource instead of their own ("HP": blood magic)
+    costResource: str(d.costResource),
+    // matching abilities (only) backfire this often (percent, formula): a harmful one hits the user, a heal hurts
+    backfire: formulaOf(d.backfire, params, `${at} backfire`, bad),
+    // what the combatants it summons get: { turns, hp } (formulas) more, `condition` (names put on them), only for the
+    // creatures `only` names (none: all it brings in; a caretaker's zombies and skeletons)
+    summonBonus: (() => { const B = d.summonBonus && typeof d.summonBonus === 'object' ? d.summonBonus : {}; const o = {}; for (const k of ['turns', 'hp']) { const f = formulaOf(B[k], params, `${at} summonBonus.${k}`, bad); if (f) o[k] = f; } const c = words(B.condition); if (c.length) o.condition = c; const n = words(B.only); if (n.length) o.only = n; return o; })(),
     // keywords of attacks that get through this combatant's immunities anyway ("affects insubstantial")
     immuneExcept: words(d.immuneExcept),
     cantDeal: words(d.cantDeal),
@@ -136,12 +182,19 @@ export function normalizeMacroDef(d, bad = null) {
     reloadDown: formulaOf(d.reloadDown, params, `${at} reloadDown`, bad), // reloading costs this many actions less (fast reload)
     // a guardian: enemies can't get past it at the allies behind it (single-target attacks and abilities go at it instead)
     guards: d.guards === true,
+    // a wall: it takes no turns and doesn't keep its side in the fight (an obstacle, with solid)
+    wall: d.wall === true,
+    // solid: nobody moves through it (an ice wall, a rooted tree), except those that pass through solid things (passesSolid)
+    solid: d.solid === true,
+    passesSolid: d.passesSolid === true,
     // its mods only count while this formula is true (read live: {HANDS_USED} 1 = one hand full, the other empty)
     while: formulaOf(d.while, [...params, 'HANDS_USED'], `${at} while`, bad),
     // what its abilities cost: a formula on {COST} (and {LEVEL}), for those whose keywords match `only` and, with
     // costSkill, that are rolled with that skill (a school of magic)
     abilityCost: formulaOf(d.abilityCost, [...params, 'COST', 'LEVEL'], `${at} abilityCost`, bad),
     costSkill: str(d.costSkill),
+    // what a weapon attack (not an ability) matching `only` costs, in the first resource ({COST}: its usual cost, 0)
+    attackCost: formulaOf(d.attackCost, [...params, 'COST'], `${at} attackCost`, bad),
     // dismembering: with attacks rolled with `severSkill` (any when empty) whose damage type is one of `severTypes`
     // ([] = any), a location severs at its `sever` × `severMult`
     severMult: formulaOf(d.severMult, params, `${at} severMult`, bad),
@@ -161,6 +214,12 @@ export function normalizeMacroDef(d, bad = null) {
     actions: formulaOf(d.actions, params, `${at} actions`, bad),
     actionsTimes: formulaOf(d.actionsTimes, params, `${at} actionsTimes`, bad),
     actionCost: str(d.actionCost).toLowerCase(),
+    // the actionCost only for the first this-many matching uses each turn (later ones cost as usual): a free bandage a turn
+    actionCostPerTurn: Math.max(0, Math.floor(Number(d.actionCostPerTurn) || 0)),
+    // its attacks matching these keywords needn't be in hand (thrown from the belt: a juggler)
+    readyFree: words(d.readyFree),
+    // enemies can't get past it on the line; in other spaces an enemy next to it can't move away (a standing wall)
+    holdsLine: d.holdsLine === true,
     immune: arr(d.immune).map(str).filter(Boolean),
     damageTaken: arr(d.damageTaken).filter(x => x && typeof x === 'object' && str(x.match))
       .map((x, i) => ({ match: str(x.match), mult: formulaOf(x.mult, params, `${at} damageTaken[${i}].mult`, bad) || '1' })),
@@ -168,6 +227,8 @@ export function normalizeMacroDef(d, bad = null) {
     damageDice,
     // triggers the character gets (engine/triggers.js): home-brew callbacks and reactions
     on: arr(d.on).map(t => normalizeTrigger(t)).filter(Boolean),
+    // true: a secret effect (a hidden trait's: The Ritual, Divinity): it works, but it is never shown or told the AI
+    hidden: d.hidden === true,
   };
 }
 
@@ -198,22 +259,80 @@ function attackFields(d, params, at, bad) {
     out.area = {
       radius: f(A.radius, 'area.radius'), falloff: f(A.falloff, 'area.falloff') || '1',
       center: A.center === 'self' ? 'self' : 'target',
-      hits: ['all', 'enemies', 'others'].includes(A.hits) ? A.hits : 'all',
+      hits: ['all', 'enemies', 'others', 'allies'].includes(A.hits) ? A.hits : 'all',
+      // corpses: [corpse states]: the dead in it whose corpse is in one of these states are caught too (a mass resurrection)
+      ...(words(A.corpses).length ? { corpses: words(A.corpses) } : {}),
       defenses: words(A.defenses), defended: A.defended === 'half' ? 'half' : 'none',
       scatter: f(A.scatter, 'area.scatter'),
+      // a hole in the middle (yards): who is that close to the center isn't caught (ground zero, the user's own spot)
+      inner: f(A.inner, 'area.inner'),
     };
   }
   // a lasting hazard where an area attack lands: { radius, turns, dice }. At the end of each round everyone inside takes
   // `dice` of the attack's damage type and its conditions again, for `turns` rounds
   const Z = obj(d.zone);
-  if (Z && f(Z.radius, 'zone.radius') && f(Z.turns, 'zone.turns')) out.zone = { radius: f(Z.radius, 'zone.radius'), turns: f(Z.turns, 'zone.turns'), dice: str(Z.dice) };
+  if (Z && f(Z.radius, 'zone.radius') && f(Z.turns, 'zone.turns')) out.zone = { radius: f(Z.radius, 'zone.radius'), turns: f(Z.turns, 'zone.turns'), dice: str(Z.dice), inner: f(Z.inner, 'zone.inner') };
   // raise a corpse: the one it is used on must be dead, its corpse in one of these states (rules.corpseState: what a
   // fight leaves; the corpse effect changes it). [{ state, name }]: the Bestiary creature that rises from a corpse in
   // that state, on the user's side until it is killed. A destroyed corpse (no state listed) can't be raised
   const AN = arr(d.animate).map(obj).filter(x => x && str(x.state) && str(x.name)).map(x => ({ state: str(x.state).toLowerCase(), name: str(x.name) }));
   if (AN.length) out.animate = AN;
+  // regrow: lost and crippled limbs come back (its wounds there heal, the conditions they brought end); one missing from
+  // the start (a sheet's Missing Arm) too: that trait comes off the sheet when the fight is over
+  if (d.regrow === true) out.regrow = true;
+  // unsparing: it spares nobody (a spare-allies trait such as Controlled Chaos doesn't keep its side out), and its own
+  // side resists it like anyone else
+  if (d.unsparing === true) out.unsparing = true;
+  // animateSkills (a formula, LEVEL = the level the ability is used at): the least what rises rolls at (as summon's skills)
+  if (f(d.animateSkills, 'animateSkills')) out.animateSkills = f(d.animateSkills, 'animateSkills');
   // what the hit does to the corpse of the one it hits, once it is dead (burned to ash: "destroyed")
   if (str(d.corpse)) out.corpse = str(d.corpse).toLowerCase();
+  // withWeapon: an ability used as a strike with the melee weapon in hand (its skill, damage, reach: a smash, a hook)
+  if (d.withWeapon === true) out.withWeapon = true;
+  // noDamage: its hit does no damage, only its other fields (a hook on a shield, a disarm)
+  if (d.noDamage === true) out.noDamage = true;
+  // at most this many uses a turn / a fight (0 = no limit)
+  for (const k of ['perTurn', 'perFight', 'perRound']) if (Number(d[k]) > 0) out[k] = Math.floor(Number(d[k]));
+  // extraTurn: the user takes one more turn right after this one (it can't be used again in the same round: perRound)
+  if (d.extraTurn === true) out.extraTurn = true;
+  // resurrect: the share of its max HP (a formula): used on a corpse (onCorpse states), it lives again with that much HP
+  if (f(d.resurrect, 'resurrect')) out.resurrect = f(d.resurrect, 'resurrect');
+  // place: { name, turns }: aimed at an empty spot, it brings that Bestiary creature in there (a wall, a tree) on the
+  // user's side for `turns` rounds (0: the whole fight); a spot someone stands on is taken: nothing happens
+  const PL = obj(d.place);
+  if (PL && str(PL.name)) out.place = { name: str(PL.name), turns: f(PL.turns, 'place.turns') || '0' };
+  // sustain: its user keeps it up: the zone it leaves, the creatures it places or brings in and the conditions it puts on
+  // end when its user is gone (rules.sustain.ends). Without it a lasting effect (a burning field, a blizzard) runs its time
+  if (d.sustain === true) out.sustain = true;
+  // wallLine: { thick, span }: its area, zone or placed creature is a wall. On the line `thick` yards wide; in a space
+  // with inWall, a line `thick` yards thick and `span` yards long (space.inWall decides who is in it)
+  const WL = obj(d.wallLine);
+  if (WL && f(WL.thick, 'wallLine.thick')) out.wallLine = { thick: f(WL.thick, 'wallLine.thick'), span: f(WL.span, 'wallLine.span') || '0' };
+  // consent: used on anyone but its user, that one must agree first (resolve.js consents)
+  if (d.consent === true) out.consent = true;
+  // sever: location names / groups: the first of them the one it is used on still has is removed for good
+  if (words(d.sever).length) out.sever = words(d.sever).map(x => x.toLowerCase());
+  // used on a corpse (eating one): the one it is used on must be dead, its corpse in one of these states
+  if (words(d.onCorpse).length) out.onCorpse = words(d.onCorpse).map(x => x.toLowerCase());
+  // rules.conditions put on the user when it is used (and lands): temporary health from a meal, a stance
+  if (words(d.selfCondition).length) out.selfCondition = arr(d.selfCondition).map(x => str(x)).filter(Boolean);
+  // drain: { <resource>: formula on {INJURY} }: the user gains that much of the resource from the injury it did
+  const DR = obj(d.drain);
+  if (DR) { const r = {}; for (const [k, v] of Object.entries(DR)) { const x = f(v, `drain.${k}`); if (x && str(k)) r[str(k)] = x; } if (Object.keys(r).length) out.drain = r; }
+  // volley: { count, miss, ground: { radius, turns, condition } }: it strikes `count` times (a formula, dice rolled), each
+  // with `miss` % to miss; a miss leaves the ground where it fell a hazard (meteors: burning ground for a round)
+  const V = obj(d.volley);
+  if (V && f(V.count, 'volley.count')) {
+    const G = obj(V.ground);
+    out.volley = { count: f(V.count, 'volley.count'), miss: f(V.miss, 'volley.miss') || '0',
+      ...(G ? { ground: { radius: f(G.radius, 'volley.ground.radius') || '1', turns: f(G.turns, 'volley.ground.turns') || '1', condition: arr(G.condition).map(x => str(x)).filter(Boolean) } } : {}) };
+  }
+  // allyHeal: a formula: an area attack's own side caught in it (the user too) is healed that much instead of hit (consecrated ground)
+  if (f(d.allyHeal, 'allyHeal')) out.allyHeal = f(d.allyHeal, 'allyHeal');
+  // selfDestruct: a corpse state word: the user dies once it is used (an explosion), leaving that corpse ("mist": none)
+  if (str(d.selfDestruct)) out.selfDestruct = str(d.selfDestruct).toLowerCase();
+  // firstInPath: it travels from the user toward its target and hits the first one not on the user's side in the way
+  if (d.firstInPath === true) out.firstInPath = true;
   const F = obj(d.frag);
   if (F && parseDamageText(F.damage) && f(F.radius, 'frag.radius')) {
     out.frag = { damage: parseDamageText(F.damage), radius: f(F.radius, 'frag.radius'), skill: f(F.skill, 'frag.skill') || '10',
@@ -249,7 +368,14 @@ function attackFields(d, params, at, bad) {
   const deals = arr(d.deals).map(obj).filter(x => x && str(x.dice)).map(x => ({ dice: str(x.dice), type: str(x.type) }));
   if (deals.length) out.deals = deals;
   if (d.revive === true) out.revive = true;
+  // disarm: true (it just drops) or { stat, fallback, mod, immune }: the one hit rolls `stat` ("weapon" = the weapon in its
+  // hand; `fallback` without it) to keep hold, and an effect that makes it immune to the condition `immune` names
+  // (no-condition Disarmed: Iron Grip) never drops it
   if (d.disarm === true) out.disarm = true;
+  else if (obj(d.disarm)) {
+    const D = obj(d.disarm);
+    out.disarm = { stat: str(D.stat), fallback: str(D.fallback), mod: f(D.mod, 'disarm.mod') || '', immune: str(D.immune) };
+  }
   if (d.knockdown === true) out.knockdown = true;
   // the user moves this many yards away from its nearest enemy after using it (a blink, a teleport)
   if (f(d.blink, 'blink')) out.blink = f(d.blink, 'blink');
@@ -348,12 +474,15 @@ function subst(f, values, def) {
     const p = Object.keys(values).find(x => x.toLowerCase() === k.toLowerCase());
     if (p === undefined) return all;
     const v = values[p];
-    const n = Number.isFinite(Number(v)) && v !== '' ? Number(v) : (Number(def.defaults?.[p]) || 0);
-    return `(${n})`;
+    // dice ("1d6", "2d4+1": a meteor count) go in as dice, rolled when the formula is worked out
+    const dice = (x) => /^\s*\d*d\d+\s*([+-]\s*\d+)?\s*$/i.test(String(x ?? '')) ? String(x).replace(/\s+/g, '') : '';
+    if (dice(v)) return `(${dice(v)})`;
+    const n = Number.isFinite(Number(v)) && v !== '' ? Number(v) : dice(def.defaults?.[p]) ? null : (Number(def.defaults?.[p]) || 0);
+    return n === null ? `(${dice(def.defaults[p])})` : `(${n})`;
   });
 }
 /** Attack fields that hold names or words, not formulas: params are put in as the text written in the macro. */
-const TEXT_FIELDS = new Set(['state', 'corpse', 'costSkill', 'severSkill', 'track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal', 'temporaryEnd', 'dice', 'type']);
+const TEXT_FIELDS = new Set(['state', 'corpse', 'selfDestruct', 'costSkill', 'severSkill', 'track', 'condition', 'skill', 'use', 'defenses', 'match', 'center', 'hits', 'defended', 'dir', 'who', 'onFailure', 'when', 'against', 'resource', 'stat', 'cost', 'at', 'only', 'endCondition', 'endConditionOn', 'ends', 'immuneConditions', 'fixate', 'conditionOn', 'name', 'text', 'endFight', 'knockdown', 'target', 'behavior', 'fixedOn', 'heal', 'temporaryEnd', 'dice', 'type']);
 /** Formula fields with those same names, by their parent field ("frag.skill", "frag.hits" are formulas). */
 const FORMULA_IN = { frag: new Set(['skill', 'hits']), scale: new Set(['cost']), maintain: new Set(['cost']) };
 /** Every formula in an attack-fields object, params put in (as numbers); text fields get the params' text. */
@@ -384,7 +513,7 @@ function dealTypes(fields, table) {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ guards: false, live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
+const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noHold: false, holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -417,14 +546,18 @@ export function macroEffects(macros, table, vars = {}) {
       for (const [p, v] of Object.entries(values)) fv[p.toUpperCase()] = Number.isFinite(Number(v)) && v !== '' ? Number(v) : (Number(def.defaults[p]) || 0);
       const ev = (f, d) => { const v = evalFormula(f, fv); return v === null ? d : v; };
       const only = (def.only || []).map(k => fill(k, values).toLowerCase()).filter(Boolean);
+      const except = (def.except || []).map(k => fill(k, values).toLowerCase()).filter(Boolean);
+      const skills = (def.skills || []).map(k => fill(k, values).toLowerCase()).filter(Boolean);
+      const scope = { ...(except.length ? { except } : {}), ...(skills.length ? { skills } : {}) };
       if (def.actions) fx.actions += Math.floor(ev(def.actions, 0));
       if (def.actionsTimes) fx.actionsTimes *= Math.max(0, ev(def.actionsTimes, 1));
       if (def.actionCost) {
         const ac = fill(def.actionCost, values).toLowerCase();
-        if (ac) fx.actionCosts.push({ from: str(m?.from) || def.name, only, cost: ac, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { self: str(m.from) } : {}) });
+        if (ac) fx.actionCosts.push({ from: str(m?.from) || def.name, only, cost: ac, ...(def.actionCostPerTurn ? { perTurn: def.actionCostPerTurn } : {}), ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { self: str(m.from) } : {}) });
       }
       for (const t of def.immune) { const k = fill(t, values).toLowerCase(); if (k && !fx.immune.includes(k)) fx.immune.push(k); }
-      for (const x of def.damageTaken) { const k = fill(x.match, values).toLowerCase(); if (k) fx.damageTaken.push({ match: k, mult: Math.max(0, ev(x.mult, 1)), from: def.name }); }
+      // below 0: that damage heals it instead (necrotic blood)
+      for (const x of def.damageTaken) { const k = fill(x.match, values).toLowerCase(); if (k) fx.damageTaken.push({ match: k, mult: ev(x.mult, 1), from: def.name }); }
       const mods = {}, dice = [];
       for (const [k, f] of Object.entries(def.mods)) mods[k] = ev(f, 0);
       for (const dd of def.damageDice || []) { const n = Math.floor(ev(dd.count, 0)); if (n > 0) dice.push({ n, sides: dd.sides, from: def.name }); }
@@ -442,18 +575,42 @@ export function macroEffects(macros, table, vars = {}) {
         fx.triggers.push({ ...(once ? { once } : {}), ...x, src: str(m?.from) || def.name, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { row: str(m.from) } : {}) });
       }
       if (ROW_ONLY.includes(m?.row)) {
-        if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name, self: str(m.from) });
+        if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, ...scope, mods, damageDice: dice, from: def.name, self: str(m.from) });
         if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: dealTypes(substFields(def.attack, values, def), table), self: true });
         if (def.attack?.deals && !fx.dealEffects.includes(def.name)) fx.dealEffects.push(def.name);
-        fx.list.push({ name: def.name, args: g, from: str(m?.from), text: def.text ? fill(def.text, values) : '' });
+        fx.list.push({ name: def.name, args: g, from: str(m?.from), text: def.text ? fill(def.text, values) : '', ...(def.hidden || m?.hidden ? { hidden: true } : {}) });
         continue;
       }
       if (def.guards) fx.guards = true;
+      if (def.wall) fx.wall = true;
+      if (def.solid) fx.solid = true;
+      if (def.passesSolid) fx.passesSolid = true;
+      if (def.holdsLine) fx.holdsLine = true;
+      for (const k of def.readyFree || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.readyFree.includes(x)) fx.readyFree.push(x); }
+      for (const k of def.spareAllies || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.spareAllies.includes(x)) fx.spareAllies.push(x); }
+      for (const k of def.blocks || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.blocks.includes(x)) fx.blocks.push(x); }
+      for (const k of def.noReactions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.noReactions.includes(x)) fx.noReactions.push(x); }
+      if (def.noCrit) fx.noCrit = true;
+      if (def.noAmbush) fx.noAmbush = true;
+      if (def.noHeal) fx.noHeal = true;
+      if (def.noTempHp) fx.noTempHp = true;
+      if (def.overfill) fx.overfill = true;
+      if (def.gorge) fx.gorge = true;
+      if (def.noHold) fx.noHold = true;
+      if (def.holdFast?.stat) fx.holdFast = { stat: fill(def.holdFast.stat, values), mod: fill(def.holdFast.mod || '', values) };
+      if (def.lifeLocations) fx.lifeLocations = fill(def.lifeLocations, values).toLowerCase();
+      for (const k of def.missing || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.missing.includes(x)) { fx.missing.push(x); if (str(m?.from)) fx.missingFrom[x] = str(m.from); } }
+      for (const [k, f] of Object.entries(def.locationCopies || {})) fx.locationCopies[fill(k, values).toLowerCase()] = Math.max(0, Math.floor(ev(f, 0)));
+      for (const x of def.healTaken || []) { const k = fill(x.match, values).toLowerCase(); if (k) fx.healTaken.push({ match: k, mult: ev(x.mult, 1), from: def.name }); }
+      if (def.costResource) fx.costRules2.push({ only, ...scope, resource: fill(def.costResource, values), from: str(m?.from) || def.name });
+      if (def.backfire) fx.backfires.push({ only, ...scope, chance: Math.max(0, ev(def.backfire, 0)), from: str(m?.from) || def.name });
+      if (def.summonBonus && Object.keys(def.summonBonus).length) fx.summonBonus.push({ turns: Math.round(ev(def.summonBonus.turns || '0', 0)), hp: Math.round(ev(def.summonBonus.hp || '0', 0)), condition: (def.summonBonus.condition || []).map(x => fill(x, values)), only: (def.summonBonus.only || []).flatMap(x => fill(x, values).split(',')).map(x => x.trim().toLowerCase()).filter(Boolean), from: str(m?.from) || def.name });
       if (def.severMult) fx.severRules.push({ skill: fill(def.severSkill, values).toLowerCase(), types: def.severTypes.map(t => fill(t, values).toLowerCase()), mult: Math.max(0, ev(def.severMult, 1)), from: str(m?.from) || def.name });
+      if (def.attackCost) fx.costRules.push({ only, attacks: true, cost: subst(def.attackCost, values, def), from: str(m?.from) || def.name });
       if (def.abilityCost) fx.costRules.push({ only, skill: fill(def.costSkill, values).toLowerCase(), cost: subst(def.abilityCost, values, def), from: str(m?.from) || def.name });
       // mods that count only while its `while` formula is true: read live (macroParts)
-      if (def.while) { if (Object.keys(def.mods).length) fx.live.push({ while: subst(def.while, values, def), mods: Object.fromEntries(Object.entries(def.mods).map(([k, f]) => [k, subst(f, values, def)])), only, from: str(m?.from) || def.name }); }
-      else if (only.length) { if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, mods, damageDice: dice, from: def.name }); }
+      if (def.while) { if (Object.keys(def.mods).length) fx.live.push({ while: subst(def.while, values, def), mods: Object.fromEntries(Object.entries(def.mods).map(([k, f]) => [k, subst(f, values, def)])), only, ...scope, from: str(m?.from) || def.name }); }
+      else if (only.length || except.length || skills.length) { if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, ...scope, mods, damageDice: dice, from: def.name }); }
       else {
         for (const [k, v] of Object.entries(mods)) fx.mods[k] = (fx.mods[k] || 0) + v;
         fx.damageDice.push(...dice);
@@ -470,12 +627,13 @@ export function macroEffects(macros, table, vars = {}) {
       // fast reload: reloading its weapons costs this many actions less (primary → minor → free)
       if (def.reloadDown) fx.reloadDown += Math.max(0, Math.floor(ev(def.reloadDown, 0)));
       if (def.temporary) { const n = Math.floor(ev(def.temporary, 0)); if (n > 0 && (!fx.temporary || n < fx.temporary)) { fx.temporary = n; fx.temporaryEnd = fill(def.temporaryEnd, values).toLowerCase() === 'die' ? 'die' : 'vanish'; } }
-      for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
+      // with a `while` formula, the immunity holds only while it is true (read live: an old maw's deathless hide)
+      for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (!x) continue; if (def.while) fx.liveImmune.push({ while: subst(def.while, values, def), name: x, from: str(m?.from) || def.name }); else if (!fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
       for (const [k, f] of Object.entries(def.pools || {})) fx.pools[k] = (fx.pools[k] || 0) + Math.round(ev(f, 0));
       if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: dealTypes(substFields(def.attack, values, def), table) });
       if (def.attack?.deals && !fx.dealEffects.includes(def.name)) fx.dealEffects.push(def.name);
       const shown = def.text ? fill(def.text, values).replace(/\{\s*([A-Za-z_]+)\s*\}/g, (a, k) => (k.toUpperCase() in fv ? String(fv[k.toUpperCase()]) : a)) : '';
-      fx.list.push({ name: def.name, args: g, from: str(m?.from), text: shown });
+      fx.list.push({ name: def.name, args: g, from: str(m?.from), text: shown, ...(def.hidden || m?.hidden ? { hidden: true } : {}) });
     }
   }
   return fx;
@@ -495,7 +653,9 @@ export function attackKeywords(w) {
   // never its name or any notes text: only what it is by rule (damage type, delivery, ability kind and effect) and the
   // effects / {{macros}} written on it (w.keywords, see combatants.js)
   const types = [w.damage?.type, ...(w.damage?.extra || []).map(x => x.type)].map(t => str(t).toLowerCase()).filter(Boolean);
-  const parts = [...types, ...types.flatMap(t => w.typeWords?.[t] || []), w.ability, reach, w.offHand ? 'off-hand' : '', w.unarmed ? 'unarmed' : '', ...(Array.isArray(w.keywords) ? w.keywords : [])];
+  // the sheet skill it rolls, as one word: "skill-holy-magic", "skill-polearms" (a prayer for the next holy spell)
+  const sk = str(w.skillName).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const parts = [...types, ...types.flatMap(t => w.typeWords?.[t] || []), w.ability, reach, w.offHand ? 'off-hand' : '', w.unarmed ? 'unarmed' : '', sk ? `skill-${sk}` : '', ...(Array.isArray(w.keywords) ? w.keywords : [])];
   return ` ${parts.map(str).join(' ').toLowerCase().replace(/[^a-z0-9+-]+/g, ' ')} `;
 }
 
@@ -585,7 +745,27 @@ export function damageTakenMult(t, w) {
   return { mult: hits.reduce((m, x) => m * x.mult, 1), why: hits.map(x => `${x.from} ${x.match}`).join(', ') };
 }
 
-const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
+/**
+ * Is `t` immune to condition `name` (home-brew immuneConditions; a `while` one only while its formula holds now)?
+ * `vars`: its formula variables (formulaVars). nameMatches: the condition name matcher ("Bleeding*").
+ */
+export function immuneToCondition(t, name, vars, nameMatches) {
+  if (nameMatches(t?.homebrew?.immuneConditions, name)) return true;
+  return (t?.homebrew?.liveImmune || []).some(x => nameMatches([x.name], name) && (evalFormula(x.while, vars) || 0) !== 0);
+}
+
+/** Does no healing reach `t` (home-brew noHeal)? Logged once per heal by the caller. */
+export const healBlocked = (t) => t?.homebrew?.noHeal === true;
+
+/** Home-brew healTaken: what heals of these keywords do to `t` (× mult; below 0 the heal hurts instead). */
+export function healTakenMult(t, w) {
+  const list = Array.isArray(t?.homebrew?.healTaken) ? t.homebrew.healTaken : [];
+  const words = attackKeywords(w);
+  const hits = list.filter(x => x.match === '*' || has(words, x.match));
+  return { mult: hits.reduce((m, x) => m * x.mult, 1), why: hits.map(x => `${x.from} ${x.match}`).join(', ') };
+}
+
+const ALL_COVERS = ['attack', 'defense', 'skill', 'resist', 'reaction'];
 const modOf = (mods, stat) => (Number(mods?.[stat]) || 0) + (ALL_COVERS.includes(stat) ? Number(mods?.all) || 0 : 0);
 /** Does an `only` list match attack `w`? ([] = always; no attack = only unscoped ones count). */
 export const onlyMatches = (only, w) => !only?.length || (!!w && only.some(k => has(attackKeywords(w), k) || isNamed(k, w)));
@@ -603,7 +783,12 @@ export function isRow(name, w) {
 }
 const weaponKeyOf = (s) => str(s).toLowerCase().replace(/(attack|damage)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 /** Does a scoped macro entry count for attack `w`? (its `only`, and the row it is written on) */
-const scopeHits = (x, w) => !!w && onlyMatches(x.only, w) && (!x.self || isRow(x.self, w));
+const scopeHits = (x, w) => !!w && onlyMatches(x.only, w) && notExcepted(x, w) && (!x.self || isRow(x.self, w));
+/** A scoped entry's `except` (keywords it never counts for) and `skills` (the sheet skills it counts for) allow `w`. */
+export const notExcepted = (x, w) => (!x?.except?.length || !w || !x.except.some(k => has(attackKeywords(w), k)))
+  && (!x?.skills?.length || (!!w && x.skills.includes(str(w.skillName).toLowerCase())));
+/** Does effect entry `x` ({ only, except, skills }) count for attack / ability `w`? */
+export const scopeMatches = (x, w) => onlyMatches(x?.only, w) && notExcepted(x, w);
 
 /**
  * An always-on modifier from macros (`all` covers attack, defense, skill and resist), plus the scoped ones
@@ -621,6 +806,7 @@ export function macroParts(c, stat, w = null) {
   // effects whose mods count while a formula is true (a duelist with the off-hand empty)
   for (const x of c?.homebrew?.live || []) {
     if (x.only?.length && !onlyMatches(x.only, w)) continue;
+    if ((x.except?.length || x.skills?.length) && (!w || !notExcepted(x, w))) continue;
     const v = { ...formulaVars(c), HANDS_USED: handsUsed(c) };
     if (!(evalFormula(x.while, v) || 0)) continue;
     add(x.from, (x.mods[stat] ? Math.round(evalFormula(x.mods[stat], v) ?? 0) : 0) + (ALL_COVERS.includes(stat) && x.mods.all ? Math.round(evalFormula(x.mods.all, v) ?? 0) : 0));
@@ -628,7 +814,8 @@ export function macroParts(c, stat, w = null) {
   for (const x of c?.homebrew?.scoped || []) if (scopeHits(x, w)) add(x.from || 'effects', modOf(x.mods, stat));
   for (const x of w?.ammoScoped || []) if (scopeHits(x, w)) add(x.from || 'ammo', modOf(x.mods, stat)); // the loaded ammo's (ammo.js)
   for (const x of c?.situations || []) if (onlyMatches(x.only, w)) add(x.name || 'situation', modOf(x.mods, stat));
-  add(c?.fatigue?.bands?.length ? String(c.fatigue.bands.join(', ')) : 'fatigue', modOf(c?.fatigue?.mods, stat)); // low-FP effects (rules.fatigue)
+  // low-FP effects (rules.fatigue), except on what fatigue.exempt names (Core: spells)
+  if (!(w && c?.fatigue?.exempt?.length && onlyMatches(c.fatigue.exempt, w))) add(c?.fatigue?.bands?.length ? String(c.fatigue.bands.join(', ')) : 'fatigue', modOf(c?.fatigue?.mods, stat));
   return out;
 }
 
@@ -653,14 +840,29 @@ export const scopedDice = (c, w) => [...(c?.homebrew?.scoped || []), ...(w?.ammo
  * (quick draw: ready → minor).
  */
 export function actionCostFor(c, eff, w = null) {
-  if (!c || !eff?.effect) return '';
+  return actionCostRule(c, eff, w)?.cost || '';
+}
+
+/**
+ * The effect entry that sets what this action costs (the last that matches), or null. One with `perTurn` counts only
+ * while its uses this turn (c.costUses, by its source) are fewer.
+ */
+export function actionCostRule(c, eff, w = null) {
+  if (!c || !eff?.effect) return null;
   const use = ['attack', 'ability'].includes(eff.effect);
-  let hit = '';
+  let hit = null;
   for (const x of c?.homebrew?.actionCosts || []) {
-    if (!use) { if (x.only?.includes(eff.effect)) hit = x.cost; continue; }
-    if (w ? (onlyMatches(x.only, w) && (!x.self || isRow(x.self, w))) : !x.only?.length) hit = x.cost;
+    if (x.perTurn && (Number(c.costUses?.[x.from]) || 0) >= x.perTurn) continue;
+    if (!use) { if (x.only?.includes(eff.effect)) hit = x; continue; }
+    if (w ? (onlyMatches(x.only, w) && (!x.self || isRow(x.self, w))) : !x.only?.length) hit = x;
   }
   return hit;
+}
+
+/** An action paid at an effect's per-turn cost: one of its uses this turn (back with n -1: the step was skipped). */
+export function countCostUse(c, rule, n = 1) {
+  if (!c || !rule?.perTurn) return;
+  c.costUses = { ...(c.costUses || {}), [rule.from]: Math.max(0, (Number(c.costUses?.[rule.from]) || 0) + n) };
 }
 
 /** How many hands `c` has full right now (a two-handed item fills both): {HANDS_USED}. */
@@ -683,7 +885,8 @@ export function attackFieldsFor(fx, w, sameName) {
 
 /** Short text of a combatant's macros for the LLM / log, e.g. "haste (actions ×2), immunity cold". */
 export function macroSummary(c) {
-  return (c?.homebrew?.list || []).map(x => `${x.name}${x.args.length ? ` ${x.args.join(' ')}` : ''}${x.text ? ` (${x.text})` : ''}`).join(', ');
+  // a hidden effect (The Ritual, Divinity) is never told
+  return (c?.homebrew?.list || []).filter(x => !x.hidden).map(x => `${x.name}${x.args.length ? ` ${x.args.join(' ')}` : ''}${x.text ? ` (${x.text})` : ''}`).join(', ');
 }
 
 export { formulaVars };

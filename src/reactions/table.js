@@ -55,6 +55,9 @@ export function actionChoices(rules, pack) {
         ...defs.map(d => ({ value: d, label: `defend: ${d}`, defense: true })),
         { value: 'none', label: "don't defend", defense: true },
         ...allActionIds(rules || {}).map(id => ({ value: id, label: actionLabel(rules || {}, id) })),
+        // answers to if_asked_consent (an ability that needs its target's consent)
+        { value: 'agree', label: 'agree', consent: true },
+        { value: 'refuse', label: 'refuse', consent: true },
     ];
 }
 
@@ -77,11 +80,13 @@ Use only the triggers, defenses, actions and names listed. A defense only fits "
  */
 export function generatePrompt(chars, choices) {
     const defs = choices.filter(c => c.defense).map(c => c.value);
-    const acts = choices.filter(c => !c.defense).map(c => c.value);
+    const acts = choices.filter(c => !c.defense && !c.consent).map(c => c.value);
+    const yesNo = choices.filter(c => c.consent).map(c => c.value);
     const L = [
         `Triggers: ${TRIGGERS.map(t => t.id).join(', ')}`,
         `Defenses (only with if_attacked): ${defs.join(', ') || 'none'}`,
         `Actions: ${acts.join(', ')}`,
+        ...(yesNo.length ? [`Answers (only with if_asked_consent: someone asks it to agree to a sacrifice, such as giving up a limb; most characters refuse): ${yesNo.join(', ')}`] : []),
         '',
         'Characters:',
     ];

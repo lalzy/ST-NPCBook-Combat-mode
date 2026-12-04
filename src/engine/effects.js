@@ -19,16 +19,17 @@ import { signed } from '../core/text.js';
 import { rollDice, sum } from './dice.js';
 import { check, describeRoll, packOf, roleOf, statNames, statMod, rollVars } from './system.js';
 import { log } from './state.js';
-import { macroParts, attackKeywords } from './homebrew.js';
+import { macroParts, attackKeywords, onlyMatches, notExcepted, healBlocked, immuneToCondition } from './homebrew.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { postureMod } from './posture.js';
 import { runTriggers } from './triggers.js';
+import { syncRaceForm } from './transform.js';
 
-export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'dr', 'move', 'dice', 'dice_attack', 'dice_defense', 'dice_resist', 'dice_skill', 'attacked', 'dice_attacked', 'all'];
+export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'reaction', 'dr', 'move', 'dice', 'dice_attack', 'dice_defense', 'dice_resist', 'dice_skill', 'attacked', 'dice_attacked', 'all'];
 /** The kinds of roll a dice_<kind> modifier can name (plain `dice` counts for every roll). */
 export const DICE_KINDS = ['attack', 'defense', 'resist', 'skill'];
 /** Stats that 'all' covers (DR and Move are only changed when named). */
-const ALL_COVERS = ['attack', 'defense', 'skill', 'resist'];
+const ALL_COVERS = ['attack', 'defense', 'skill', 'resist', 'reaction'];
 export const STUN_DEFENSE = -2;
 
 /** What a hit does: 'damage' (a weapon, or an ability with damage: its sheet damage or damage effects), else 'none' (its effects do the rest). */
@@ -61,7 +62,12 @@ export function condParts(c, stat, w = null) {
     const stuns = [];
     for (const x of conditions(c)) {
         if (x.kind === 'stun') { if (stat === 'defense') stuns.push(Number.isFinite(Number(x.defMod)) ? Number(x.defMod) : STUN_DEFENSE); continue; }
-        if (x.kind === 'haste' || x.kind === 'dot' || x.kind === 'nodefense' || x.kind === 'bleedroll' || x.kind === 'state') { if (x.kind === 'state' && x.mods) add(x.name, stateMod(x, stat)); continue; }
+        if (x.kind === 'haste' || x.kind === 'dot' || x.kind === 'nodefense' || x.kind === 'bleedroll' || x.kind === 'state') {
+            // a condition whose mods count only for some attacks / abilities (only / except)
+            if (x.kind === 'state' && (x.only?.length || x.except?.length) && !(w && onlyMatches(x.only, w) && notExcepted(x, w))) continue;
+            if (x.kind === 'state' && x.mods) add(x.name, stateMod(x, stat));
+            continue;
+        }
         if (statsOf(x).includes(stat) || (x.stat === 'all' && ALL_COVERS.includes(stat))) add(String(x.name || x.kind || 'condition').replace(/ \(.*\)$/, ''), x.mod);
     }
     if (stuns.length) add('stunned', Math.min(...stuns));
@@ -146,6 +152,7 @@ function liveText(c, x) {
  */
 export function noteLiveConditions(st, silent = false) {
     endFixations(st);
+    syncTurncoats(st);
     for (const c of st?.combatants || []) {
         if (!Array.isArray(c.autoConditions) || !c.autoConditions.length) continue;
         const live = liveConditions(c);
@@ -168,6 +175,7 @@ export function endFixations(st) {
         })());
         if (!gone.length) continue;
         c.conditions = conditions(c).filter(x => !gone.includes(x));
+        syncFormAttacks(c);
         for (const x of gone) log(st, `${c.id} is no longer ${x.name} (${x.target} is ${(st.combatants.find(o => o.id === x.target)?.status) || 'gone'})`);
     }
 }
@@ -192,14 +200,40 @@ const liveFlag = (c, flag) => liveConditions(c).some(x => x[flag]);
 export const conditionDef = (st, name) => (st?.rules?.conditions || []).find(x => x.name.toLowerCase() === String(name || '').trim().toLowerCase()) || null;
 
 /**
+ * Does `t` fail to see `a` (the one attacking it)? A condition of `a` with `unseen` (rules conditions[].unseen) hides
+ * it: `t` sees it through one of `t`'s own conditions or effects that its seenWith names, else by making its spot roll
+ * (logged). The name of the first condition `t` doesn't see through, or '' when it sees `a`.
+ */
+export function unseenBy(st, a, t) {
+    if (!a || !t || a === t) return '';
+    const has = (names) => conditions(t).some(c => names.includes(String(c.name).toLowerCase())) || (t.homebrew?.list || []).some(e => names.includes(String(e.name).toLowerCase()));
+    for (const x of conditions(a)) {
+        const U = conditionDef(st, x.name)?.unseen;
+        if (!U) continue;
+        if (U.seenWith.length && has(U.seenWith)) continue;
+        if (U.spot) {
+            const R = rollOf(U.spot, { ...formulaVars(t), ...pairVars(t, a) });
+            const over = packOf(st).test !== 'under';
+            const dc = R.dc === null ? null : Number(R.dc);
+            const parts = [{ label: attrName(t, R.stat, packOf(st)), n: attrRoll(st, t, R.stat) }, { label: 'mod', n: R.mod }, ...condParts(t, 'skill', { skillName: R.stat }), { label: 'DC', n: dc !== null && !over ? dc : 0 }].filter(p => p.n);
+            const r = check(st, parts.reduce((n, p) => n + p.n, 0), { ...(dc !== null && over ? { dc, vs: 'DC' } : {}), extra: diceMod(t, 'skill'), parts });
+            log(st, `${t.id} looks for ${a.id} (${x.name}): ${attrName(t, R.stat, packOf(st))} ${describeRoll(r)} → ${r.success ? 'spots it' : "doesn't see it"}`);
+            if (r.success) continue;
+        }
+        return x.name;
+    }
+    return '';
+}
+
+/**
  * Put rules condition `name` on `t` (by `by`, from attack / ability `w`; `margin`: how much it won by). Its mods and recover
  * DC are worked out now: {X} = t's values, {T_X} = the one who put it on, {MARGIN}. Returns the condition or null.
  */
-export function putCondition(st, by, t, name, { margin = 0, injury = 0, source = '', target = null } = {}) {
+export function putCondition(st, by, t, name, { margin = 0, injury = 0, source = '', target = null, skill = 0, w = null } = {}) {
     const def = conditionDef(st, name);
     if (!def) { log(st, `no condition "${name}" in the rules · nothing happens`); return null; }
     // effects with immuneConditions (an undead's "can't bleed"): it never gets it
-    if (nameMatches(t?.homebrew?.immuneConditions, def.name)) { log(st, `${t.id} is immune to ${def.name}`); return null; }
+    if (immuneToCondition(t, def.name, formulaVars(t), nameMatches)) { log(st, `${t.id} is immune to ${def.name}`); return null; }
     // fixed on a target already (berserk on the first one that bled): it stays on that one
     // fixed on the one who put it on (taunted by, charmed by, afraid of)
     if (def.fixed && !target && def.fixedOn === 'source' && by && by !== t) target = by;
@@ -210,13 +244,15 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     // conditions[].resist: a roll as it is put on; made, and it isn't put on (whatever else the hit did still happens)
     if (def.resist) {
         const R = rollOf(def.resist, vars);
-        const r = conditionRoll(st, t, R);
+        const r = conditionRoll(st, t, R, w);
         log(st, `${t.id} resists ${def.name}: ${attrName(t, R.stat, packOf(st))}${R.mod ? ` ${signed(R.mod)}` : ''} ${describeRoll(r)} → ${r.success ? `not ${def.name}` : `fails, ${def.name}`}`);
         if (r.success) return null;
     }
     const mods = {};
     for (const [k, f] of Object.entries(def.mods || {})) { const v = perTurnValue(f, vars).n; if (v) mods[k] = v; } // dice are rolled now ("1d6" armor)
     const recover = def.recover ? rollOf(def.recover, vars) : null;
+    // put on again by the same one while it still has it (a pin renewed): the turns held so far are kept
+    const prev = conditions(t).find(y => y.name === def.name && by && y.putBy === by.id);
     const x = addCondition(st, t, {
         name: def.name, kind: 'state', state: def.name.toLowerCase(), stat: '', mod: 0, mods,
         noActions: def.noActions || undefined, noDefense: def.noDefense || undefined, stuck: def.stuck || undefined,
@@ -225,18 +261,40 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
         perTurn: def.perTurn || undefined, by: def.perTurn && by ? by.id : undefined,
     });
     if (def.turns === 0 && recover) x.untilRecovered = true;
+    // who put it on (an endCondition of theirs can end it: One pin at a time)
+    if (by && by !== t) { x.putBy = by.id; if (prev?.held) x.held = prev.held; }
     if (def.form) x.form = structuredClone(def.form);
     if (def.endOnDamage) x.endOnDamage = true;
     if (def.until) x.until = def.until;
     if (def.fixed) { x.fixed = true; if (def.behavior && def.behavior !== 'attack') x.behavior = def.behavior; }
     if (def.confused) x.confused = true;
-    if (def.absorb) { const n = Math.max(0, Math.round(perTurnValue(def.absorb, vars).n)); if (n) x.absorb = n; }
+    // mods only for some attacks / abilities, and a number of uses (conditions[].only / except / uses)
+    if (def.only?.length) x.only = [...def.only];
+    if (def.except?.length) x.except = [...def.except];
+    if (def.uses > 0) x.usesLeft = def.uses;
+    if (def.countOnly?.length) x.countOnly = [...def.countOnly];
+    if (def.noReactions?.length) x.noReactions = [...def.noReactions];
+    if (def.breakFree) x.breakFree = structuredClone(def.breakFree);
+    // fights for the one who put it on while it lasts (syncTurncoats)
+    if (def.turncoat && by && by !== t) { x.turncoat = true; x.from = by.id; syncTurncoats(st); }
+    // temporary health does nothing for one with noTempHp (home-brew): the condition holds no absorb
+    if (def.absorb && !t.homebrew?.noTempHp) { const n = Math.max(0, Math.round(perTurnValue(def.absorb, vars).n)); if (n) x.absorb = n; }
     if (def.blocksHits) { const n = Math.max(0, Math.round(perTurnValue(def.blocksHits, vars).n)); if (n) x.blocksHits = n; }
     if (def.blocksReactions) { const n = Math.max(0, Math.round(perTurnValue(def.blocksReactions, vars).n)); if (n) x.blocksReactions = n; }
     if (target) x.target = target.id || target;
     if (def.on?.length) x.on = structuredClone(def.on); // its triggers, while it lasts
     // a weapon coating: on the weapon in its primary hand now (else on whatever weapon it uses), hits left
     if (def.weapon) { x.weapon = { ...structuredClone(def.weapon), item: String(t.inHand?.primary || t.held?.[0] || '') }; if (def.weapon.hits) x.hitsLeft = def.weapon.hits; }
+    // natural attacks (a bear's claws): its attacks while it lasts, rolled at the skill its formula gives ({SKILL}: the
+    // level of the ability that put it on)
+    if (def.attacks?.length) { x.attacks = def.attacks.map(A => naturalAttack(st, t, A, { ...formulaVars(t), ...vars, SKILL: Number(skill) || 0 }, def.name)); syncFormAttacks(t); }
+    // a transformation (conditions[].race): it is that race while this lasts (transform.js)
+    if (def.irreversible) x.irreversible = true;
+    if (def.keepOwn) x.keepOwn = true;
+    if (def.refresh) x.refresh = true;
+    if (def.onExpire) { x.onExpire = { ...def.onExpire, level: Number(skill) || 0 }; if (by) x.putBy = by.id; }
+    if (def.instant) x.instant = true;
+    if (def.race) { x.race = def.race; syncRaceForm(st, t); if (!conditions(t).includes(x)) return null; }
     // kept up by the one who put it on: one at a time (an older one it keeps up ends)
     if (def.concentration && by) {
         for (const o of st.combatants) for (const y of conditions(o).filter(z => z !== x && z.keptBy === by.id)) { o.conditions = conditions(o).filter(z => z !== y); log(st, `${o.id} is no longer ${y.name} (${by.id} keeps up ${def.name} now)`); }
@@ -256,10 +314,10 @@ const rollOf = (R, vars) => ({ stat: R.stat, mod: Math.round(evalFormula(R.mod, 
  * A condition roll (conditions[].recover / resist) by `c`: its stat + mod + resist modifiers, against the DC when
  * there is one (roll-under systems: the DC is a modifier). Resist dice count.
  */
-function conditionRoll(st, c, R) {
+function conditionRoll(st, c, R, w = null) {
     const over = packOf(st).test !== 'under';
     const dc = R.dc === null || R.dc === undefined || R.dc === '' ? null : Number(R.dc);
-    const parts = [{ label: attrName(c, R.stat, packOf(st)), n: attrRoll(st, c, R.stat) }, { label: 'mod', n: Number(R.mod) || 0 }, ...condParts(c, 'resist'), { label: 'DC', n: dc !== null && !over ? dc : 0 }].filter(x => x.n);
+    const parts = [{ label: attrName(c, R.stat, packOf(st)), n: attrRoll(st, c, R.stat) }, { label: 'mod', n: Number(R.mod) || 0 }, ...condParts(c, 'resist', w), { label: 'DC', n: dc !== null && !over ? dc : 0 }].filter(x => x.n);
     const value = parts.reduce((n, x) => n + x.n, 0);
     return check(st, value, { ...(dc !== null && over ? { dc, vs: 'DC' } : {}), extra: diceMod(c, 'resist'), parts });
 }
@@ -291,6 +349,7 @@ function applyPerTurn(st, c, x, onHp) {
         const how = rolls.length ? ` (${rolls.join(' + ')})` : '';
         const key = k.toLowerCase();
         if (key === 'hp') {
+            if (n > 0 && healBlocked(c)) continue; // no healing reaches it (regeneration does nothing)
             const before = c.hp;
             c.hp = n > 0 ? Math.max(c.hp, Math.min(c.maxHp > 0 ? c.maxHp : c.hp + n, c.hp + n)) : c.hp + n;
             if (c.hp === before) continue;
@@ -388,8 +447,10 @@ export function endConditions(st, t, patterns, { max = 0, keep = null, why = '' 
     if (max > 0) gone = gone.slice(-max);
     if (!gone.length) return [];
     t.conditions = conditions(t).filter(x => !gone.includes(x));
+    syncFormAttacks(t);
     const names = [...new Set(gone.map(x => x.name))];
     log(st, `${t.id} is no longer ${names.join(', ')}${why ? ` (${why})` : ''}`);
+    syncRaceForm(st, t); // a transformation that ended: back in its own body
     return gone;
 }
 
@@ -461,6 +522,8 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             if (x.stopped) return false;
             if (!ticks(x)) return true;
             if (x.fresh) { x.fresh = false; return true; }
+            // a hold someone put on it (putBy): how many of its turns it has ended still in it ({HOLDING_<name>} of the holder)
+            if (x.putBy) x.held = (Number(x.held) || 0) + 1;
             if (x.permanent || x.kind === 'bleedroll' || (x.kind === 'state' && x.holder)) return true;
             // a rules condition shaken off by a roll (conditions[].recover), against its DC when it has one
             if (x.kind === 'state' && x.recover?.stat) {
@@ -482,14 +545,63 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             // kept up by paying its maintenance (ability maintain): the caster pays again and it lasts another round
             if (x.maintain && maintainPays?.(c, x)) return true;
             log(st, `${c.id}: ${x.kind === 'stun' ? 'no longer stunned' : `${x.name} wears off`}`);
+            // what happens when it runs out (conditions[].onExpire): done by the turn's end (turns.js expire)
+            if (x.onExpire) st.expired = [...(st.expired || []), { id: c.id, name: x.name, by: x.putBy || '', ...x.onExpire }];
             return false;
         });
     }
     dropOrphans(st);
 }
 
+/** One natural attack of a condition (conditions[].attacks), as an attack option of `t`. */
+function naturalAttack(st, t, A, vars, from) {
+    const m = /^(\d+)(?:d(\d+))?([+-]\d+)?$/i.exec(A.damage) || [];
+    const dice = m[2] !== undefined;
+    const typeWords = (t.weapons || []).find(w => w.typeWords)?.typeWords;
+    return {
+        name: A.name, skill: Math.round(evalFormula(A.skill, vars) ?? 0), ranged: false, reach: A.reach, range: null,
+        damage: { n: dice ? Number(m[1]) : 0, sides: dice ? Number(m[2]) : 6, add: (dice ? 0 : Number(m[1]) || 0) + (Number(m[3]) || 0), type: A.type, mult: 1 },
+        tags: '', defendWith: [], natural: true, fromCondition: from, ...(typeWords ? { typeWords } : {}), ...(A.hands ? { hands: A.hands } : {}),
+        ...(A.conditions?.length ? { hb: { condition: [...A.conditions] } } : {}),
+    };
+}
+
+/** `c`'s attacks follow its conditions: the natural attacks of the ones it has now (conditions[].attacks), no others. */
+export function syncFormAttacks(c) {
+    if (!c || !Array.isArray(c.weapons)) return;
+    const want = conditions(c).flatMap(x => x.attacks || []);
+    const has = c.weapons.filter(w => w.fromCondition);
+    if (!want.length && !has.length) return;
+    c.weapons = [...c.weapons.filter(w => !w.fromCondition), ...want.map(w => ({ ...w }))];
+    holdFormAttacks(c, has, want);
+}
+
+/**
+ * A natural attack held in the hands (conditions[].attacks[].hands: a whip of lightning): while it lasts it is what
+ * the hands hold (both for 2) and its attack is the one used; once it is gone the hands are empty again.
+ */
+function holdFormAttacks(c, had, now) {
+    const key = (n) => String(n || '').trim().toLowerCase();
+    const nowNames = new Set(now.filter(w => w.hands).map(w => key(w.name)));
+    c.itemHands ||= {};
+    for (const w of had.filter(w => w.hands && !nowNames.has(key(w.name)))) {
+        delete c.itemHands[key(w.name)];
+        if (c.inHand) { for (const h of ['primary', 'off']) if (key(c.inHand[h]) === key(w.name)) c.inHand[h] = ''; }
+        if (Array.isArray(c.held)) c.held = c.held.filter(n => key(n) !== key(w.name));
+        if (key(c.lastWeapon) === key(w.name)) c.lastWeapon = '';
+    }
+    for (const w of now.filter(w => w.hands && !had.some(h => key(h.name) === key(w.name)))) {
+        c.itemHands[key(w.name)] = w.hands;
+        if (c.inHand) c.inHand = w.hands === 2 ? { primary: w.name, off: '' } : { primary: w.name, off: c.inHand.off || '' };
+        c.lastWeapon = w.name;
+    }
+    if (c.inHand) c.held = [c.inHand.primary, c.inHand.off].filter(Boolean);
+    else if (Array.isArray(c.held)) for (const w of now.filter(w => w.hands)) if (!c.held.some(n => key(n) === key(w.name))) c.held = [w.name, ...c.held];
+}
+
 /** What an ability did along with a concentration condition (keptWith) ends when that condition is gone. */
 export function dropOrphans(st) {
+    for (const c of st.combatants || []) { syncFormAttacks(c); syncRaceForm(st, c); }
     for (const c of st.combatants || []) {
         const list = conditions(c);
         const gone = list.filter(x => x.keptWith && !list.some(y => y !== x && y.name === x.keptWith && y.keptBy === x.keptBy));
@@ -552,7 +664,8 @@ function isSkillKey(c, key) {
  * Returns true when the target resists (succeeds by at least the caster's margin).
  */
 export function resists(st, caster, t, w, margin) {
-    if (!w.resist || t.id === caster.id || t.side === caster.side) return false;
+    // its own side doesn't resist (it lets it in), unless it is unsparing (attack field: it spares nobody)
+    if (!w.resist || t.id === caster.id || (t.side === caster.side && !w.hb?.unsparing)) return false;
     const rp = [{ label: attrName(t, w.resist, packOf(st)), n: attrRoll(st, t, w.resist) }, ...condParts(t, 'resist')].filter(x => x.n);
     const r = check(st, rp.reduce((n, x) => n + x.n, 0), { extra: diceMod(t, 'resist', w), parts: rp });
     const won = r.success && r.margin >= margin;
@@ -568,7 +681,8 @@ export function resists(st, caster, t, w, margin) {
  */
 export function applyEffect(st, a, t, w) {
     if (fxOf(w) !== 'none') return false;
-    if (w.hb && Object.keys(w.hb).length) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
+    // attack fields, or its user's own triggers on this step (a summon: resolve.js st.trigFx), did it
+    if ((w.hb && Object.keys(w.hb).length) || st.trigFx === `${a.id}|${w.name}`) log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''}`);
     else log(st, `${a.id} ${w.name} → ${t.id} works${w.effect ? `: ${w.effect}` : ''} · no automatic effect, the narration (or you) decides what happens`);
     return true;
 }
@@ -579,7 +693,7 @@ const base = (name) => String(name).toLowerCase().replace(/\b(attack|damage|swin
 
 /** Take the target's best inventory weapon away (and the parry that goes with it). */
 export function disarm(t) {
-    const pool = t.weapons.filter(w => !w.ability);
+    const pool = t.weapons.filter(w => !w.ability && !w.natural);
     if (!pool.length) return null;
     const w = pool.reduce((b, x) => (!b || x.skill > b.skill ? x : b), null);
     const key = base(w.name).split(/\s+/).filter(x => x.length > 2);
@@ -608,8 +722,9 @@ export function rearm(c, name) {
  */
 export function onDamaged(st, t, injury) {
     if (!(injury > 0) || !t) return;
+    syncRaceForm(st, t); // a form beaten down ends
     const gone = conditions(t).filter(x => x.endOnDamage);
-    if (gone.length) { t.conditions = conditions(t).filter(x => !gone.includes(x)); log(st, `${t.id} is no longer ${gone.map(x => x.name).join(', ')} (hurt)`); }
+    if (gone.length) { t.conditions = conditions(t).filter(x => !gone.includes(x)); syncFormAttacks(t); log(st, `${t.id} is no longer ${gone.map(x => x.name).join(', ')} (hurt)`); }
     const C = st.rules?.concentration;
     const kept = st.combatants.flatMap(o => conditions(o).filter(x => x.keptBy === t.id).map(x => [o, x]));
     if (!C || !kept.length) return;
@@ -618,5 +733,26 @@ export function onDamaged(st, t, injury) {
     const r = conditionRoll(st, t, R);
     log(st, `${t.id} keeps up ${[...new Set(kept.map(([, x]) => x.name))].join(', ')}? ${attrName(t, R.stat, packOf(st))}${R.mod ? ` ${signed(R.mod)}` : ''} ${describeRoll(r)}`);
     if (r.success) return;
-    for (const [o, x] of kept) { o.conditions = conditions(o).filter(z => z !== x); log(st, `${o.id} is no longer ${x.name}`); }
+    for (const [o, x] of kept) { o.conditions = conditions(o).filter(z => z !== x); syncFormAttacks(o); log(st, `${o.id} is no longer ${x.name}`); }
+}
+
+
+/**
+ * Turncoats (conditions[].turncoat: a tamed beast): one with such a condition fights on the side of whoever put it on,
+ * with that one's controller; when the condition is gone it goes back to its own side.
+ */
+export function syncTurncoats(st) {
+    for (const c of st.combatants) {
+        const x = conditions(c).find(y => y.turncoat && y.from);
+        const by = x ? st.combatants.find(o => o.id === x.from) : null;
+        if (by && by.side !== c.side) {
+            if (!c.homeSide) c.homeSide = { side: c.side, controller: c.controller };
+            c.side = by.side; c.controller = by.controller;
+            log(st, `${c.id} now fights for ${by.id} (${x.name})`);
+        } else if (!x && c.homeSide) {
+            c.side = c.homeSide.side; c.controller = c.homeSide.controller;
+            delete c.homeSide;
+            log(st, `${c.id} goes back to its own side`);
+        }
+    }
 }

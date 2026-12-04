@@ -10,16 +10,19 @@
 // The extension keeps its own data; it hands in what the window needs (o):
 //   title       'Effects library'          one, many   'effect', 'effects'
 //   intro       HTML under the heading     icon        Font Awesome icon of the launcher button
-//   list()      [{ name, meta, aliases, text }] the entries, sorted
+//   list()      [{ name, meta, aliases, text, color?, section? }] the entries, sorted (color: an outline, #rrggbb;
+//               section: entries with one are shown in collapsible sections, closed until opened or searched, in the
+//               order they first come in the list)
 //   edit(name)  opens the extension's editor for one entry (null: a new one); resolves when it closes
 //   remove(name), exportAll() → { obj, file }, exportOne(name) → { obj, file }
 //   import(json, mode)  mode 'merge' | 'keep' | 'replace' → { added, replaced, kept, bad: [] }
 //   hasDefaults()  the template in use brings default entries;  restore()  the library becomes those defaults
 //   templateName() the rules template in use (for the warning)
+//   canCreate() optional: false hides New (nothing new can be made now); left out, New is always shown
 //   event       document event fired when the library changes (live redraw, count)
 //   shield(dlg) optional: keep a pop-up's clicks to itself;  toast  the toastr title
 
-export const LW_VERSION = 1;
+export const LW_VERSION = 3;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const ctx = () => SillyTavern.getContext();
@@ -28,6 +31,8 @@ const CSS = `
 .lbw-launch{display:flex;flex-direction:column;gap:4px}
 .lbw-launch .lbw-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .lbw-muted{opacity:.7}
+.lbw-sec{border:1px solid var(--SmartThemeBorderColor,#555);border-radius:6px;padding:2px 6px;margin-bottom:4px}
+.lbw-sec>summary{cursor:pointer;padding:4px 0}
 .lbw-small{font-size:.85em}
 .lbw-lib{text-align:left}
 .lbw-lib .lbw-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
@@ -117,7 +122,7 @@ export function mountLibraryLauncher(host, o) {
 }
 
 const rowHtml = (s) => `
-      <div class="lbw-item" data-name="${esc(s.name)}">
+      <div class="lbw-item" data-name="${esc(s.name)}"${/^#[0-9a-f]{6}$/i.test(String(s.color || '')) ? ` style="border-color:${s.color};box-shadow:0 0 4px ${s.color}"` : ''}>
         <div class="lbw-main">
           <b>${esc(s.name)}</b>${s.meta ? ` <span class="lbw-muted">${esc(s.meta)}</span>` : ''}
           ${s.aliases?.length ? `<span class="lbw-muted lbw-small"> · also ${esc(s.aliases.join(', '))}</span>` : ''}
@@ -154,13 +159,27 @@ export async function openLibraryWindow(o) {
     const showing = popup.show();
     const dlg = popup.dlg;
     const q = () => String(dlg.querySelector('.lbw-search').value || '').trim().toLowerCase();
+    // sections (entries with a section): closed until opened, open while searching; a redraw keeps them as they were
+    const openSecs = new Set();
+    dlg.addEventListener('toggle', (e) => {
+        if (!e.target?.classList?.contains('lbw-sec')) return;
+        if (e.target.open) openSecs.add(e.target.dataset.sec); else openSecs.delete(e.target.dataset.sec);
+    }, true);
+    const rowsHtml = (list, searching) => {
+        const row = (s) => rowHtml({ ...s, one: o.one });
+        if (!list.some(s => s.section)) return list.map(row).join('');
+        const names = [...new Set(list.map(s => s.section || 'Other'))];
+        return names.map(n => { const rows = list.filter(s => (s.section || 'Other') === n); return `
+          <details class="lbw-sec" data-sec="${esc(n)}"${searching || openSecs.has(n) ? ' open' : ''}><summary><b>${esc(n)}</b> <span class="lbw-muted">${rows.length}</span></summary>${rows.map(row).join('')}</details>`; }).join('');
+    };
     const render = () => {
         const words = q().split(/\s+/).filter(Boolean);
         const all = o.list();
         const list = all.filter(s => { const hay = `${s.name} ${(s.aliases || []).join(' ')} ${s.meta || ''} ${s.text || ''}`.toLowerCase(); return words.every(w => hay.includes(w)); });
-        dlg.querySelector('.lbw-list').innerHTML = list.map(s => rowHtml({ ...s, one: o.one })).join('')
-            || `<div class="lbw-muted">${all.length ? `No ${esc(o.one)} matches.` : 'The library is empty. Click New, or import a file.'}</div>`;
+        dlg.querySelector('.lbw-list').innerHTML = rowsHtml(list, words.length > 0)
+            || `<div class="lbw-muted">${all.length ? `No ${esc(o.one)} matches.` : o.canCreate?.() === false ? 'The library is empty. Import a file.' : 'The library is empty. Click New, or import a file.'}</div>`;
         dlg.querySelector('.lbw-restore').style.display = o.hasDefaults() ? '' : 'none';
+        dlg.querySelector('.lbw-new').style.display = o.canCreate?.() === false ? 'none' : '';
     };
     const nameOf = (el) => el.closest('.lbw-item')?.dataset.name || '';
     const has = (name) => o.list().some(s => s.name === name);
@@ -168,7 +187,7 @@ export async function openLibraryWindow(o) {
     dlg.addEventListener('click', async (e) => {
         const t = e.target.closest('.menu_button');
         if (!t || !dlg.contains(t)) return;
-        if (t.classList.contains('lbw-new')) { await o.edit(null); render(); }
+        if (t.classList.contains('lbw-new')) { if (o.canCreate?.() !== false) { await o.edit(null); render(); } }
         else if (t.classList.contains('lbw-edit')) { const n = nameOf(t); if (has(n)) { await o.edit(n); render(); } }
         else if (t.classList.contains('lbw-del')) {
             const n = nameOf(t);

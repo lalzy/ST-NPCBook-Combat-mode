@@ -61,7 +61,7 @@ export function postureMod(c, stat, w = null) {
     const read = (mods) => {
         let m = 0;
         for (const [k, f] of Object.entries(mods || {})) {
-            const hit = k === stat || (k === 'all' && ['attack', 'defense', 'skill', 'resist'].includes(stat));
+            const hit = k === stat || (k === 'all' && ['attack', 'defense', 'skill', 'resist', 'reaction'].includes(stat));
             if (hit) m += Math.round(evalFormula(f, v) ?? 0);
         }
         return m;

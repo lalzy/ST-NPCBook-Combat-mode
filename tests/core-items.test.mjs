@@ -31,7 +31,7 @@ const shooter = (name, weapon, cost, more = []) => {
 };
 
 function duel(a, b, dist = 1) {
-    const rules = normalizeRules({ ...CORE_RULES, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
+    const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
     const pack = normalizePack(CORE_D100);
     const entries = assignIds([
         { name: a.name, ch: a, side: 'player', controller: 'user', pos: 0 },

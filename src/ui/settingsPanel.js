@@ -1,5 +1,5 @@
-import { effectsScopeChanged } from '../effects/library.js';
-import { mountRulesTemplates } from './rulesTemplates.js';
+import { effectsScopeChanged, restoreCoreEffects, hasDefaultEffects } from '../effects/library.js';
+import { mountRulesTemplates, librariesSection } from './rulesTemplates.js';
 import { BUILT_INS } from '../core/builtins.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeRules, fillRules } from '../core/rules.js';
@@ -100,9 +100,10 @@ export function mountSettingsPanel() {
     c.eventSource.on(c.event_types.CHAT_CHANGED, fillPacks);
     fillPacks();
 
-    // the rules and the effects library: Combat Mode's tab of the TTRPG Rules drawer
-    const { pane } = mountRulesTemplates({
-        section: { id: 'combat', label: 'Combat Mode', icon: 'fa-khanda', order: 30 },
+    // the rules (Rules tab) and the effects library (Libraries tab) of the TTRPG Rules drawer
+    const section = { id: 'combat', label: 'Combat Mode', icon: 'fa-khanda', order: 30 };
+    mountRulesTemplates({
+        section,
         prefix: 'gc',
         intro: 'The extension ships generic mechanics only. Add your table\'s actions and values here from your own books. It\'s saved in your settings, never shipped. <code>downAtHp</code> and <code>deathAtHp</code> are formulas: e.g. <code>"0"</code>, <code>"-{HPMAX}"</code>, <code>"-{HPMAX} * 2"</code> or <code>"-2"</code> (variables {HPMAX} {HP} {FPMAX} {FP}; <code>""</code> = no death by HP). <code>hpRolls</code> sets rolls at low HP (death saves, staying conscious, waking up) and <code>initiative</code> the turn order (<code>side</code>, <code>stat</code> or <code>roll</code>); the README has examples.',
         builtIns: BUILT_INS,
@@ -123,6 +124,6 @@ export function mountSettingsPanel() {
         inherited: (rules) => fillRules(rules),
         inheritedLabel: 'Every key, with the defaults filled in',
     });
-    pane.appendChild(document.createElement('hr'));
-    mountEffectsLauncher(pane);
+    // the effects library: Combat Mode's section of the Libraries tab (Reset all to default restores it, when the template brings defaults)
+    mountEffectsLauncher(librariesSection(section, { label: 'Combat Mode: effects library', reset: () => { if (hasDefaultEffects()) restoreCoreEffects(); } }));
 }

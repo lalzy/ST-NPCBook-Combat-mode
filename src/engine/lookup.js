@@ -5,7 +5,7 @@ import { packOf } from './system.js';
 import { signed } from '../core/text.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { posturesOn } from './posture.js';
-import { attackKeywords } from './homebrew.js';
+import { attackKeywords, onlyMatches } from './homebrew.js';
 
 /** Effect for an action id: from the rules' actions (the posture action when the rules have postures). null = no such action. */
 export function effectOf(rules, id) {
@@ -134,12 +134,31 @@ export const heldOn = (rules) => Number(rules?.held?.weapons) > 0;
 /** Is weapon `w` ready to use? Abilities, attacks named in held.free (punch, kick…) and held weapons are. */
 export function isReady(rules, c, w) {
     if (!w || w.ability) return true;
-    const free = isReadyFree(rules, w);
+    // unarmed needs a free hand when the rules say so (rules.held.unarmedNeedsHand: no kicks)
+    if (w.unarmed && rules.held?.unarmedNeedsHand) return freeHands(rules, c) > 0;
+    // free of the hands: the rules' (held.free), or the character's own effects' (readyFree: a juggler's throws)
+    const free = isReadyFree(rules, w) || (!!c?.homebrew?.readyFree?.length && onlyMatches(c.homebrew.readyFree, w));
     // every hand crippled or gone (hit locations that hold things): only attacks named in held.free still work
     if (c?.handsGone && !free) return false;
     if (!heldOn(rules)) return true;
     if (free) return true;
     return (c.held || []).some(h => sameWeapon(h, w.name) || (!!w.item && norm(h) === norm(w.item)));
+}
+
+/**
+ * Hands `c` has free now: its working hands (rules.held.hands, else 2; fewer when hit locations that hold things are
+ * crippled or gone: c.handsLeft) less what it holds (a two-handed item takes both). Without hands counting, a held
+ * weapon takes one.
+ */
+export function freeHands(rules, c) {
+    if (c?.handsGone) return 0;
+    const n = Math.min(Number(rules.held?.hands) || 2, Number.isFinite(c?.handsLeft) ? c.handsLeft : Infinity);
+    if (!heldOn(rules)) return n;
+    const handsOfItem = (name) => (Number((c?.itemHands || {})[norm(name)]) === 2 ? 2 : 1);
+    const used = c?.inHand && Number(rules.held?.hands) > 0
+        ? (c.inHand.primary ? handsOfItem(c.inHand.primary) : 0) + (c.inHand.off ? 1 : 0)
+        : (c?.held || []).length;
+    return Math.max(0, n - used);
 }
 
 /**
@@ -161,8 +180,8 @@ export function startHeld(rules, c) {
     for (const w of inv) if (out.length < rules.held.weapons && !out.some(h => sameWeapon(h, w.name))) out.push(w.name);
     return out;
 }
-/** Always ready: an unarmed attack (the sheet says so), or one whose keywords (its effects) match a held.free word. */
-export const isReadyFree = (rules, w) => !!w?.unarmed || (rules.held?.free || []).some(f => attackKeywords(w).includes(` ${norm(f)} `));
+/** Always ready: an unarmed attack (the sheet says so), a natural one (a condition's: a bear's claws), or one whose keywords (its effects) match a held.free word. */
+export const isReadyFree = (rules, w) => !!w?.unarmed || !!w?.natural || (rules.held?.free || []).some(f => attackKeywords(w).includes(` ${norm(f)} `));
 
 /** The weapon a defense entry uses ("Parry (Axe)" → the Axe), when that is one of `c`'s weapons. */
 export function defenseWeapon(c, d) {

@@ -5,7 +5,8 @@
  *   rules.situations    [{ name, text, on, mods, only, blocks, cost }]: weather, mana level… switched on for a fight
  */
 import { evalFormula, formulaVars } from '../core/formula.js';
-import { attackKeywords, onlyMatches, levelOf } from './homebrew.js';
+import { attackKeywords, onlyMatches, levelOf, scopeMatches } from './homebrew.js';
+import { condMod } from './effects.js';
 
 const num = (f, vars, d) => { const v = evalFormula(f, vars); return v === null ? d : v; };
 const matches = (list, w) => !list?.length || list.some(k => attackKeywords(w).includes(` ${k} `));
@@ -28,9 +29,12 @@ export function applySituations(st) {
 }
 
 /** The situation that stops attack / ability `w` from being used ('' when none). */
-export function blockedBy(st, w) {
+export function blockedBy(st, w, actor = null) {
     const x = activeSituations(st).find(s => s.blocks.length && s.blocks.some(k => attackKeywords(w).includes(` ${k} `)));
-    return x ? x.name : '';
+    if (x) return x.name;
+    // the user's own effects' blocks (a pacifist's damage types, a mage-phobe's magic items)
+    const own = (actor?.homebrew?.blocks || []).find(k => attackKeywords(w).includes(` ${k} `));
+    return own ? `${own}: not for ${actor.id}` : '';
 }
 
 /** The most steps of extra energy ability `w` can take ({LEVEL} = its level). 0 when it has no scale. */
@@ -45,7 +49,8 @@ export function scaleMax(w, actor = null) {
  * steps of extra energy (macro scale: more cost, dice, adds and cast turns). Weapons come back as they are.
  */
 export function effectiveWeapon(st, actor, w, power = 0) {
-    if (!w || (!w.ability && !w.hb?.scale)) return w;
+    if (!w) return w;
+    if (!w.ability && !w.hb?.scale) return attackCostOf(actor, w);
     const out = { ...w, damage: w.damage ? { ...w.damage } : null };
     const base = { ...formulaVars(actor), LEVEL: levelOf(actor, w) };
     let cost = Number(w.cost) || 0;
@@ -69,15 +74,37 @@ export function effectiveWeapon(st, actor, w, power = 0) {
     for (const x of activeSituations(st)) if (x.cost && onlyMatches(x.only, w)) cost = Math.max(0, Math.round(num(x.cost, { ...base, COST: cost }, cost)));
     // the user's effects that change what its abilities cost (abilityCost: a focus on one school of magic)
     for (const x of actor?.homebrew?.costRules || []) {
+        if (x.attacks) continue;
         if (x.only?.length && !onlyMatches(x.only, w)) continue;
         if (x.skill && String(w.skillName || '').trim().toLowerCase() !== x.skill) continue;
         cost = Math.max(0, Math.round(num(x.cost, { ...base, COST: cost }, cost)));
     }
+    // effects and conditions with `cast_time` mods (a pact that makes necrotic spells instant): turns off its cast time
+    const ct = Math.round(condMod(actor, 'cast_time', w) || 0);
+    if (ct && cast) cast = Math.max(0, cast + ct);
+    // effects that pay its cost from another resource (costResource "HP": blood magic)
+    const res = (actor?.homebrew?.costRules2 || []).filter(x => scopeMatches(x, w)).map(x => x.resource).pop();
+    if (res && cost > 0) out.resource = res;
     out.cost = cost;
     out.castTime = cast;
     const mt = maintainOf(st, w);
     if (mt) out.maintain = mt;
     return out;
+}
+
+/**
+ * A weapon attack as it is used now: the user's effects that give its attacks a cost (attackCost: Bunny lover's
+ * melee attacks cost 8 Fatigue), paid from the first resource. Unchanged when none matches.
+ */
+function attackCostOf(actor, w) {
+    let cost = Number(w.cost) || 0;
+    let hit = false;
+    for (const x of actor?.homebrew?.costRules || []) {
+        if (!x.attacks || (x.only?.length && !onlyMatches(x.only, w))) continue;
+        cost = Math.max(0, Math.round(num(x.cost, { ...formulaVars(actor), COST: cost }, cost)));
+        hit = true;
+    }
+    return hit ? { ...w, cost } : w;
 }
 
 /** The rule capping a caster's value in resisted abilities ({SKILL} {RESIST}): the macro's, else the rules'. '' = none. */

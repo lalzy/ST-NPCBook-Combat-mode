@@ -1,5 +1,5 @@
-// The pop-up for a player's choice in the middle of a step (engine/choices.js): react or not, or what a roll's
-// left-over symbols buy. The step waits until it is answered.
+// The pop-up for a player's choice in the middle of a step (engine/choices.js): react or not, what a roll's
+// left-over symbols buy, or agree to an ability used on its character (consent). The step waits until it is answered.
 import { esc } from '../../core/text.js';
 import { button } from '../html.js';
 import { choosing } from '../../engine/choices.js';
@@ -10,7 +10,15 @@ export function choiceModal(st, ui) {
     const p = st.pending;
     const head = `<div class="gc-sub">${esc(p.owner)}: ${esc(p.what)}</div>`;
     let body;
-    if (p.type === 'react') {
+    if (p.type === 'consent') {
+        body = p.llm
+            ? `<h3>Asking ${esc(p.owner)}</h3>${head}<p class="gc-muted gc-small">The LLM answers for ${esc(p.owner)}…</p>`
+            : `<h3>Agree?</h3>${head}${p.does ? `<p class="gc-small">${esc(p.does)}</p>` : ''}
+          <div class="gc-defs">
+            ${button('consent', '<b>Agree</b>', { cls: 'gc-def', attrs: 'data-v="yes"' })}
+            ${button('consent', '<b>Refuse</b>', { cls: 'gc-def', attrs: 'data-v="no"' })}
+          </div>`;
+    } else if (p.type === 'react') {
         body = `
           <h3>React?</h3>${head}
           <div class="gc-defs">
@@ -42,6 +50,7 @@ export function choiceModal(st, ui) {
 export function choiceClick(st, ui, d) {
     switch (d.act) {
         case 'choose': return { value: Number(d.i) };
+        case 'consent': return { value: d.v === 'yes' };
         case 'spend-more':
         case 'spend-less': {
             const o = st.pending.options.find(x => x.name === d.name);

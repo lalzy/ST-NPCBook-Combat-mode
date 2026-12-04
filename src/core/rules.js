@@ -110,6 +110,8 @@ function woundEffect(e) {
     if (Number(e.stun) > 0) out.stun = Math.floor(Number(e.stun));
     const cond = (Array.isArray(e.condition) ? e.condition : [e.condition]).map(x => String(x || '').trim()).filter(Boolean);
     if (cond.length) out.condition = cond;
+    // trait: what the character sheet gets for good once the fight is over (a severed arm: Missing Arm)
+    if (String(e.trait || '').trim()) out.trait = String(e.trait).trim();
     if (e.roll && typeof e.roll === 'object' && String(e.roll.stat || '').trim()) out.roll = { stat: String(e.roll.stat).trim(), mod: formulaOr(e.roll.mod, '', true, ['INJURY']), onFailure: oneOf(e.roll.onFailure, WOUND_OUTCOMES, 'none') };
     return out;
 }
@@ -199,6 +201,23 @@ function conditionOf(x) {
         blocksHits: formulaOr(x.blocksHits, '', true, COND_VARS, true),
         // refuses its holder's next N reactions (block, parry, dodge, counter-spell…); it ends when used up
         blocksReactions: formulaOr(x.blocksReactions, '', true, COND_VARS, true),
+        // its mods count only for attacks / abilities whose keywords match `only` ([] = all), never for those matching `except`
+        only: words(x.only), except: words(x.except),
+        // it ends after its holder's next `uses` attacks / abilities that match `only` (0 = it doesn't): a prayer for the next holy spell
+        uses: Math.max(0, Math.floor(numOr(x.uses, 0))),
+        // what its uses count, when not its `only` (its mods count for everything, its uses only for spells)
+        countOnly: words(x.countOnly),
+        // its holder can't be seen (hidden, invisible): whoever it attacks can't defend (block, parry, dodge…) or react to
+        // that attack unless it sees it. { spot: { stat, mod } (a roll the one attacked makes to see it: Perception),
+        // seenWith: [conditions or effects that let one see it: Sees invisible] }; null: it is seen as usual
+        unseen: unseenOf(x.unseen),
+        // reactions its holder can't use while it lasts, by name ("Block": a hooked shield), "*" = all
+        noReactions: words(x.noReactions).map(y => y.toLowerCase()),
+        // the rules' break_free action ends it: { cost (an economy cost, default the action's), roll: { stat, mod } (made: free) }
+        breakFree: x.breakFree === true || (x.breakFree && typeof x.breakFree === 'object')
+            ? { roll: x.breakFree?.roll && String(x.breakFree.roll.stat || '').trim() ? rollDef(x.breakFree.roll) : null } : null,
+        // while it lasts its holder fights on the side of whoever put it on (a tamed beast); it goes back when it ends
+        turncoat: x.turncoat === true,
         // it ends on its own when its target is: 'down' (out of the fight) · 'dead' · '' (never)
         until: ['down', 'dead'].includes(x.until) ? x.until : '',
         // triggers (see engine/triggers.js) whoever has it gets while it lasts
@@ -206,6 +225,34 @@ function conditionOf(x) {
         // a coating on the weapon its holder has in hand (an oil, a venom): attack fields that weapon's attacks get
         // while it lasts, for at most `hits` hits (0 = until the condition ends)
         weapon: weaponCoatOf(x.weapon),
+        // a transformation: whoever has it is this race while it lasts (the character sheet's races library; engine/transform.js)
+        race: String(x.race ?? '').trim(),
+        // a transformation for good (with race): it can't be cancelled or dispelled, a beaten form doesn't change back, and
+        // after the fight the character sheet's race is changed to it
+        irreversible: x.irreversible === true,
+        // with race: the character keeps all of its own traits, abilities and items; only its race changes (a lich risen from
+        // The Ritual), not a form that has none of its own
+        keepOwn: x.keepOwn === true,
+        // with race: it comes out of the change fully refreshed (full Health and Fatigue, its wounds gone)
+        refresh: x.refresh === true,
+        // instant: it runs out the moment it is put on (its onExpire happens at once: slain outright)
+        instant: x.instant === true,
+        // when it runs out (not when it is cured or dispelled): { die: corpse state ('' = the rules' usual), rise: a
+        // Bestiary creature that rises from the body on the side of whoever put the condition on } (flesh rotting to bone)
+        onExpire: x.onExpire && typeof x.onExpire === 'object' && (x.onExpire.die !== undefined || String(x.onExpire.rise || '').trim())
+            ? { die: String(x.onExpire.die ?? '').trim().toLowerCase(), rise: String(x.onExpire.rise || '').trim(), skills: String(x.onExpire.skills ?? '').trim() } : null,
+        // natural attacks while it lasts (a bear's claws): { name, skill (formula: {SKILL} = the level of the ability or
+        // attack that put it on), damage (dice: "1d6+1"), type, reach }; always ready, never held, can't be disarmed
+        attacks: list(x.attacks).filter(a => String(a.name || '').trim()).map(a => ({
+            name: String(a.name).trim(), skill: formulaOr(a.skill, '{SKILL}', false, ['SKILL', 'MARGIN']),
+            damage: /^\s*\d+(d\d+)?\s*([+-]\s*\d+)?\s*$/i.test(String(a.damage ?? '')) ? String(a.damage).replace(/\s+/g, '') : '1d6',
+            type: String(a.type || '').trim().toLowerCase(), reach: Math.max(1, Math.floor(numOr(a.reach, 1))),
+            // conditions each of its hits puts on (a lightning whip stuns)
+            conditions: (Array.isArray(a.conditions) ? a.conditions : []).map(n => String(n ?? '').trim()).filter(Boolean),
+            // held in the hands while it lasts (1 or 2; 0: not held, like claws): it is the weapon in hand, and what
+            // takes those hands (a kick, another weapon) can't be used
+            hands: [1, 2].includes(Number(a.hands)) ? Number(a.hands) : 0,
+        })),
     };
 }
 
@@ -245,6 +292,13 @@ function formOf(x) {
     return Object.keys(f).length ? f : null;
 }
 /** A roll in a condition (recover / resist): { stat, mod, dc } with mod and dc as formulas. */
+/** conditions[].unseen: { spot: a roll or null, seenWith: names } or null. */
+const unseenOf = (U) => {
+    if (!U || typeof U !== 'object') return null;
+    const spot = U.spot && String(U.spot.stat || '').trim() ? rollDef(U.spot) : null;
+    const seenWith = words(U.seenWith);
+    return spot || seenWith.length ? { spot, seenWith } : null;
+};
 const rollDef = (R) => ({ stat: String(R.stat).trim(), mod: formulaOr(R.mod, '', true, COND_VARS), dc: formulaOr(R.dc, '', true, COND_VARS) });
 /** conditions[].perTurn: resource → formula (keys as written, matched case ignored: hp, fp, or a resource's name). */
 function perTurnOf(v) {
@@ -360,10 +414,15 @@ export function normalizeRules(r) {
     out.hpRolls = (Array.isArray(src.hpRolls) ? src.hpRolls : []).filter(x => x && typeof x === 'object').map(normalizeHpRoll);
     const ini = src.initiative && typeof src.initiative === 'object' ? src.initiative : {};
     // ties: 'side' (the player's side first, the default) · 'roll' (a die roll-off) · 'order' (the order they were added in)
-    out.initiative = { mode: ['side', 'stat', 'roll'].includes(ini.mode) ? ini.mode : 'side', stat: String(ini.stat || '').trim(), ties: oneOf(ini.ties, ['side', 'roll', 'order'], 'side') };
+    out.initiative = { mode: ['side', 'stat', 'roll'].includes(ini.mode) ? ini.mode : 'side', stat: String(ini.stat || '').trim(), ties: oneOf(ini.ties, ['side', 'roll', 'order'], 'side'),
+        // mode roll: these dice instead of the pack's ("1d6"), plus the stat; '' = the pack's dice
+        dice: /^\s*\d*\s*d\s*\d+\s*$/i.test(String(ini.dice || '')) ? String(ini.dice).replace(/\s+/g, '').toLowerCase() : '' };
     out.hitLocations = bodyOf(src.hitLocations);
     const B = src.bodies && typeof src.bodies === 'object' && !Array.isArray(src.bodies) ? src.bodies : {};
     out.bodies = Object.fromEntries(Object.entries(B).filter(([k, v]) => String(k).trim() && v && typeof v === 'object').map(([k, v]) => [String(k).trim().toLowerCase(), bodyOf(v)]));
+    // sustained effects (an ability's `sustain`, a summon's sustain): what its user keeps up ends when the user is
+    // 'dead' (default) or as soon as it is 'down' (out of the fight: down, dead, fled); a lasting effect without sustain stays
+    out.sustain = { ends: src.sustain?.ends === 'down' ? 'down' : 'dead' };
     const ST = src.stun && typeof src.stun === 'object' ? src.stun : {};
     const SR = ST.recover && typeof ST.recover === 'object' ? ST.recover : {};
     out.stun = { defense: numOr(ST.defense, -2), recover: { stat: String(SR.stat || '').trim(), mod: formulaOr(SR.mod, '', true) } };
@@ -403,6 +462,8 @@ export function normalizeRules(r) {
         })),
         // waking up after passing out from exhaustion: an ally's "wake" action within `reach` yd, or (onHit) any hit
         wake: (() => { const W = FA.wake && typeof FA.wake === 'object' ? FA.wake : {}; return { reach: Math.max(0, numOr(W.reach, 1)), fp: formulaOr(W.fp, '', true), onHit: W.onHit === true, hitCondition: String(W.hitCondition || '').trim() }; })(),
+        // keywords of attacks and abilities the bands' modifiers never count for (Core: spells)
+        exempt: words(FA.exempt),
     };
     out.abilityRules = list(src.abilityRules).map(x => ({
         match: words(x.match),
@@ -435,6 +496,11 @@ export function normalizeRules(r) {
         hands: Math.max(0, Math.floor(numOr(HD.hands, 0))),
         // a modifier (formula) on attacks with what is held in the off-hand; '' = none
         offHand: formulaOr(HD.offHand, '', true),
+        // the damage of attacks with what is held in the off-hand × this (formula; '' = full damage)
+        offHandDamage: formulaOr(HD.offHandDamage, '', true),
+        // unarmed attacks (the sheet's) need a free hand: none while everything it holds fills its hands (a bow in both).
+        // Off: unarmed is always there (kicks)
+        unarmedNeedsHand: HD.unarmedNeedsHand === true,
     };
     // damage tracks other than HP (macro attack field track) that armor protects: names, lower-cased; [] = none
     out.armorTracks = words(src.armorTracks);
@@ -473,7 +539,26 @@ export function normalizeRules(r) {
     const RX = src.reactions && typeof src.reactions === 'object' && !Array.isArray(src.reactions) ? src.reactions : {};
     out.reactions = { stages: words(RX.stages).map(x => STAGES.find(s => s.toLowerCase() === x)).filter(Boolean), list: list(RX.list).map(t => normalizeTrigger(t, { reaction: true })).filter(Boolean), ask: RX.ask === true,
         // at most this many reactions a combatant uses on one event (one hit, one cast…), asked or not; 0 = no limit
-        perEvent: Math.max(0, Math.floor(Number(RX.perEvent) || 0)) };
+        perEvent: Math.max(0, Math.floor(Number(RX.perEvent) || 0)),
+        // what a reaction's roll is made at, from what it would be ({SKILL}: the stat or skill's value before the
+        // roll's modifiers); '' = as it is. A cap and curve for defenses: "min(88, round(5 + ({SKILL} - 5) * 83 / 94))"
+        value: formulaOr(RX.value, '', true, ['SKILL']) };
+    // consent (an ability that needs its target to agree): with NPC Book Relationships' disposition mode on, a target
+    // whose disposition toward the one asking is more than this agrees, the rest refuse (null = Relationships isn't asked)
+    const CS = src.consent && typeof src.consent === 'object' ? src.consent : {};
+    // what doesn't count as living (a kill of a living being: the stage 'resolved' {KILLS_LIVING}): effect names a
+    // combatant carries (Core: undead, construct, wall)
+    out.nonLiving = words(src.nonLiving);
+    out.consent = { disposition: Number.isFinite(Number(CS.disposition)) && CS.disposition !== null && CS.disposition !== '' ? Number(CS.disposition) : null };
+    // the ground a fight is on (inside / outside…): picked in the setup or by the story LLM's start block; formulas read
+    // {TERRAIN_<name>} (1 on that terrain). { list: [{ name, text, words }], default }
+    const TR = src.terrains && typeof src.terrains === 'object' && !Array.isArray(src.terrains) ? src.terrains : {};
+    out.terrains = { list: list(TR.list).filter(x => String(x?.name || '').trim()).map(x => ({ name: String(x.name).trim(), text: String(x.text || '').trim(), words: words(x.words) })), default: String(TR.default || '').trim() };
+    // a hidden ambush (ambush 'player-hidden' / 'enemy-hidden'): each ambusher rolls this when the fight starts; made,
+    // it starts with the condition (Core: Stealth → Hidden). { roll: { stat, mod }, condition } or null
+    const AH = src.ambushHidden && typeof src.ambushHidden === 'object' ? src.ambushHidden : null;
+    out.ambushHidden = AH && String(AH.roll?.stat || '').trim() && String(AH.condition || '').trim()
+        ? { roll: { stat: String(AH.roll.stat).trim(), mod: Number(AH.roll.mod) || 0 }, condition: String(AH.condition).trim() } : null;
     // what a roll's left-over symbols buy (the pack's spend option names), and when: [{ name, at, effect, text }]
     out.spend = list(src.spend).map(x => (x && typeof x === 'object' && String(x.name || '').trim() && STAGES.includes(String(x.at || '').trim())
         ? { name: String(x.name).trim(), at: String(x.at).trim(), effect: x.effect && typeof x.effect === 'object' ? structuredClone(x.effect) : {}, text: String(x.text || '').trim() } : null)).filter(Boolean);

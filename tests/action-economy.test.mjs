@@ -185,6 +185,36 @@ test('cast time: concentrate, and it goes off on the last turn', () => {
     assert.equal(byId(st, 'kara').charging, null);
 });
 
+test('cast time: an area spell whose target fell during the cast lands where the target was', () => {
+    const st = fight({ a: mage(), dist: 10 });
+    // a second foe a yard behind the first, so the fight goes on and the blast has someone to catch
+    const [e2] = assignIds([{ name: 'brute', ch: { ...brute(), name: 'ogg' }, side: 'enemy', controller: 'llm', pos: 11 }]);
+    st.combatants.push(buildCombatant(e2.ch, { ...e2, id: 'ogg' }, st.rules, st.pack));
+    const fb = byId(st, 'kara').weapons.find(w => w.name === 'Fireball');
+    fb.hb = { ...(fb.hb || {}), area: { radius: '2', hits: 'all', falloff: '', center: 'target', defenses: [], defended: 'none', scatter: '' } };
+    cast(st, 'Fireball');
+    byId(st, 'brute').status = 'dead';
+    nextTurn(st);
+    hit(); forceDice(4, 4, 4);
+    st.turnLog = []; playerAction(st, { actor: 'kara', action: 'cast', target: 'brute' });
+    clearForcedDice();
+    const log = st.turnLog.join('\n');
+    assert.doesNotMatch(log, /no valid target/, log);
+    assert.match(log, /brute fell during the cast · it lands where brute was/, log);
+    assert.match(log, /kara finishes casting Fireball/, log);
+    assert.match(log, /Fireball → brute's spot/, log);
+    assert.match(log, /ogg \(1 yd\)/, log);
+    // a one-target spell has no spot to land on: it still needs its target
+    const st2 = fight({ a: mage(), dist: 10 });
+    const [f2] = assignIds([{ name: 'brute', ch: { ...brute(), name: 'ogg' }, side: 'enemy', controller: 'llm', pos: 11 }]);
+    st2.combatants.push(buildCombatant(f2.ch, { ...f2, id: 'ogg' }, st2.rules, st2.pack));
+    cast(st2, 'Fireball');
+    byId(st2, 'brute').status = 'dead';
+    nextTurn(st2);
+    st2.turnLog = []; playerAction(st2, { actor: 'kara', action: 'cast', target: 'brute' });
+    assert.match(st2.turnLog.join('\n'), /no valid target/);
+});
+
 test('cast time: hurt while casting, a failed roll loses it (rules castBreak)', () => {
     const st = fight({ a: mage(), dist: 10, rules: { castBreak: { stat: 'Will', mod: '-{INJURY}' } } });
     cast(st, 'Fireball');

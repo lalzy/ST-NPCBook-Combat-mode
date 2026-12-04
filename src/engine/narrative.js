@@ -236,7 +236,8 @@ export function proposeCheck(st, actorId, targetId, text, intent = null, mode = 
         else check.blocked = `${t.id} is ${t.status}`;
     }
     check.mods = situation(st, a, t, intent, check.text);
-    const cond = condMod(a, 'skill');
+    // a skill roll counts the modifiers scoped to that skill too (macro `skills`: Silver-tongued on Persuasion)
+    const cond = condMod(a, 'skill', check.roll?.kind === 'skill' && check.roll.name ? { skillName: check.roll.name } : null);
     if (cond) check.mods.push({ label: 'Conditions on the actor', value: cond, on: true });
     if (t && t.status === 'ok' && m === 'contest') check.resist = resistance(st, t, intent);
     if (t && t.side === a.side && check.resist) { check.resist = null; check.notes.push(`${t.id} is on your side and won't resist`); }

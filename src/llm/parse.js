@@ -253,7 +253,9 @@ function parsePiece(piece, lc, act, env, prevActor, structured) {
     if (posture) weapon = null;
     // an ability that can target anywhere: "cast Fireball 8 yd toward goblin" is a spot 8 yd away, toward goblin
     const spot = ab?.anywhere && ym ? { spot: Number(ym[1]) } : {};
-    return { actor, action: act.id, target, weapon, yards: ym && !('spot' in spot) ? Number(ym[1]) : null, raw: piece.trim(), ...spot, ...(posture ? { posture } : {}), ...(targets.length > 1 ? { targets } : {}) };
+    // a move away ("move away from bob 5 yd", "moves back 3 yd"): the move form's − (dir '-')
+    const away = env.effect(act.id) === 'move_toward' && /\b(?:away|back)\b/.test(lc.slice(act.index));
+    return { actor, action: act.id, target, weapon, yards: ym && !('spot' in spot) ? Number(ym[1]) : null, raw: piece.trim(), ...spot, ...(posture ? { posture } : {}), ...(targets.length > 1 ? { targets } : {}), ...(away ? { dir: '-' } : {}) };
 }
 
 /** The posture named in lowercase text (its name, else one of its words), longest first. */

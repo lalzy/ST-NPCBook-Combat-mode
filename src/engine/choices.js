@@ -28,6 +28,8 @@ export function askFirst(st, x, t) {
 
 /** May the fight ask anything at all? (a user-controlled combatant, and asking turned on somewhere) */
 export function wantsChoices(st) {
+    // an ability that needs its target's consent: whoever controls the target is asked (the LLM for its own characters)
+    if (st?.combatants?.some(c => (c.weapons || []).some(w => w?.hb?.consent))) return true;
     if (!st?.combatants?.some(c => c.controller === 'user')) return false;
     const R = st.rules || {};
     if (R.reactions?.ask || R.spend?.length) return true;
@@ -108,6 +110,15 @@ export function askReaction(st, x, stage, ctx, list) {
 }
 
 /**
+ * Does `t` agree to `a` using `w` on it (consent)? Asked of whoever controls `t`: the player, or (llm: true) the
+ * combat LLM speaking for its character (the screen asks it: ui/consent.js). true = yes.
+ */
+export function askConsent(st, a, t, w) {
+    const q = { type: 'consent', owner: t.id, llm: t.controller !== 'user', by: a.id, ability: w.name, does: w.text || w.notes || '', what: `${a.id} asks ${t.id} to agree to ${w.name}` };
+    return answer(st, q) === true;
+}
+
+/**
  * The player spends a roll's left-over symbols: options [{ name, symbol, cost, max, text }], left { symbol: n }.
  * Returns { name: times }, kept within what the symbols allow.
  */
@@ -176,7 +187,7 @@ function restore(st, S, kept) {
 }
 
 /** Is a choice waiting? */
-export const choosing = (st) => st?.pending?.type === 'react' || st?.pending?.type === 'spend';
+export const choosing = (st) => ['react', 'spend', 'consent'].includes(st?.pending?.type);
 
 /**
  * The player answers the waiting question (react: an option's index or -1; spend: { name: times }). The unit runs

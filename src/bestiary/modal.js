@@ -3,7 +3,7 @@
 // extensions add to NPC cards (e.g. the character sheet from NPC Book Character Sheet), through NPC Book's getCardTabs().
 import { ctx } from '../core/context.js';
 import { esc } from '../core/text.js';
-import { bestiary, getCard, putCard, removeCard, idTaken, uniqueId, validId } from './store.js';
+import { bestiary, getCard, putCard, removeCard, idTaken, uniqueId, validId, isBuiltInCard } from './store.js';
 
 const state = { selected: null, isNew: false, draftExt: {}, tab: 'card' };
 const api = () => window.NPCBook || null;
@@ -103,7 +103,7 @@ function renderList() {
     list.html(hits.map(t => `
         <div class="npcb-lib-item gc-bst-item ${t.id === state.selected && !state.isNew ? 'active' : ''}" data-id="${esc(t.id)}">
           ${avatar(t, 'npcb-ava-sm')}
-          <div class="npcb-lib-item-text"><div>${esc(t.name)} ${present.has(t.id) ? '<i class="fa-solid fa-circle npcb-present-dot" title="In this scene"></i>' : ''}${t.auto ? ' <small class="npcb-badge">auto</small>' : ''}</div>
+          <div class="npcb-lib-item-text"><div>${esc(t.name)} ${present.has(t.id) ? '<i class="fa-solid fa-circle npcb-present-dot" title="In this scene"></i>' : ''}${t.auto ? ' <small class="npcb-badge">auto</small>' : ''}${isBuiltInCard(t) ? ' <small class="npcb-badge" title="The rules template brings it">built-in</small>' : ''}</div>
           <small class="npcb-dim">${esc(t.id)}</small></div>
         </div>`).join(''));
 }
@@ -157,9 +157,9 @@ function select(id, isNew = false, tab = null) {
         ${isNew ? '' : `<div class="menu_button gc-bst-scene">${present ? '<i class="fa-solid fa-user-minus"></i> Remove from scene' : '<i class="fa-solid fa-user-plus"></i> Add to scene'}</div>`}
         ${isNew ? '' : '<div class="menu_button gc-bst-dup"><i class="fa-solid fa-clone"></i> Duplicate</div>'}
         ${isNew ? '' : '<div class="menu_button gc-bst-export" title="Export this enemy as JSON"><i class="fa-solid fa-file-export"></i> Export</div>'}
-        ${isNew ? '' : '<div class="menu_button gc-bst-to-npc" title="Move this card to NPC Book\'s NPC Library (it is not an enemy)"><i class="fa-solid fa-users-viewfinder"></i> Move to NPC Book</div>'}
+        ${isNew || isBuiltInCard(t) ? '' : '<div class="menu_button gc-bst-to-npc" title="Move this card to NPC Book\'s NPC Library (it is not an enemy)"><i class="fa-solid fa-users-viewfinder"></i> Move to NPC Book</div>'}
         <span class="npcb-spacer"></span>
-        ${isNew ? '' : '<div class="menu_button redWarningBG gc-bst-del"><i class="fa-solid fa-trash"></i> Delete</div>'}
+        ${isNew ? '' : isBuiltInCard(t) ? '<small class="npcb-dim" title="The rules template brings it: it can be changed, not deleted">Rules template creature</small>' : '<div class="menu_button redWarningBG gc-bst-del"><i class="fa-solid fa-trash"></i> Delete</div>'}
       </div>`);
 
     // Other extensions' card tabs (e.g. the character sheet), editing a draft that is stored on Save.
@@ -194,7 +194,7 @@ function bindEditor(ed, t, isNew) {
     });
     ed.on('click.gcbst', '.gc-bst-dup', () => {
         const id2 = uniqueId(t.id);
-        putCard({ ...clone(t), id: id2, auto: false, created: Date.now() });
+        putCard({ ...clone(t), id: id2, auto: false, builtIn: false, created: Date.now() });
         select(id2);
     });
     ed.on('click.gcbst', '.gc-bst-export', () => download([getCard(t.id)].filter(Boolean), `${t.id}.bestiary.json`));

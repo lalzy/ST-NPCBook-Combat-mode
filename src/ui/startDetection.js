@@ -2,7 +2,8 @@
 // one per alternate greeting) or in a reply of the story LLM (a fight broke out).
 import { MODULE } from '../core/constants.js';
 import { ctx, chatMeta } from '../core/context.js';
-import { settings } from '../core/settings.js';
+import { settings, activeRules } from '../core/settings.js';
+import { normalizeRules } from '../core/rules.js';
 import { openSetup } from './setup.js';
 import { isOpen } from './arena.js';
 import { getCard } from '../bestiary/store.js';
@@ -22,7 +23,10 @@ const norm = (s) => String(s ?? '').trim().toLowerCase();
 export function updateStartInstruction() {
     const c = ctx();
     if (typeof c.setExtensionPrompt !== 'function') return;
-    c.setExtensionPrompt(MODULE, settings().llmStart ? startInstruction(c.name1 || 'the user') : '', 0, 0); // in prompt, depth 0
+    // the rules' terrains (inside / outside…) the story LLM may name
+    let terrains = [];
+    try { terrains = (normalizeRules(activeRules()).terrains?.list || []).map(x => x.name); } catch { /* no rules yet */ }
+    c.setExtensionPrompt(MODULE, settings().llmStart ? startInstruction(c.name1 || 'the user', terrains) : '', 0, 0); // in prompt, depth 0
 }
 
 /** Is a Roll Dice character (its key holds the NPC Book id) an enemy in the scene, or a Bestiary card? */
@@ -140,6 +144,30 @@ export function presetFrom(start) {
     return (ch) => byId.get(npcId(ch)) ?? byName.get(norm(ch.name)) ?? null;
 }
 
+/**
+ * "count": N of a repeatable card (a Bestiary kind, NPC Book API 22): N of it in NPC Book's scene, each its own
+ * character, so the scene bar shows them all (also after the setup is cancelled) and each one is one combatant of the
+ * setup. Other entries are kept as they are. Returns the block with those entries split up (count 1 each).
+ */
+export function placeCounts(start) {
+    const nb = api();
+    if (typeof nb?.isRepeatable !== 'function' || typeof nb?.addToScene !== 'function') return start;
+    const sides = [];
+    for (const e of start.sides) {
+        const id = e.count > 1 ? nb.resolveNpc(e.ref) : null;
+        const card = id ? (nb.getInstance(id) || nb.getAnyTemplate(id)) : null;
+        if (!card || !nb.isRepeatable(card)) { sides.push(e); continue; }
+        const tid = card.instanceOf ?? card.id;
+        const kin = () => (nb.getScene()?.roster || []).filter(r => (r.instance?.instanceOf ?? r.id) === tid).map(r => r.id);
+        if (!kin().length) nb.addToScene(id);
+        for (let n = kin().length; n < e.count && kin().length; n++) nb.addToScene(kin()[0], { another: true });
+        const ids = kin().slice(0, e.count);
+        if (!ids.length) { sides.push(e); continue; }
+        for (const x of ids) sides.push({ ...e, ref: x, count: 1 });
+    }
+    return { ...start, sides };
+}
+
 let busy = false;
 
 /** Open the fight setup the story asked for (a fight already saved in the chat is resumed from its own notice instead). */
@@ -149,7 +177,8 @@ async function begin(start, text, why) {
         if (isOpen() || busy) return;
         busy = true;
         try {
-            await openSetup({ scene: start.scene || sceneOf(text), include: isEnemyCharacter, preset: presetFrom(start), ambush: start.ambush, countdowns: start.countdowns });
+            start = placeCounts(start);
+            await openSetup({ scene: start.scene || sceneOf(text), include: isEnemyCharacter, preset: presetFrom(start), ambush: start.ambush, countdowns: start.countdowns, terrain: start.terrain });
         } catch (e) {
             console.error('[Combat Mode] start failed', e);
         } finally {

@@ -3,7 +3,7 @@
  *   player ─Next turn→ thinking ─LLM→ review ─Run plan→ running ─(defenses)→ enemyDone ─Next turn→ thinking → review ─Start your turn→ player …
  */
 import { byId, log, active, helpless, downThreshold } from './state.js';
-import { enqueue, runQueue, finishDefense, answerDefense, answerChoice, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep } from './resolve.js';
+import { enqueue, runQueue, finishDefense, answerDefense, answerChoice, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep, runExpire } from './resolve.js';
 import { tickConditions, addCondition, removeCondition, conditionText, startOwnTurn, noteLiveConditions } from './effects.js';
 import { putInPosture } from './posture.js';
 import { resetUse } from './economy.js';
@@ -16,16 +16,19 @@ import { applySituations, effectiveWeapon } from './abilityRules.js';
 import { turnHpRolls, healedHpRolls } from './dying.js';
 import { byInitiative, advance } from './initiative.js';
 import { space } from './space.js';
+import { bindFight } from './vars.js';
 
 /** Is `c` one of the combatants taking this turn? (turn order: the current turn's ids; by side: everyone) */
 export const inTurn = (st, c) => !Array.isArray(st.turnIds) || st.turnIds.includes(c.id);
 
 /** These combatants' turn starts: "until its next turn" effects end, defenses and per-weapon attacks count from zero. */
 export function beginTurn(st, list) {
+    bindFight(st);
     for (const c of list) {
         startOwnTurn(st, c);
         c.defUsed = {};
         c.attacksBy = {};
+        c.usesTurn = {};
         resetTriggerUses(c);
     }
     // triggers at the start of their turn (rules hooks, macros' and conditions' `on`)
@@ -35,6 +38,7 @@ export function beginTurn(st, list) {
 
 /** A user-controlled combatant acts. step = { actor, action, target, weapon, yards, mod } */
 export function playerAction(st, step) {
+    bindFight(st);
     if (st.phase !== 'player' || st.pending) return;
     const c = byId(st, step.actor);
     if (!active(c) || c.controller !== 'user' || !inTurn(st, c)) return;
@@ -45,6 +49,7 @@ export function playerAction(st, step) {
 
 /** The user answers a pending defense. */
 export function defend(st, defenseName, opts) {
+    bindFight(st);
     if (st.pending?.type !== 'defend' && !(st.pending && !st.pending.type)) return;
     if (!st.pending.type) st.pending.type = 'defend';
     answerDefense(st, defenseName, opts);
@@ -54,6 +59,7 @@ export function defend(st, defenseName, opts) {
 
 /** The user answers a reaction choice (an option's index, -1 for none) or a spend ({ option: times }). */
 export function choose(st, value) {
+    bindFight(st);
     answerChoice(st, value);
     runQueue(st);
     settleRunning(st);
@@ -61,6 +67,7 @@ export function choose(st, value) {
 
 /** Start executing the reviewed plan. */
 export function runPlan(st) {
+    bindFight(st);
     // kept so the turn can be run again with fresh rolls, or planned again (rerunTurn / replanTurn)
     { const { history, rerun, ...rest } = st; st.rerun = JSON.stringify(rest); }
     const rv = st.review;
@@ -71,7 +78,12 @@ export function runPlan(st) {
     st.queue = [];
     for (const c of st.combatants) if (c.controller === 'llm') { resetUse(st.rules, c, Number(c.owed) || 0); c.owed = 0; }
     beginTurn(st, st.combatants.filter(c => c.controller === 'llm' && inTurn(st, c)));
-    for (const s of rv.steps.filter(s => !s.off)) {
+    // with a turn order, the plan runs in that order: each combatant's steps when its place comes (its own in the order
+    // planned), whatever order the LLM wrote them in
+    const order = Array.isArray(st.turnIds) ? st.turnIds : null;
+    const rank = (s) => { const i = order ? order.indexOf(s.actor) : -1; return i < 0 ? Infinity : i; };
+    const steps = rv.steps.filter(s => !s.off).map((s, i) => ({ s, i })).sort((x, y) => (order ? rank(x.s) - rank(y.s) : 0) || x.i - y.i).map(x => x.s);
+    for (const s of steps) {
         enqueue(st, { t: 'step', step: stripStep(s), source: 'plan' });
     }
     runQueue(st);
@@ -80,13 +92,15 @@ export function runPlan(st) {
 
 /** Accept the reviewed narration (if any) and hand the turn to the player. */
 export function startPlayerTurn(st) {
+    bindFight(st);
     const rv = st.review;
     if (rv) {
         pushTranscript(st, rv);
         st.review = null;
     }
     rearmReactions(st);
-    for (const c of st.combatants) { c.acted = false; if (c.controller === 'user') { resetUse(st.rules, c, Number(c.owed) || 0); c.owed = 0; } else resetUse(st.rules, c, 0); }
+    // only your side's actions come back: the LLM's side keeps what it left unused on its own turn (its reactions pay from it)
+    for (const c of st.combatants) { c.acted = false; if (c.controller === 'user') { resetUse(st.rules, c, Number(c.owed) || 0); c.owed = 0; } }
     beginTurn(st, st.combatants.filter(c => c.controller === 'user' && inTurn(st, c)));
     st.phase = 'player';
 }
@@ -97,10 +111,12 @@ function settleRunning(st) {
 
 /** Close the current turn: its results become the LLM's input. Returns false if not allowed now. */
 export function endTurn(st) {
+    bindFight(st);
     if (st.pending || !['player', 'enemyDone'].includes(st.phase)) return false;
     const fromPlayer = st.phase === 'player';
     const side = fromPlayer ? 'player' : 'enemy';
-    const ids = byInitiative(st) && Array.isArray(st.turnIds) ? [...st.turnIds] : null;
+    // an extra turn when turns go by side (bonusTurn): only those who have it
+    const ids = (byInitiative(st) || st.bonusTurn) && Array.isArray(st.turnIds) ? [...st.turnIds] : null;
     const enders = st.combatants.filter(c => (ids ? ids.includes(c.id) : c.side === side));
     for (const c of enders) runTriggers(st, 'turnEnd', { subject: c });
     // damage over time (poisoned, bleeding…) and conditions counting down (lasting abilities kept up by paying again)
@@ -110,6 +126,9 @@ export function endTurn(st) {
         else afterHpChange(st, c, before);
         runQueue(st);
     }, (c, x) => maintainPays(st, x));
+    expire(st);
+    // Fatigue gained or lost over the turn (Poisoned…): its bands follow
+    for (const c of st.combatants) if (c.status === 'ok') fatigueCheck(st, c);
     noteLiveConditions(st);
     // charged abilities held ready (macro deliver with turns) run out
     for (const c of enders) {
@@ -120,11 +139,24 @@ export function endTurn(st) {
     for (const c of enders) if (st.phase !== 'over') turnHpRolls(st, c);
     checkOver(st);
     st.turnNo = (Number(st.turnNo) || 0) + 1;
+    // an extra turn (attack field extraTurn: Stop-time): those who have one go again before anyone else
+    const again = st.phase !== 'over' ? enders.filter(c => active(c) && Number(c.extraTurns) > 0) : [];
+    for (const c of again) c.extraTurns -= 1;
+    if (again.length) log(st, `${again.map(c => c.id).join(', ')} take${again.length === 1 ? 's' : ''} another turn`);
+    const bonus = !!st.bonusTurn;
+    if (bonus) { delete st.bonusTurn; delete st.turnIds; }
     const round = st.round;
     if (st.phase !== 'over') {
-        if (ids) advance(st);
-        else {
-            if (!fromPlayer) st.round += 1;
+        if (ids && !bonus) {
+            if (again.length) st.init.script.splice(st.init.pos, 0, ...again.map(c => c.id));
+            advance(st);
+        } else if (again.length) {
+            st.turnIds = again.map(c => c.id);
+            st.bonusTurn = true;
+            st.next = fromPlayer ? 'player' : 'enemy';
+        } else {
+            // a round is both sides' turns: it is over when the side that didn't start it ends its turn
+            if (side !== (st.firstSide || 'player')) st.round += 1;
             st.next = fromPlayer ? 'enemy' : 'player';
         }
     }
@@ -136,6 +168,18 @@ export function endTurn(st) {
     st.turnLog = [];
     st.phase = 'thinking';
     return true;
+}
+
+/**
+ * Conditions that ran out with an onExpire (rules.conditions[].onExpire: flesh rotted away): the one who had it dies
+ * (leaving that corpse) and what `rise` names rises from it, on the side of the one who put the condition on.
+ */
+function expire(st) {
+    const list = st.expired || [];
+    delete st.expired;
+    for (const E of list) {
+        runExpire(st, E);
+    }
 }
 
 /** A lasting effect ran out: its caster pays its maintenance (if it can and is still fighting) and it goes on. */
@@ -157,6 +201,7 @@ function maintainPays(st, x) {
  * Returns the new state, or `st` when there is nothing to run again.
  */
 export function rerunTurn(st) {
+    bindFight(st);
     if (!st.rerun || st.pending || !['enemyDone', 'over'].includes(st.phase)) return st;
     const prev = JSON.parse(st.rerun);
     prev.history = st.history || [];
@@ -167,6 +212,7 @@ export function rerunTurn(st) {
 
 /** Go back to before the last enemy plan ran and ask the LLM for a new plan. Returns the new state (phase thinking). */
 export function replanTurn(st) {
+    bindFight(st);
     if (!st.rerun || st.pending || !['enemyDone', 'over'].includes(st.phase)) return st;
     const prev = JSON.parse(st.rerun);
     prev.history = st.history || [];
@@ -181,6 +227,7 @@ export function replanTurn(st) {
  * choice during their own turn; the rules' skipTurnsMax caps it. Returns the turns that passed.
  */
 export function skipTurns(st, n) {
+    bindFight(st);
     const max = Number(st.rules.skipTurnsMax) || 0;
     if (st.phase !== 'player' || st.pending || !(max > 0)) return 0;
     const want = Math.max(1, Math.min(max, Math.floor(Number(n) || 1)));
@@ -213,6 +260,7 @@ export function skipTurns(st, n) {
 
 /** Switch a fight-wide situation (weather, mana…) on or off. */
 export function setSituation(st, name, on) {
+    bindFight(st);
     const all = (st.rules.situations || []).map(x => x.name);
     if (!all.includes(name)) return;
     const now = new Set(Array.isArray(st.situations) ? st.situations : (st.rules.situations || []).filter(x => x.on).map(x => x.name));
@@ -224,6 +272,7 @@ export function setSituation(st, name, on) {
 
 /** A finishing blow on a helpless foe (down, bound, surrendered): it dies. Works during the player's turn and after the fight. */
 export function finishOff(st, id, by = null) {
+    bindFight(st);
     const t = byId(st, id);
     if (!helpless(t)) return false;
     const was = t.status;
@@ -236,12 +285,14 @@ export function finishOff(st, id, by = null) {
 
 /** Store the parsed LLM reply for review. */
 export function setReview(st, review) {
+    bindFight(st);
     st.review = review;
     st.phase = 'review';
 }
 
 /** Manual edits from the roster (HP, position, status). */
 export function editCombatant(st, id, field, value) {
+    bindFight(st);
     const c = byId(st, id);
     if (!c) return;
     if (field === 'hp') {
@@ -279,6 +330,7 @@ export function editCombatant(st, id, field, value) {
  * cond = { name, kind: 'stun' | 'buff' | 'debuff' | 'manual', stat, mod, turns }
  */
 export function addManualCondition(st, id, cond) {
+    bindFight(st);
     const c = byId(st, id);
     if (!c) return;
     const x = addCondition(st, c, { ...cond, source: 'you', ...(cond.kind === 'stun' && Number.isFinite(Number(st.rules.stun?.defense)) ? { defMod: Number(st.rules.stun.defense) } : {}) });
@@ -286,6 +338,7 @@ export function addManualCondition(st, id, cond) {
 }
 
 export function removeManualCondition(st, id, i) {
+    bindFight(st);
     const c = byId(st, id);
     const x = c ? removeCondition(c, Number(i)) : null;
     if (x) log(st, `(edit) ${c.id}: removed ${x.kind === 'stun' ? 'stun' : x.name}`);
@@ -299,7 +352,7 @@ function pushTranscript(st, rv) {
 }
 
 export function stepText(s) {
-    return [s.actor, s.action, s.spot !== null && s.spot !== undefined ? `→ a spot ${s.spot} yd toward ${s.target || 'the foe'}` : s.targets?.length > 1 ? `→ ${s.targets.join(', ')}` : s.target && `→ ${s.target}`, s.location && `at the ${s.location}`, s.weapon && `with ${s.weapon}`, s.ammo && `loading ${s.ammo}`, s.power && `power ${s.power}`, s.spot === undefined && s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
+    return [s.actor, s.action, s.spot !== null && s.spot !== undefined ? `→ a spot ${s.spot} yd toward ${s.target || 'the foe'}` : s.targets?.length > 1 ? `→ ${s.targets.join(', ')}` : s.target && `${s.dir === '-' ? 'away from' : '→'} ${s.target}`, s.location && `at the ${s.location}`, s.weapon && `with ${s.weapon}`, s.ammo && `loading ${s.ammo}`, s.power && `power ${s.power}`, s.spot === undefined && s.yards && `${s.yards} yd`].filter(Boolean).join(' ');
 }
 
 
@@ -313,14 +366,15 @@ export function reactionSentence(r, st) {
         if_retreats: `when ${other || 'an opponent'} backs away`,
         if_approached: `when ${other || 'an opponent'} comes closer`,
         if_ally_down: 'when one of its allies goes down',
+        if_asked_consent: 'when asked to agree to a sacrifice',
         if_hp_below: `when its HP drops below ${r.value ?? '?'}`,
     }[r.trigger] || String(r.trigger || '?').replace(/_/g, ' ');
     // a defense of the pack ("defends: Dodge"), no defense, or an action of the rules by its label
     const defense = (st?.pack?.defense?.names || []).find(n => String(n).toLowerCase() === String(r.action || '').toLowerCase());
-    const verb = r.action === 'none' ? "doesn't defend" : defense ? `defends: ${defense}` : `${st?.rules ? actionLabel(st.rules, r.action) : String(r.action || '?').replace(/_/g, ' ')}`;
+    const verb = r.action === 'none' ? "doesn't defend" : r.action === 'agree' || r.action === 'refuse' ? `${r.action}s` : defense ? `defends: ${defense}` : `${st?.rules ? actionLabel(st.rules, r.action) : String(r.action || '?').replace(/_/g, ' ')}`;
     const detail = r.arg ? (defense || effectOf(st?.rules || {}, r.action)?.effect === 'attack' ? ` with ${r.arg}` : ` ${r.arg}`) : '';
     return `${name}: ${when}, ${verb}${detail}.`;
 }
 
 
-const stripStep = ({ actor, action, target, targets, weapon, yards, spot, mod, location, power, posture }) => ({ actor, action, target: target || null, weapon: weapon || null, yards: yards || null, mod: mod || 0, location: location || null, ...(Number(power) > 0 ? { power: Number(power) } : {}), ...(posture ? { posture } : {}), ...(spot !== null && spot !== undefined && spot !== '' ? { spot: Number(spot) } : {}), ...(Array.isArray(targets) && targets.length ? { targets: [...targets] } : {}) });
+const stripStep = ({ actor, action, target, targets, weapon, yards, spot, mod, location, power, posture, dir, ammo }) => ({ actor, action, target: target || null, weapon: weapon || null, yards: yards || null, mod: mod || 0, location: location || null, ...(Number(power) > 0 ? { power: Number(power) } : {}), ...(posture ? { posture } : {}), ...(dir === '-' ? { dir } : {}), ...(ammo ? { ammo } : {}), ...(spot !== null && spot !== undefined && spot !== '' ? { spot: Number(spot) } : {}), ...(Array.isArray(targets) && targets.length ? { targets: [...targets] } : {}) });

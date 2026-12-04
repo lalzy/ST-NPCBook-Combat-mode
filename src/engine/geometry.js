@@ -44,6 +44,13 @@ export function spotPos(st, c, toward, yards) {
 /** The spot an ability is aimed at, in yards from its user: null when it isn't aimed at a spot. */
 export const spotOf = (w, step) => (w?.anywhere && step?.spot !== null && step?.spot !== undefined && step.spot !== '' && Number.isFinite(Number(step.spot)) ? Math.max(0, Number(step.spot)) : null);
 
+/**
+ * Is `c` in a wall that stands at `center` ({ thick, span, from }: attack field wallLine, `from` = where its user stood)?
+ * The space's inWall decides (a line `thick` thick and `span` long, across the way from `from`); on the line, and in a
+ * space without inWall, it is `thick` yards wide: within thick / 2 of the center.
+ */
+export const inWall = (c, center, wall) => (space().inWall ? !!space().inWall(c, center, wall) : distTo(c, center) <= (Number(wall?.thick) || 0) / 2);
+
 /** Can `w` reach a spot `yards` away? */
 export const spotInReach = (w, yards) => (w.ranged ? yards <= (w.range ?? 0) : yards <= Math.max(1, w.reach ?? 1));
 

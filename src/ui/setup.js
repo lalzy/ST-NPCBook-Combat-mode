@@ -6,7 +6,7 @@ import { getCharacters } from '../bridge/rolldice.js';
 import { readStats, readSheet, buildCombatant, assignIds, npcId } from '../engine/combatants.js';
 import { packFor } from '../engine/system.js';
 import { normalizeRules } from '../core/rules.js';
-import { createCombat } from '../engine/state.js';
+import { createCombat, terrainOf } from '../engine/state.js';
 import { startPosture } from '../engine/posture.js';
 import { getCard } from '../bestiary/store.js';
 import { enemyFlag, looksLikeEnemy } from '../bestiary/claim.js';
@@ -28,6 +28,8 @@ const phone = () => window.matchMedia?.('(max-width: 600px)').matches === true;
 /** Desktop design of the setup (window wider than tall): full-window dialog, lanes sized by their cards, wide cards. Otherwise the mobile design. */
 const landscape = () => !phone() && (window.innerWidth || 0) > (window.innerHeight || 0);
 const AMBUSH = [{ value: '', label: 'No ambush: normal turn order' }, { value: 'player', label: 'Your side ambushes' }, { value: 'enemy', label: 'Enemies ambush' }];
+// a hidden ambush (only when the rules have ambushHidden): the ambushers roll to start hidden (Core: Stealth → Hidden)
+const HIDDEN_AMBUSH = (rules) => (rules.ambushHidden ? [{ value: 'player-hidden', label: `Your side ambushes from hiding (${rules.ambushHidden.roll.stat} rolls)` }, { value: 'enemy-hidden', label: `Enemies ambush from hiding (${rules.ambushHidden.roll.stat} rolls)` }] : []);
 const DEFAULT_POS = { party: 0, ally: 2, enemy: 20, neutral: 10 };
 const REMEMBERED = 'you set this before';
 
@@ -159,9 +161,9 @@ function checksHtml(model) {
 /** "Set up the fight" dialog. On confirm, combat mode opens. */
 /**
  * `preset(ch)`: a side set by the story (a "combat" block: src/chat/startBlock.js), { side, count, pos } or null; it
- * wins over the guess. `ambush`: 'enemy' | 'player' | ''.
+ * wins over the guess. `ambush`: 'enemy' | 'player' | 'enemy-hidden' | 'player-hidden' | ''.
  */
-export async function openSetup({ scene = '', include = null, countdowns = [], preset = null, ambush = '' } = {}) {
+export async function openSetup({ scene = '', include = null, countdowns = [], preset = null, ambush = '', terrain = '' } = {}) {
     const c = ctx();
     let chars;
     try { chars = getCharacters(); } catch (e) { toastr.error(e.message, 'Combat Mode'); return; }
@@ -188,7 +190,7 @@ export async function openSetup({ scene = '', include = null, countdowns = [], p
             ...heldRow(rules, ch, readSheet(ch, rules, pack), pack),
         };
     });
-    const model = { scene, first: ambush === 'enemy' ? 'enemy' : 'player', ambush, allyCtl: 'llm', rows, situations: (rules.situations || []).filter(x => x.on).map(x => x.name),
+    const model = { scene, first: String(ambush).startsWith('enemy') ? 'enemy' : 'player', ambush, terrain: terrainOf(rules, terrain), allyCtl: 'llm', rows, situations: (rules.situations || []).filter(x => x.on).map(x => x.name),
         // the fight's countdowns: the LLM's [countdown …] lines (the rules' own are added at the start too); all changeable here
         countdowns: (Array.isArray(countdowns) ? countdowns : []).map(x => ({ text: x.text || '', turns: Number(x.turns) || 1, end: !!x.end, summon: x.summon ? { name: x.summon.name || '', count: Number(x.summon.count) || 1 } : null })) };
     const ordered = rules.initiative?.mode && rules.initiative.mode !== 'side';
@@ -205,13 +207,16 @@ export async function openSetup({ scene = '', include = null, countdowns = [], p
               </label>
               <div class="gc-su-opts">
                 <label class="gc-block gc-su-dk">Ambush:
-                  <select id="gc_ambush_dk" class="text_pole">${options(AMBUSH, model.ambush || (model.first === 'enemy' ? 'enemy' : ''))}</select>
+                  <select id="gc_ambush_dk" class="text_pole">${options([...AMBUSH, ...HIDDEN_AMBUSH(rules)], model.ambush || (model.first === 'enemy' ? 'enemy' : ''))}</select>
                 </label>
                 ${ordered ? `<label class="gc-block gc-su-mb">Ambush <small class="gc-muted">(turn order: ${esc(rules.initiative.mode === 'roll' ? `rolled${rules.initiative.stat ? ` + ${rules.initiative.stat}` : ''}` : `by ${rules.initiative.stat || 'order'}`)})</small>
-                  <select id="gc_ambush" class="text_pole">${options([{ value: '', label: 'No ambush: turn order from the start' }, { value: 'player', label: 'Your side ambushes (one free turn first)' }, { value: 'enemy', label: 'Enemies ambush (one free turn first)' }], model.ambush)}</select>
+                  <select id="gc_ambush" class="text_pole">${options([{ value: '', label: 'No ambush: turn order from the start' }, { value: 'player', label: 'Your side ambushes (one free turn first)' }, { value: 'enemy', label: 'Enemies ambush (one free turn first)' }, ...HIDDEN_AMBUSH(rules)], model.ambush)}</select>
                 </label>` : `<label class="gc-block gc-su-mb">Who acts first
                   <select id="gc_first" class="text_pole">${options([{ value: 'player', label: 'Your side' }, { value: 'enemy', label: 'Enemies (ambush)' }], model.first)}</select>
                 </label>`}
+                ${(rules.terrains?.list || []).length ? `<label class="gc-block gc-su-terrain">Terrain <small class="gc-muted">(from the rules)</small>
+                  <select id="gc_terrain" class="text_pole">${options(rules.terrains.list.map(x => ({ value: x.name, label: x.text ? `${x.name}: ${x.text}` : x.name })), model.terrain)}</select>
+                </label>` : ''}
                 ${(rules.situations || []).length ? `<fieldset class="gc-block gc-su-situations"><legend>Situations <small class="gc-muted">(from the rules; can be changed during the fight)</small></legend>
                   ${rules.situations.map((x, i) => `<label class="checkbox_label" title="${esc(x.text)}"><input type="checkbox" data-situation="${i}"${model.situations.includes(x.name) ? ' checked' : ''}> ${esc(x.name)}</label>`).join('')}
                 </fieldset>` : ''}
@@ -322,12 +327,13 @@ export async function openSetup({ scene = '', include = null, countdowns = [], p
         cdBox?.addEventListener('input', (e) => { if (e.target?.dataset?.cdk === 'text' || e.target?.dataset?.cdk === 'sname') onCd(e); });
         const ambushDk = dlg.querySelector('#gc_ambush_dk');
         dlg.querySelector('#gc_first')?.addEventListener('change', (e) => { model.first = e.target.value; if (ambushDk) ambushDk.value = model.first === 'enemy' ? 'enemy' : ''; });
+        dlg.querySelector('#gc_terrain')?.addEventListener('change', (e) => { model.terrain = e.target.value; });
         dlg.querySelector('#gc_ambush')?.addEventListener('change', (e) => { model.ambush = e.target.value; if (ambushDk) ambushDk.value = model.ambush; });
         // desktop Ambush: overrides the turn order (with a turn order the ambushers get a free turn; by side they go first)
         ambushDk?.addEventListener('change', (e) => {
             const v = e.target.value;
             model.ambush = v;
-            model.first = v === 'enemy' ? 'enemy' : 'player';
+            model.first = v.startsWith('enemy') ? 'enemy' : 'player';
             const a = dlg.querySelector('#gc_ambush'); if (a) a.value = v;
             const f = dlg.querySelector('#gc_first'); if (f) f.value = model.first;
         });
@@ -487,7 +493,7 @@ export async function openSetup({ scene = '', include = null, countdowns = [], p
         const step = await reactionsStep(combatants, rules, pack);
         if (step === 'back') continue;
         if (!step) return;
-        const st = createCombat({ title, scene: model.scene.trim(), combatants, countdowns: fightCds, rules: structuredClone(rules), pack, first: model.first, ambush: ordered ? model.ambush : '', situations: model.situations, reactions: step.reactions });
+        const st = createCombat({ title, scene: model.scene.trim(), combatants, countdowns: fightCds, rules: structuredClone(rules), pack, first: model.first, ambush: ordered || String(model.ambush).endsWith('-hidden') ? model.ambush : '', situations: model.situations, reactions: step.reactions, terrain: model.terrain });
         // the player's side starts: straight to its turn (the reactions are set, so nothing to ask the LLM yet)
         if (st.next === 'player') startPlayerTurn(st);
         openArena(st);

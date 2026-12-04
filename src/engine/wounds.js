@@ -99,6 +99,8 @@ function woundEffect(st, t, loc, e, what, injury) {
         log(st, `${t.id} ${why}: ${Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`).join(', ')} for the rest of the fight`);
     }
     for (const name of e.condition || []) putCondition(st, null, t, name, { injury, source: `wound:${loc.name}` });
+    // a trait for good (onSever.trait: Missing Arm): written to the sheet when the fight ends (heldBack.js spentBack)
+    if (e.trait) (t.lastingTraits ||= []).push({ trait: e.trait, loc: loc.name });
     if (e.stun) stunTarget(st, t, e.stun, why);
     if (e.roll) woundRoll(st, t, e.roll, { ...formulaVars(t), INJURY: injury }, why, 1);
     if (e.dead) woundOutcome(st, t, 'dead', why);
@@ -162,6 +164,7 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
 function trimHeld(st, t) {
     const h = handsOf(st, t);
     if (h.total && !h.free) t.handsGone = true;
+    if (h.total) t.handsLeft = h.free; // working hands (unarmed needs one free: lookup.freeHands)
     if (!h.total || !Array.isArray(t.held)) return;
     if (handsMode(st.rules) && t.inHand) {
         // counting hands: what needs more hands than are left
@@ -238,4 +241,21 @@ export function pushes(st, a, t, w, { damage = 0, injury = 0, margin = 0, from =
             if (!r.success && p.onFailure !== 'none') woundOutcome(st, who, p.onFailure, p.onFailure === 'knockdown' ? 'knocked down' : 'stunned');
         }
     }
+}
+
+/** Remove the first location of `t` that `names` lists (names or groups) and it still has: severed, as a wound would. */
+export function severOne(st, t, names, w = null) {
+    const list = locationList(st, t);
+    const want = names.map(n => String(n).toLowerCase());
+    const loc = want.map(n => list.find(l => (l.name.toLowerCase() === n || (l.groups || []).includes(n)) && t.wounds?.[l.name]?.state !== 'severed')).find(Boolean);
+    if (!loc) { log(st, `${t.id} has no ${want.join(' or ')} left to give up`); return null; }
+    t.wounds ||= {};
+    const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
+    const was = s.state;
+    s.state = 'severed';
+    log(st, `${t.id}'s ${loc.name} is gone${w ? ` (${w.name})` : ''}`);
+    if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', 0);
+    woundEffect(st, t, loc, loc.onSever, 'severed', 0);
+    trimHeld(st, t);
+    return loc;
 }

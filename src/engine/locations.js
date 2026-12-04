@@ -15,6 +15,7 @@
 import { formOf } from './homebrew.js';
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { rollDice, sum } from './dice.js';
+import { locationsOf } from './vars.js';
 
 /** "3-4, 9-10, 17" → Set {3, 4, 9, 10, 17}. */
 export function parseTotals(text) {
@@ -42,14 +43,27 @@ export const locationsOn = (st, t = null) => {
     if (Array.isArray(b?.list) && b.list.length) return true;
     return !t && Object.values(st.rules?.bodies || {}).some(x => x.list?.length);
 };
-export const locationList = (st, t = null) => { const b = bodyOf(st, t); return Array.isArray(b?.list) ? b.list : []; };
+/** The locations of `t`, with copies made (a location's `copies`, an effect's locationCopies: a hydra's heads). */
+export const locationList = (st, t = null) => { const b = bodyOf(st, t); return locationsOf(t, Array.isArray(b?.list) ? b.list : []); };
+const severed = (t, l) => t?.wounds?.[l.name]?.state === 'severed';
+
+/**
+ * lifeLocations (an effect: "head"): how many locations of that name or group `t` still has (not severed); null when
+ * it has no such effect. While any are left it can't go down or die from HP; with none left it dies.
+ */
+export function lifeLeft(st, t) {
+    const g = String(formOf(t).lifeLocations || t?.homebrew?.lifeLocations || '').trim().toLowerCase();
+    if (!g) return null;
+    return locationList(st, t).filter(l => (l.name.toLowerCase() === g || (l.groups || []).includes(g)) && !severed(t, l)).length;
+}
 
 /** The location with this name on `t` ('' / unknown = null). Group names ("arms") find the first location in the group. */
 export function findLocation(st, name, t = null) {
     const n = String(name || '').trim().toLowerCase();
     if (!n) return null;
     const list = locationList(st, t);
-    return list.find(l => l.name.toLowerCase() === n) || list.find(l => (l.groups || []).includes(n)) || null;
+    // a group: the first of it still there (a hydra's next head), else the first
+    return list.find(l => l.name.toLowerCase() === n) || list.find(l => (l.groups || []).includes(n) && !severed(t, l)) || list.find(l => (l.groups || []).includes(n)) || null;
 }
 
 /** Where an unaimed hit on `t` lands: the random roll (when its table has one), else the default location. */
@@ -59,8 +73,11 @@ export function randomLocation(st, t = null) {
     if (m) {
         const dice = rollDice(Number(m[1]), Number(m[2]));
         const total = sum(dice);
-        const hit = locationList(st, t).find(l => l.roll && parseTotals(l.roll).has(total));
-        if (hit) return { loc: hit, roll: total };
+        const all = locationList(st, t).filter(l => l.roll && parseTotals(l.roll).has(total));
+        // copies of one location (heads) share its roll: one of those still there, at random
+        const left = all.filter(l => !severed(t, l));
+        const pick = left.length ? left : all;
+        if (pick.length) return { loc: pick[Math.floor(Math.random() * pick.length)], roll: total };
     }
     return { loc: findLocation(st, H.default, t), roll: null };
 }

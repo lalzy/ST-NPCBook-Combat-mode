@@ -13,6 +13,7 @@ import { validateReview } from '../engine/validate.js';
 import { parseReply } from '../llm/parse.js';
 import { buildPrompt, DEFAULT_SYSTEM_PROMPT, FINALE_SYSTEM_PROMPT, buildFinalePrompt, parseFinale } from '../llm/prompt.js';
 import { askLlm } from '../llm/call.js';
+import { consentPrompt, parseConsent, CONSENT_SYSTEM_PROMPT } from './consent.js';
 import { sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
 import { normalizeForm, stepFields, actionGate, dirTurn, weaponBlock, chargeList, formSpot, ANYWHERE } from './views/player.js';
@@ -55,6 +56,8 @@ export function openArena(state) {
     st = state;
     ui = freshUi();
     hooks.summon = characterNamed; // summons and countdowns bring characters in from the scene / Bestiary
+    // transformations (a condition with a race): the character sheet gives the character in that race's form
+    hooks.form = (c, race, opts = {}) => window.NPCBookSheet?.formCharacter?.(c.npcId, race, opts) ?? null;
     hooks.reactions = (c) => (c.npcId ? window.NPCBook?.getExtData?.(c.npcId, REACTIONS_ID) ?? null : null); // a joiner's own table
     root = document.createElement('div');
     root.id = 'gc_overlay';
@@ -132,6 +135,7 @@ function renderDesktop() {
     const keep = switched ? [] : [...root.querySelectorAll(DESK_SCROLLERS)].map(el => el.scrollTop);
     root.innerHTML = desktopView(st, ui, win) + choiceModal(st, ui);
     if (st.phase === 'review' && !st.pending) arrangeReview(root);
+    if (st.pending?.type === 'consent' && st.pending.llm) queueMicrotask(runConsent);
     drawPanels(root.querySelector('.gc-dk-main'), st, { prepend: true });
     [...root.querySelectorAll(DESK_SCROLLERS)].forEach((el, i) => { if (keep[i] !== undefined) el.scrollTop = keep[i]; });
     if (switched) { const tr = root.querySelector('.gc-dk-main .gc-transcript'); if (tr) tr.scrollTop = tr.scrollHeight; }
@@ -158,6 +162,7 @@ function render() {
         </div>
       </div>${choiceModal(st, ui)}`;
     drawPanels(root.querySelector('.gc-right'), st);
+    if (st.pending?.type === 'consent' && st.pending.llm) queueMicrotask(runConsent);
     [...root.querySelectorAll('.gc-transcript, .gc-turn')].forEach((el, i) => { if (scrollers[i] !== undefined) el.scrollTop = scrollers[i]; });
     if (st.phase === 'over' && !st.finale) queueMicrotask(runFinale);
 }
@@ -204,6 +209,19 @@ function change(fn, { undoable = true } = {}) {
 }
 
 // ── LLM ────────────────────────────────────────────────────────────────
+
+/** A consent question for a character the LLM plays: the LLM answers for it (ui/consent.js); an error is a refusal. */
+let consentAsked = null;
+async function runConsent() {
+    const mine = st;
+    const p = mine?.pending;
+    if (!p || p.type !== 'consent' || !p.llm || consentAsked === p) return;
+    consentAsked = p;
+    let yes = false;
+    try { yes = parseConsent(await askLlm(consentPrompt(mine, p), CONSENT_SYSTEM_PROMPT)); } catch (e) { console.warn('[Combat Mode] consent question failed: refused', e); }
+    if (st !== mine || mine.pending !== p) return;
+    change(s => choose(s, yes));
+}
 
 async function ask() {
     const mine = st;
@@ -410,6 +428,7 @@ async function onClick(e) {
             return render();
         }
         case 'choose':
+        case 'consent':
         case 'spend-more':
         case 'spend-less':
         case 'spend-done': {

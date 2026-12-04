@@ -47,6 +47,8 @@ export function lowerCost(rules, cost, steps = 0) {
 /** Is a cost text one the economy reads? (kind names are checked against `names`) */
 export function costOk(v, names) {
   const s = lc(v);
+  // a combined cost: "primary + minor" (each part must be one the economy reads)
+  if (s.includes('+')) return s.split('+').every(x => x.trim() && costOk(x.trim(), names));
   if (['free', 'turn', 'never', 'action'].includes(s)) return true;
   if (/^\d+$/.test(s)) return true;
   const m = /^(\d+)\s+([a-z][a-z0-9_-]*)$/.exec(s);
@@ -65,6 +67,14 @@ export function readCost(rules, v) {
   if (s === 'turn') return { turn: true };
   if (s === 'never') return { never: true };
   if (/^\d+$/.test(s)) return { kind: names[0], n: Number(s) };
+  // a combined cost ("primary + minor"): every part is paid
+  if (s.includes('+')) {
+    const parts = s.split('+').map(x => readCost(rules, x.trim()));
+    if (parts.some(x => x.never || x.turn)) return { never: true };
+    const all = parts.filter(x => !x.free);
+    if (!all.length) return { free: true };
+    return all.length === 1 ? all[0] : { kind: all[0].kind, n: all[0].n, all };
+  }
   const m = /^(\d+)\s+([a-z][a-z0-9_-]*)$/.exec(s);
   const n = m ? Number(m[1]) : 1;
   const k = m ? m[2] : s;
@@ -79,6 +89,7 @@ export function costWords(rules, v) {
   if (c.free) return 'free';
   if (c.turn) return 'the whole turn';
   if (c.never) return 'not allowed';
+  if (c.all) return c.all.map(x => costWords(rules, x)).join(' + ');
   return economyOf(rules).legacy ? `${c.n} action${c.n === 1 ? '' : 's'}` : `${c.n} ${c.kind}`;
 }
 
@@ -134,6 +145,17 @@ export function pay(rules, c, cost, { enforce = true } = {}) {
     for (const [x, n] of paid) add(c, x, n);
     return { ok: true, paid };
   }
+  if (k.all) {
+    // a combined cost: each part in turn; refused as a whole when one can't be paid
+    const paid = [];
+    let over = false;
+    for (const part of k.all) {
+      const r = pay(rules, c, part, { enforce });
+      if (!r.ok) { refund(c, paid); return { ok: false, paid: [], why: r.why }; }
+      paid.push(...r.paid); over = over || !!r.over;
+    }
+    return { ok: true, paid, over };
+  }
   const E = economyOf(rules);
   const from = [k.kind, ...((E.uses || {})[k.kind] || [])];
   let need = k.n;
@@ -182,13 +204,22 @@ export function resetUse(rules, c, owed = 0) {
   c.usedBy = {};
   c.used = 0;
   delete c.overrideUse; // "override resource" is for one turn only
+  delete c.costUses; // effects' per-turn action costs (a free bandage a turn) count again
   if (owed) add(c, E.extra || E.kinds[0].name, owed);
 }
 
 /** Can `c` still pay `cost` this turn? */
 export function canPay(rules, c, cost) {
-  const copy = { ...c, usedBy: { ...usedOf(c) } };
-  return pay(rules, copy, cost, { enforce: true }).ok;
+  // tried on `c` itself and put back as it was: a copy would lose what is bound to the real one (the fight its
+  // variables come from: a hydra's {LOCS_HEAD} actions)
+  const hadUsedBy = Object.prototype.hasOwnProperty.call(c, 'usedBy'), usedBy = c.usedBy;
+  const hadUsed = Object.prototype.hasOwnProperty.call(c, 'used'), used = c.used;
+  try {
+    return pay(rules, c, cost, { enforce: true }).ok;
+  } finally {
+    if (hadUsedBy) c.usedBy = usedBy; else delete c.usedBy;
+    if (hadUsed) c.used = used; else delete c.used;
+  }
 }
 
 /** Every action id by what it costs, for the LLM: "attack, cast: 1 main; move, retreat, ready: 1 move; hold: free". */
@@ -213,6 +244,6 @@ export function gate(rules, c, cost) {
   if (k.never) return { ok: !!c.overrideUse, spent: [], why: 'the rules don\'t allow it', never: true };
   if (canPay(rules, c, k)) return { ok: true, spent: [] };
   const left = leftOf(rules, c);
-  const spent = k.turn ? Object.keys(left).filter(x => left[x] < capacity(rules, c)[x]) : [k.kind];
+  const spent = k.turn ? Object.keys(left).filter(x => left[x] < capacity(rules, c)[x]) : k.all ? [...new Set(k.all.map(x => x.kind))].filter(x => !canPay(rules, c, x)) : [k.kind];
   return { ok: !!c.overrideUse, spent, why: noneLeftText(rules, c, k) };
 }

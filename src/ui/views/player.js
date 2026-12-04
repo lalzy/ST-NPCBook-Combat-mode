@@ -117,7 +117,8 @@ export function playerView(st, form, ui = {}) {
   if (!mine.length) return '<p class="gc-muted">None of your combatants can act. Press Next turn.</p>';
   const f = normalizeForm(st, form);
   const actor = mine.find(c => c.id === f.actor);
-  const actions = [...allActionIds(st.rules), { value: FREEFORM, label: '✎ free-form (describe it)' }];
+  // Cancel transformation (effect revert) only for one that is transformed
+  const actions = [...allActionIds(st.rules).filter(id => effectOf(st.rules, id)?.effect !== 'revert' || actor?.shape), { value: FREEFORM, label: '✎ free-form (describe it)' }];
   const free = f.action === FREEFORM;
   // changing posture (rules.postures): pick the posture, with what it costs from the one it is in
   const eff = free ? null : effectOf(st.rules, f.action);
