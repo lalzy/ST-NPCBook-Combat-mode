@@ -130,6 +130,9 @@ export function normalizeMacroDef(d, bad = null) {
     spareAllies: words(d.spareAllies),
     // attacks / abilities (keywords) and actions (their effect: flee, surrender…) it can't use
     blocks: words(d.blocks).map(x => x.toLowerCase()),
+    // true: its blocks pass down to all it brings in (summoned, raised, placed), and on to what those bring in: a
+    // pacifist's wolf never bites either
+    passDown: d.passDown === true,
     // reactions it can't use, by name or "*" (a berserker's no defense at all)
     noReactions: words(d.noReactions).map(x => x.toLowerCase()),
     // its rolls are never critical successes (a success instead)
@@ -144,8 +147,21 @@ export function normalizeMacroDef(d, bad = null) {
     overfill: d.overfill === true,
     // a corpse it eats (an attack with corpse: eaten) gives it the corpse's max health, on top of its own, uncapped
     gorge: d.gorge === true,
+    // nothing brings it back to life (attack field resurrect does nothing to it: a soul beyond return)
+    noResurrect: d.noResurrect === true,
+    // its wounds never heal back (attack field regrow does nothing to it: a war god's scars)
+    noRegrow: d.noRegrow === true,
+    // hit locations (names or groups) whose severing doesn't kill or down it (an onSever dead / down): a skeleton's head
+    surviveSever: words(d.surviveSever).map(x => x.toLowerCase()),
+    // hit locations (names or groups) whose severing is final: nothing ever brings it back (t.noReturn), and
+    // finalTrait (a sheet trait name) goes on its sheet after the fight: a war god incarnate's head
+    finalSever: words(d.finalSever).map(x => x.toLowerCase()),
+    finalTrait: str(d.finalTrait),
     // it can hold nothing (hands like clubs): no weapon, shield or item in hand; unarmed attacks still work
     noHold: d.noHold === true,
+    // it must close in: every move goes toward its nearest enemy, never away or past it (the text: logged when a move is
+    // turned or refused: the war god's curse)
+    mustClose: str(d.mustClose),
     // what it holds (a condition with breakFree it put on: a pin) is harder to break: the one held must make this roll
     // to break free ({ stat, mod }: the mod a formula, the holder's variables T_ first), when the hold has no roll of its own
     holdFast: d.holdFast && typeof d.holdFast === 'object' && str(d.holdFast.stat) ? { stat: str(d.holdFast.stat), mod: str(d.holdFast.mod) } : null,
@@ -189,6 +205,9 @@ export function normalizeMacroDef(d, bad = null) {
     passesSolid: d.passesSolid === true,
     // its mods only count while this formula is true (read live: {HANDS_USED} 1 = one hand full, the other empty)
     while: formulaOf(d.while, [...params, 'HANDS_USED'], `${at} while`, bad),
+    // with while: it only starts once this formula is true, then holds while `while` is (an old maw becomes an awesome
+    // beast at 60 Health and stays one down to 30)
+    gainWhen: formulaOf(d.gainWhen, [...params, 'HANDS_USED'], `${at} gainWhen`, bad),
     // what its abilities cost: a formula on {COST} (and {LEVEL}), for those whose keywords match `only` and, with
     // costSkill, that are rolled with that skill (a school of magic)
     abilityCost: formulaOf(d.abilityCost, [...params, 'COST', 'LEVEL'], `${at} abilityCost`, bad),
@@ -280,6 +299,12 @@ function attackFields(d, params, at, bad) {
   // regrow: lost and crippled limbs come back (its wounds there heal, the conditions they brought end); one missing from
   // the start (a sheet's Missing Arm) too: that trait comes off the sheet when the fight is over
   if (d.regrow === true) out.regrow = true;
+  // reattach { within, limbs: [{ group, trait, unless }] }: a fresh limb in place of one severed no more than `within`
+  // rounds ago, of a group a limbs entry names (arm, leg); that entry's trait goes on the sheet after the fight, and it
+  // is refused while the one it is used on has that entry's effect `unless` (or got its trait this fight)
+  const RA = obj(d.reattach);
+  const RL = arr(RA?.limbs).map(obj).filter(x => x && str(x.group)).map(x => ({ group: str(x.group).toLowerCase(), trait: str(x.trait), unless: str(x.unless).toLowerCase() }));
+  if (RA && RL.length) out.reattach = { within: Math.max(0, Math.floor(Number(RA.within) || 0)), limbs: RL };
   // unsparing: it spares nobody (a spare-allies trait such as Controlled Chaos doesn't keep its side out), and its own
   // side resists it like anyone else
   if (d.unsparing === true) out.unsparing = true;
@@ -297,6 +322,9 @@ function attackFields(d, params, at, bad) {
   if (d.extraTurn === true) out.extraTurn = true;
   // resurrect: the share of its max HP (a formula): used on a corpse (onCorpse states), it lives again with that much HP
   if (f(d.resurrect, 'resurrect')) out.resurrect = f(d.resurrect, 'resurrect');
+  // lastChance (a trait name, or true): a failed roll of it on the dead (a resurrection gone wrong) and that one can never
+  // be brought back: nothing resurrects it again, and the trait named goes on its sheet after the fight
+  if (d.lastChance === true || str(d.lastChance)) out.lastChance = d.lastChance === true ? true : str(d.lastChance);
   // place: { name, turns }: aimed at an empty spot, it brings that Bestiary creature in there (a wall, a tree) on the
   // user's side for `turns` rounds (0: the whole fight); a spot someone stands on is taken: nothing happens
   const PL = obj(d.place);
@@ -324,7 +352,10 @@ function attackFields(d, params, at, bad) {
   const V = obj(d.volley);
   if (V && f(V.count, 'volley.count')) {
     const G = obj(V.ground);
-    out.volley = { count: f(V.count, 'volley.count'), miss: f(V.miss, 'volley.miss') || '0',
+    // random: each strike falls on someone on the field at random (any side, the user too; no range), from the first
+    // `prefer` group anyone is in (formulas on each one's variables: "{WORN_METAL} > 0"), else from everyone
+    const PR = arr(V.prefer).map(x => f(x, 'volley.prefer')).filter(Boolean);
+    out.volley = { count: f(V.count, 'volley.count'), miss: f(V.miss, 'volley.miss') || '0', ...(V.random === true ? { random: true, prefer: PR } : {}),
       ...(G ? { ground: { radius: f(G.radius, 'volley.ground.radius') || '1', turns: f(G.turns, 'volley.ground.turns') || '1', condition: arr(G.condition).map(x => str(x)).filter(Boolean) } } : {}) };
   }
   // allyHeal: a formula: an area attack's own side caught in it (the user too) is healed that much instead of hit (consecrated ground)
@@ -513,7 +544,7 @@ function dealTypes(fields, table) {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noHold: false, holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
+const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -588,7 +619,7 @@ export function macroEffects(macros, table, vars = {}) {
       if (def.holdsLine) fx.holdsLine = true;
       for (const k of def.readyFree || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.readyFree.includes(x)) fx.readyFree.push(x); }
       for (const k of def.spareAllies || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.spareAllies.includes(x)) fx.spareAllies.push(x); }
-      for (const k of def.blocks || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.blocks.includes(x)) fx.blocks.push(x); }
+      for (const k of def.blocks || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.blocks.includes(x)) fx.blocks.push(x); if (x && def.passDown && !fx.passDown.includes(x)) fx.passDown.push(x); }
       for (const k of def.noReactions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.noReactions.includes(x)) fx.noReactions.push(x); }
       if (def.noCrit) fx.noCrit = true;
       if (def.noAmbush) fx.noAmbush = true;
@@ -596,7 +627,13 @@ export function macroEffects(macros, table, vars = {}) {
       if (def.noTempHp) fx.noTempHp = true;
       if (def.overfill) fx.overfill = true;
       if (def.gorge) fx.gorge = true;
+      if (def.noResurrect) fx.noResurrect = true;
+      if (def.noRegrow) fx.noRegrow = true;
+      for (const k of def.surviveSever || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.surviveSever.includes(x)) fx.surviveSever.push(x); }
+      for (const k of def.finalSever || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.finalSever.includes(x)) fx.finalSever.push(x); }
+      if (def.finalTrait) fx.finalTrait = fill(def.finalTrait, values);
       if (def.noHold) fx.noHold = true;
+      if (def.mustClose) fx.mustClose = def.mustClose;
       if (def.holdFast?.stat) fx.holdFast = { stat: fill(def.holdFast.stat, values), mod: fill(def.holdFast.mod || '', values) };
       if (def.lifeLocations) fx.lifeLocations = fill(def.lifeLocations, values).toLowerCase();
       for (const k of def.missing || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.missing.includes(x)) { fx.missing.push(x); if (str(m?.from)) fx.missingFrom[x] = str(m.from); } }
@@ -628,7 +665,7 @@ export function macroEffects(macros, table, vars = {}) {
       if (def.reloadDown) fx.reloadDown += Math.max(0, Math.floor(ev(def.reloadDown, 0)));
       if (def.temporary) { const n = Math.floor(ev(def.temporary, 0)); if (n > 0 && (!fx.temporary || n < fx.temporary)) { fx.temporary = n; fx.temporaryEnd = fill(def.temporaryEnd, values).toLowerCase() === 'die' ? 'die' : 'vanish'; } }
       // with a `while` formula, the immunity holds only while it is true (read live: an old maw's deathless hide)
-      for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (!x) continue; if (def.while) fx.liveImmune.push({ while: subst(def.while, values, def), name: x, from: str(m?.from) || def.name }); else if (!fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
+      for (const k of def.immuneConditions || []) { const x = fill(k, values).toLowerCase(); if (!x) continue; if (def.while) fx.liveImmune.push({ while: subst(def.while, values, def), ...(def.gainWhen ? { gain: subst(def.gainWhen, values, def), fx: def.name } : {}), name: x, from: str(m?.from) || def.name }); else if (!fx.immuneConditions.includes(x)) fx.immuneConditions.push(x); }
       for (const [k, f] of Object.entries(def.pools || {})) fx.pools[k] = (fx.pools[k] || 0) + Math.round(ev(f, 0));
       if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: dealTypes(substFields(def.attack, values, def), table) });
       if (def.attack?.deals && !fx.dealEffects.includes(def.name)) fx.dealEffects.push(def.name);
@@ -751,7 +788,26 @@ export function damageTakenMult(t, w) {
  */
 export function immuneToCondition(t, name, vars, nameMatches) {
   if (nameMatches(t?.homebrew?.immuneConditions, name)) return true;
-  return (t?.homebrew?.liveImmune || []).some(x => nameMatches([x.name], name) && (evalFormula(x.while, vars) || 0) !== 0);
+  return (t?.homebrew?.liveImmune || []).some(x => nameMatches([x.name], name) && liveOn(t, x, vars));
+}
+
+/**
+ * Is a live immunity on now? Without `gain` while its `while` holds; with one it is a latch (t.latches): on once `gain`
+ * holds, off once `while` doesn't, and in between as it was.
+ */
+function liveOn(t, x, vars) {
+  const holds = (evalFormula(x.while, vars) || 0) !== 0;
+  if (!x.gain) return holds;
+  const k = `${x.from}|${x.name}`;
+  const L = (t.latches ||= {});
+  if (L[k] && !holds) L[k] = false;
+  else if (!L[k] && holds && (evalFormula(x.gain, vars) || 0) !== 0) L[k] = true;
+  return !!L[k];
+}
+
+/** Bring t's latches up to date with `vars` (its variables at one moment: the Health before a change, then after). */
+export function updateLatches(t, vars) {
+  for (const x of t?.homebrew?.liveImmune || []) if (x.gain) liveOn(t, x, vars);
 }
 
 /** Does no healing reach `t` (home-brew noHeal)? Logged once per heal by the caller. */
@@ -792,13 +848,9 @@ export const scopeMatches = (x, w) => onlyMatches(x?.only, w) && notExcepted(x, 
 
 /**
  * An always-on modifier from macros (`all` covers attack, defense, skill and resist), plus the scoped ones
- * (`only`) that match attack `w`, plus the fight's situations (c.situations, set by applySituations).
+ * (`only`) that match attack `w`, plus the fight's situations (c.situations, set by applySituations), as named parts
+ * ([{ label, n }], zeros left out), for the roll's shown math.
  */
-export function macroMod(c, stat, w = null) {
-  return macroParts(c, stat, w).reduce((n, x) => n + x.n, 0);
-}
-
-/** macroMod as named parts ([{ label, n }], zeros left out), for the roll's shown math. */
 export function macroParts(c, stat, w = null) {
   const out = [];
   const add = (label, n) => { if (n) out.push({ label, n }); };

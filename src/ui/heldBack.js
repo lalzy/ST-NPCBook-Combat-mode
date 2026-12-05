@@ -71,6 +71,9 @@ export function spentBack(st) {
         // limbs lost for good (a location's onSever.trait: Missing Arm / Missing Leg), one trait per limb still severed
         const lost = lostTraits(c);
         if (lost.length && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { traits: { add: lost } })?.ok, 'lost limbs');
+        // traits a fight put on it for good (attack field lastChance: a resurrection that failed)
+        const gained = (c.gainedTraits || []).filter(x => !lost.includes(x));
+        if (gained.length && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { traits: { add: gained } })?.ok, 'traits gained');
         // limbs grown back (attack field regrow) that were missing from the start: that trait comes off
         const back = (c.regrownTraits || []).filter(x => !lost.includes(x));
         if (back.length && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { traits: { remove: back } })?.ok, 'regrown limbs');

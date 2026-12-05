@@ -17,7 +17,6 @@ import { consentPrompt, parseConsent, CONSENT_SYSTEM_PROMPT } from './consent.js
 import { sendAsUser } from '../bridge/rolldice.js';
 import { buildSummary } from './summary.js';
 import { normalizeForm, stepFields, actionGate, dirTurn, weaponBlock, chargeList, formSpot, ANYWHERE } from './views/player.js';
-import { effectOf } from '../engine/lookup.js';
 import { proposeCheck, narrativeAction, applyJudgement, judgePrompt, parseJudgement, rollOptions, buildImprovised, attackIntent, fallbackIntent, intentOf } from '../engine/narrative.js';
 import { attrName, attrRoll } from '../engine/effects.js';
 import { packOf } from '../engine/system.js';
@@ -465,7 +464,6 @@ async function onClick(e) {
         }
         case 'tr-del':
             change(s => s.transcript.splice(Number(d.i), 1));
-            return;
     }
 }
 
@@ -561,12 +559,7 @@ async function copyText(text) {
 }
 
 function downloadDebug() {
-    const blob = new Blob([JSON.stringify(debugEntries(), null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `combat-mode-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    window.NPCBook.util.downloadJson(debugEntries(), `combat-mode-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 }
 
 function onChange(e) {

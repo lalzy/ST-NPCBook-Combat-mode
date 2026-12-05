@@ -5,7 +5,7 @@
 // An effect has the shape of a home-brew definition (src/engine/homebrew.js): { name, aliases, params, defaults, text,
 // actions, actionsTimes, immune, damageTaken, mods, attack fields… }. Names are lower-case words joined by "-".
 import { settings, saveSettings } from '../core/settings.js';
-import { normalizeMacroDef, normalizeMacroDefs } from '../engine/homebrew.js';
+import { normalizeMacroDef } from '../engine/homebrew.js';
 import { templateRules } from '../ui/rulesTemplates.js';
 import { BUILT_INS } from '../core/builtins.js';
 
@@ -38,11 +38,6 @@ function templateEffects() {
 /** Every effect as written (copies), sorted by name. */
 export function effectList() {
     return store().map(copy).filter(d => d && str(d.name)).sort((a, b) => str(a.name).localeCompare(str(b.name)));
-}
-
-/** Every effect, cleaned for the engine (bad formulas dropped; `bad` collects the problems). */
-export function effectDefs(bad = null) {
-    return normalizeMacroDefs(store(), bad);
 }
 
 const keyOf = (name) => str(name).toLowerCase().replace(/^\{\{|\}\}$/g, '').trim();
@@ -82,7 +77,7 @@ export function effectProblems(d) {
 
 function changed() {
     saveSettings();
-    try { document.dispatchEvent(new CustomEvent(EFFECTS_EVENT, { detail: effectList().map(effectSummary) })); } catch { /* outside a browser */ }
+    document.dispatchEvent(new CustomEvent(EFFECTS_EVENT, { detail: effectList().map(effectSummary) }));
 }
 
 /** Add or replace an effect (by name). `was`: the name it had, when it was renamed. Returns the problems ([] = saved). */

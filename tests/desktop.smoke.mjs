@@ -1,9 +1,11 @@
-// Desktop / browser design: the battle board with several PCs, allies and enemies. Phone design: unchanged views.
+// Desktop / browser design (views/desktop.js): the desktop card with several PCs, allies and enemies. Phone design: unchanged views.
 import { packFor } from '../src/engine/system.js';
 import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement });
 const G = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { testRollDice } = await import(`${G}/tests/setup-system.mjs`); // Roll Dice: its system API and dice, on this window
+window.RollDice = testRollDice();
 const { BOB, MAGE, SPEARMAN, ARCHER } = await import(`${G}/tests/fixtures.mjs`);
 
 let phone = false;
@@ -21,7 +23,7 @@ const { normalizeRules } = await import(`${G}/src/core/rules.js`);
 const { buildCombatant, assignIds } = await import(`${G}/src/engine/combatants.js`);
 const { createCombat } = await import(`${G}/src/engine/state.js`);
 const { openArena, closeArena } = await import(`${G}/src/ui/arena.js`);
-const { layoutMode } = await import(`${G}/src/ui/layout.js`);
+const { wantsDesktop } = await import(`${G}/src/ui/views/desktop.js`);
 
 const rules = normalizeRules({});
 const entries = assignIds([
@@ -36,27 +38,21 @@ const entries = assignIds([
 const st = createCombat({ title: 'Big fight', scene: 'Road', combatants: entries.map(e => buildCombatant(e.ch, e, rules, packFor(rules, 'classic-3d6'))), rules, pack: packFor(rules, 'classic-3d6'), first: 'player' });
 st.phase = 'player';
 
-ok(layoutMode() === 'desktop', 'wide screen uses the desktop design');
+ok(wantsDesktop() === true, 'wide screen uses the desktop design (the check the arena uses)');
 openArena(st);
 ok($('#gc_overlay').classList.contains('gc-desk'), 'overlay marked as desktop');
-ok($('.gc-dk-board') && !$('.gc-main'), 'battle board drawn, not the phone layout');
-ok($$('.gc-dk-lane-ours .gc-dk-party').length === 3, '3 PCs in the party group');
-ok($$('.gc-dk-lane-ours .gc-dk-ally').length === 2, '2 allies in the allies group');
-ok($$('.gc-dk-lane-theirs .gc-dk-enemy').length === 9, '9 enemies in the enemy lane');
-ok($('.gc-dk-center .gc-turn [data-act="do"]'), 'turn controls in the centre column');
-ok($('.gc-dk-log .gc-transcript'), 'transcript column');
-ok($('.gc-dk-actor b')?.textContent === 'bob', 'first PC is acting');
-
-click($('[data-act="pick-actor"][data-id="mira"]'));
-ok($('[data-form="actor"]').value === 'mira' && $('.gc-dk-actor b')?.textContent === 'mira', 'Act button switches the actor');
-click($('[data-act="pick-target"][data-id="goblin#4"]'));
-ok($('[data-form="target"]').value === 'goblin#4' && $('.gc-dk-target b')?.textContent === 'goblin#4', 'Target button picks the target');
+ok($('.gc-dk-shell') && !$('.gc-main'), 'desktop card drawn, not the phone layout');
+ok($$('.gc-dk-friends .gc-dk-side-party .gc-dk-party').length === 3, '3 PCs in the party group');
+ok($$('.gc-dk-friends .gc-dk-side-ally .gc-dk-ally').length === 2, '2 allies in the allies group');
+ok($$('.gc-dk-side-enemy .gc-dk-enemy').length === 9, '9 enemies on the enemy side');
+ok($('.gc-dk-main .gc-turn'), 'turn controls in the main column');
+ok($('.gc-dk-main .gc-transcript'), 'transcript in the main column');
 
 const hp = $('[data-roster="goblin#2"][data-f="hp"]'); hp.value = '4'; hp.dispatchEvent(new window.Event('change', { bubbles: true }));
 ok(meta.NPC_Book_Combat.combatants.find(c => c.id === 'goblin#2').hp === 4, 'HP edit on a desktop card is saved');
 
 phone = true;
 window.dispatchEvent(new window.Event('resize'));
-ok(!$('#gc_overlay').classList.contains('gc-desk') && $('.gc-main .gc-roster') && !$('.gc-dk-board'), 'phone width switches to the phone design');
+ok(!$('#gc_overlay').classList.contains('gc-desk') && $('.gc-main .gc-roster') && !$('.gc-dk-shell'), 'phone width switches to the phone design');
 closeArena({ save: false });
 console.log('\nALL DESKTOP SMOKE CHECKS PASSED');

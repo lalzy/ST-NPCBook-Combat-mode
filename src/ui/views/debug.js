@@ -89,7 +89,7 @@ export function debugView(st, ui) {
       </div>`;
     const fightBlocks = `
         ${section('sheets', `Combatants: full stat sheets (${st.combatants.length})`, sheetsBlock(st), ui)}
-        ${section('rolls', `Combat rolls: ${rollLog().length} logged, by combatant`, rollsBlock(ui), ui)}`;
+        ${section('rolls', `Combat rolls: ${rollLog().length} logged, by combatant`, rollsBlock(), ui)}`;
     if (!e) return `<section class="gc-debug">${head}<div class="gc-muted gc-small">No LLM call logged yet. Press Next turn or Ask again.</div>${section('parse', 'Parse (current reply)', parseBlock(st), ui)}${fightBlocks}</section>`;
 
     const status = e.pending ? `${icon('spinner fa-spin')} waiting for the reply…`
@@ -140,7 +140,7 @@ function sheetsBlock(st) {
 }
 
 /** Every combat roll, grouped by combatant and kind, with how often it succeeded vs how often it should. */
-function rollsBlock(ui) {
+function rollsBlock() {
     const list = rollLog();
     if (!list.length) return '<div class="gc-muted gc-small">No rolls yet. Rolls are recorded while Debug is on.</div>';
     const rows = rollStats(list).map(g => {

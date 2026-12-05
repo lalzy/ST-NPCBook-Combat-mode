@@ -1,3 +1,12 @@
+# 0.8.6
+- Fixing leftover code
+- fixing unit tests
+- Balance changes to core ruleset
+- Added Attack of Opportunity system
+- Adding/changing traits for more T10. T10 is now an Signature trait set (Which define your build and truly make you peak).
+- Changed (innate) abilities to actual real abilities, and spells to spells (instead of as 'abilities')
+
+
 # 0.8.5
 - Bug fixing of mechanics.
 - Balancing for Core rules (such as fatigue being more punishing)

@@ -8,7 +8,7 @@ import { attrRoles, MODES, rollOptions, checkTarget, weaponText, capsOf, narrati
 import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
-import { actionsOf, pool, isReady, isReadyFree, allActionIds, effectOf, actionLabel, pickWeapon, pickAbility, reachText } from '../../engine/lookup.js';
+import { pool, isReady, isReadyFree, allActionIds, effectOf, actionLabel, pickWeapon, pickAbility, fitsAbility, abilitiesFor, reachText } from '../../engine/lookup.js';
 import { postureChoices, postureText, costText, postureCost } from '../../engine/posture.js';
 import { formOf, shownFields, fieldLabel } from '../../engine/forms.js';
 import { economyOf, leftOf, costWords, stepCost, capacity, gate } from '../../engine/economy.js';
@@ -44,7 +44,7 @@ export function normalizeForm(st, form) {
   // selected is always what Do it sends (no "previous used" entry).
   const eff = effectOf(st.rules, f.action)?.effect;
   if (actor) {
-    const list = offeredWeapons(st, actor, eff);
+    const list = offeredWeapons(st, actor, eff, effectOf(st.rules, f.action));
     // a weapon (item) picked in the Weapon list: its attack used last with it, else its first
     if (f.item !== undefined) {
       const mine = list.filter(w => itemKey(w) === f.item);
@@ -54,7 +54,7 @@ export function normalizeForm(st, form) {
     if (f.weapon && !list.some(w => w.name === f.weapon)) f.weapon = '';
     if (!f.weapon && list.length) {
       const tg = st.combatants.find(c => c.id === f.target);
-      const auto = eff === 'ability' ? pickAbility(st, actor, tg) : eff === 'attack' ? pickWeapon(actor, tg) : null;
+      const auto = eff === 'ability' ? pickAbility(st, actor, tg, effectOf(st.rules, f.action)) : eff === 'attack' ? pickWeapon(actor) : null;
       f.weapon = (list.find(w => w.name === lastOf(actor, eff)) || list.find(w => w.name === auto?.name) || list[0]).name;
     }
     // Reload of a weapon that shoots an ammo type: the item to load, picked from its choices; the one it last loaded
@@ -95,12 +95,13 @@ const lastOf = (actor, eff) => (eff === 'ability' ? actor.lastAbility : eff === 
 export const itemKey = (w) => String(w?.item || w?.name || '');
 
 /**
- * What the weapon field offers for an action effect. Weapon (attack): what is in hand; Ability: abilities; Swap held
- * (ready): weapons not in hand; Reload: weapons that take shots or shoot an ammo type; anything else: all.
+ * What the weapon field offers for an action effect. Weapon (attack): what is in hand; Ability: abilities (those of the
+ * action's kinds: Core's Spell its spells, its Ability the rest); Swap held (ready): weapons not in hand; Reload: weapons
+ * that take shots or shoot an ammo type; anything else: all.
  */
-export function offeredWeapons(st, actor, eff) {
+export function offeredWeapons(st, actor, eff, action = null) {
   return actor.weapons.filter(w => (eff === 'attack' ? !w.ability && isReady(st.rules, actor, w)
-    : eff === 'ability' ? !!w.ability
+    : eff === 'ability' ? fitsAbility(action, w)
       : eff === 'ready' ? !w.ability && !isReady(st.rules, actor, w)
         : eff === 'reload' ? !w.ability && (!!w.shots || !!w.ammo)
           : true));
@@ -118,7 +119,9 @@ export function playerView(st, form, ui = {}) {
   const f = normalizeForm(st, form);
   const actor = mine.find(c => c.id === f.actor);
   // Cancel transformation (effect revert) only for one that is transformed
-  const actions = [...allActionIds(st.rules).filter(id => effectOf(st.rules, id)?.effect !== 'revert' || actor?.shape), { value: FREEFORM, label: '✎ free-form (describe it)' }];
+  // an ability action (Core: Spell, Ability) only for one that has an ability of its kinds
+  const shownAction = (id) => { const e = effectOf(st.rules, id); return (e?.effect !== 'revert' || actor?.shape) && (e?.effect !== 'ability' || !actor || abilitiesFor(actor, e).length > 0); };
+  const actions = [...allActionIds(st.rules).filter(shownAction), { value: FREEFORM, label: '✎ free-form (describe it)' }];
   const free = f.action === FREEFORM;
   // changing posture (rules.postures): pick the posture, with what it costs from the one it is in
   const eff = free ? null : effectOf(st.rules, f.action);
@@ -151,7 +154,7 @@ export function playerView(st, form, ui = {}) {
   ];
   const lastUsed = f.weapon;
   const blank = fm.fields.includes('weapon') ? [] : [{ value: '', label: '(none)' }];
-  const offered = offeredWeapons(st, actor, eff?.effect);
+  const offered = offeredWeapons(st, actor, eff?.effect, eff);
   // weapons (items) with several attacks: one Weapon entry per item, and an Attack list for its attacks
   const byItem = new Map();
   for (const w of offered.filter(x => !x.ability)) byItem.set(itemKey(w), [...(byItem.get(itemKey(w)) || []), w]);
@@ -263,9 +266,10 @@ export function actionGate(st, actor, f, eff = effectOf(st.rules, f.action)) {
     if (!to) return { free: true, ok: false, enough: true, need: 'Pick a posture' };
     cost = postureCost(st.rules, actor.posture?.name || '', to);
   } else {
-    const wName = f.weapon || (eff.effect === 'ability' ? actor.lastAbility : eff.effect === 'attack' ? actor.lastWeapon : '');
+    const lastAb = eff.effect === 'ability' && fitsAbility(eff, actor.weapons.find(x => x.name === actor.lastAbility)) ? actor.lastAbility : '';
+    const wName = f.weapon || (eff.effect === 'ability' ? lastAb : eff.effect === 'attack' ? actor.lastWeapon : '');
     const w = ['attack', 'ability'].includes(eff.effect)
-      ? (wName ? actor.weapons.find(x => x.name === wName) : actor.weapons.find(x => (eff.effect === 'ability' ? x.ability : !x.ability)))
+      ? (wName ? actor.weapons.find(x => x.name === wName) : actor.weapons.find(x => (eff.effect === 'ability' ? fitsAbility(eff, x) : !x.ability)))
       : null;
     cost = stepCost(st.rules, eff, actor, w);
   }
@@ -310,9 +314,7 @@ function actionOption(st, actor, a) {
   const eff = effectOf(st.rules, id);
   const name = actionLabel(st.rules, id);
   if (!eff || eff.effect === 'posture') return { value: id, label: name };
-  const probe = eff.effect === 'ability'
-    ? (actor.weapons.find(w => w.ability === 'spell') || actor.weapons.find(w => w.ability) || null)
-    : null;
+  const probe = eff.effect === 'ability' ? (abilitiesFor(actor, eff)[0] || null) : null;
   const r = gate(st.rules, actor, stepCost(st.rules, eff, actor, probe));
   return { value: id, label: r.why ? `${name} · ${r.never ? 'not allowed' : `no ${r.spent.join(' + ')} left`}` : name };
 }

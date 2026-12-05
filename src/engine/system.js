@@ -3,15 +3,8 @@
 import { rollDie } from './dice.js';
 import { emit } from './hooks.js';
 
-let override = null;
-/** Tests: supply the Roll Dice system API without a browser. */
-export const setSystem = (s) => { override = s; };
-
 /** Roll Dice's system API, or null when Roll Dice is missing. */
-export function system() {
-    if (override) return override;
-    return (globalThis.window?.RollDice ?? globalThis.RollDice)?.system ?? null;
-}
+export const system = () => window.RollDice?.system ?? null;
 
 export function needSystem() {
     const s = system();
@@ -79,9 +72,6 @@ export function diceLabel(p) {
     if (t) return t;
     return `${p.dice.count}d${p.dice.die}`;
 }
-export const passive = (st) => packOf(st).defense.model === 'passive';
-/** Defense rolls are compared with the attack's roll (pack defense.model 'opposed'). */
-export const opposed = (st) => packOf(st).defense.model === 'opposed';
 
 /**
  * Roll a check with the fight's pack.

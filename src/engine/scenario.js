@@ -110,6 +110,9 @@ export function addCombatant(st, ch, opts = {}) {
         // the summon's own turns, unless its sheet's temporary effect is shorter
         if (Number(opts.turns) > 0 && !(c.leavesIn > 0 && c.leavesIn <= Number(opts.turns))) c.leavesIn = Math.floor(Number(opts.turns));
         if (by) c.summonedBy = by.id;
+        // what its summoner passes down (passDown: a pacifist's blocks), and what was passed down to the summoner
+        const passed = [...new Set([...(by?.homebrew?.passDown || []), ...(by?.passedBlocks || [])])];
+        if (passed.length) c.passedBlocks = passed;
         // put on a spot (opts.at: a place effect), and a wall's shape (opts.wall): both there before the space places it
         if (opts.at !== undefined) c.pos = structuredClone(opts.at);
         if (opts.wall) c.wall = structuredClone(opts.wall);

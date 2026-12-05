@@ -31,7 +31,7 @@ import { check, chanceOf, describeRoll, packOf, rollVars } from './system.js';
 import { log } from './state.js';
 import { attrRoll, attrName, condMod, hasStat, conditions, putCondition, endConditions, nameMatches, isStunned, diceFormula, dropOrphans, disarm } from './effects.js';
 import { onlyMatches, isRow, healBlocked } from './homebrew.js';
-import { defenseNumber, strikeAt, afterHpChange, fatigueCheck, fpDropped, enqueueNow, killNow } from './resolve.js';
+import { defenseNumber, strikeAt, afterHpChange, fatigueCheck, fpDropped, enqueueNow, killNow, regrow } from './resolve.js';
 import { askFirst, askReaction, askSpend, autoSpend } from './choices.js';
 import { canPay, pay, costWords } from './economy.js';
 import { pool, isReady, countsUp, poolText } from './lookup.js';
@@ -224,8 +224,8 @@ function onlyOk(st, only, stage, ctx, x) {
     if (stage === 'condition') return nameMatches(only, ctx.name);
     // at 'summoned': the race (or the name) of what came in (Divinity: a Celestial patron)
     if (stage === 'summoned') return nameMatches(only, ctx.race) || nameMatches(only, ctx.name);
-    // at 'moved' (someone moved): the owner's ready melee weapons (a polearm for Bridge-cover)
-    if (stage === 'moved' && x !== ctx.subject) return reachWeapons(st, x, only).length > 0;
+    // at 'moved' (someone moved): the owner's ready weapons (a polearm for Bridge-cover, a bow for a shot at a mover)
+    if (stage === 'moved' && x !== ctx.subject) return readyWeapons(st, x, only).length > 0;
     if ((stage === 'defense' || stage === 'defended') && ctx.defense && (only.includes(ctx.defense.name) || only.includes(ctx.defense.kind))) return true;
     return onlyMatches(only, ctx.w);
 }
@@ -306,10 +306,11 @@ function ready(st, stage, ctx, x, t, allowed) {
     if (t.perTurn && (Number(x.trigTurn?.[k]) || 0) >= t.perTurn) return null;
     if (t.perFight && (Number(x.trigFight?.[k]) || 0) >= t.perFight) return null;
     const other = x === ctx.subject ? ctx.other : ctx.subject;
-    const vars = { ...formulaVars(x), ...(other ? pairVars(x, other) : {}), ...(other ? { T_DEFENSE: defenseNumber(st, other), DIST: dist(x, other), SAME_SIDE: other.side === x.side ? 1 : 0 } : {}), DEFENSE: defenseNumber(st, x), ...rollVars(st, x.lastRoll), ...ctx.vars };
+    // {USES_TURN} / {USES_FIGHT}: how often this trigger of x went off since its turn started / this fight (a first free use)
+    const vars = { USES_TURN: Number(x.trigTurn?.[k]) || 0, USES_FIGHT: Number(x.trigFight?.[k]) || 0, ...formulaVars(x), ...(other ? pairVars(x, other) : {}), ...(other ? { T_DEFENSE: defenseNumber(st, other), DIST: dist(x, other), SAME_SIDE: other.side === x.side ? 1 : 0 } : {}), DEFENSE: defenseNumber(st, x), ...rollVars(st, x.lastRoll), ...ctx.vars };
     // at 'moved': how far the mover was from the owner before ({DIST_BEFORE}), and the owner's melee reach ({REACH}: of
     // the weapons its `only` names)
-    if (stage === 'moved' && ctx.from && x !== ctx.subject) {
+    if (stage === 'moved' && ctx.from !== undefined && ctx.from !== null && x !== ctx.subject) {
         vars.DIST_BEFORE = distTo(x, ctx.from);
         vars.REACH = Math.max(0, ...reachWeapons(st, x, t.only).map(w => Math.max(1, Number(w.reach) || 1)));
     }
@@ -343,7 +344,9 @@ function triggerStat(st, x, t) {
 
 /** The best ready melee weapon `x` has in hand (not an ability, not a natural attack), or null. */
 /** The ready melee weapons of `x` that an `only` list names (all of them for none). */
-const reachWeapons = (st, x, only = []) => (x.weapons || []).filter(w => !w.ability && !w.ranged && isReady(st.rules, x, w) && onlyMatches(only, w));
+const reachWeapons = (st, x, only = []) => readyWeapons(st, x, only).filter(w => !w.ranged);
+/** The ready weapons of `x` (melee or ranged, not abilities) that an `only` list names (all of them for none). */
+const readyWeapons = (st, x, only = []) => (x.weapons || []).filter(w => !w.ability && isReady(st.rules, x, w) && onlyMatches(only, w));
 const meleeInHand = (st, x) => (x.weapons || []).filter(w => !w.ability && !w.ranged && !w.natural && isReady(st.rules, x, w)).sort((a, b) => b.skill - a.skill)[0] || null;
 
 /** Trigger `t` of `x` goes off (ready() said it may): paid, counted, rolled, its effect. */
@@ -399,7 +402,8 @@ function go(st, stage, ctx, x, t, { other, vars, spend }) {
  * hp (formula) · endFight (text: the fight ends now) · countdown ({ name, turns, effect }: starts one) · summon
  * ({ name, count, turns, sustain, skills }: skills, a formula with this event's numbers (LEVEL: the level the ability is
  * used at), is the least every roll of what comes in is made at) · text (logged) · clearConditions (true: every condition
- * on the owner ends, but a transformation for good) · rise (formula: down or dead, the owner is up at that Health) · signal (a name: other extensions
+ * on the owner ends, but a transformation for good) · setHp (formula: up or down, the owner's Health becomes that) ·
+ * regrow (true: the owner's severed and crippled limbs are whole again) · rise (formula: down or dead, the owner is up at that Health) · signal (a name: other extensions
  * are asked, through the ask "signal", what happens; their answers' conditions go on the trigger's owner. Progression's
  * milestones answer it: The Ritual's lich).
  */
@@ -439,7 +443,7 @@ function applyEffect(st, x, other, E, ctx, vars) {
     if (E.mod) {
         const m = roll(E.mod);
         // at 'damage' a + / − goes on the damage itself, so the next trigger reads it in {DAMAGE}
-        if (ctx.stage === 'damage') ctx.damage = Math.max(0, (ctx.damage ?? Number(ctx.vars.DAMAGE) ?? 0) + m);
+        if (ctx.stage === 'damage') ctx.damage = Math.max(0, (ctx.damage ?? (Number(ctx.vars.DAMAGE) || 0)) + m);
         else ctx.mod += m;
     }
     if (E.cancel) ctx.cancel = true;
@@ -487,6 +491,14 @@ function applyEffect(st, x, other, E, ctx, vars) {
         const gone = conditions(x).filter(y => !(y.race && y.irreversible));
         if (gone.length) { x.conditions = conditions(x).filter(y => y.race && y.irreversible); log(st, `${x.id} is no longer ${[...new Set(gone.map(y => y.name))].join(', ')}`); }
     }
+    // setHp (formula): its Health becomes that, up or down (a doll that sheds its shell is the smaller one inside)
+    if (E.setHp !== undefined && E.setHp !== '' && ['ok', 'down'].includes(x.status)) {
+        const was = x.hp;
+        x.hp = Math.max(1, Math.min(x.maxHp, roll(E.setHp)));
+        if (x.hp !== was) { log(st, `${x.id} HP ${signed(x.hp - was)} → ${x.hp}/${x.maxHp}`); afterHpChange(st, x, was); }
+    }
+    // regrow: its severed and crippled limbs are whole again (the attack field's regrow, on the owner)
+    if (E.regrow) regrow(st, x, { name: E.text || 'regrow' });
     if (E.rise !== undefined && E.rise !== '' && ['down', 'dead'].includes(x.status)) {
         x.status = 'ok';
         delete x.corpse;
@@ -528,7 +540,12 @@ function applyEffect(st, x, other, E, ctx, vars) {
     }
     if (E.text) log(st, String(E.text));
     if (E.countdown) startCountdown(st, E.countdown, x);
-    if (E.summon) summon(st, E.summon, x, vars);
+    if (E.summon) {
+        const list = summon(st, E.summon, x, vars);
+        // brought in by an ability with mods.damage_dice (a school's signature): its own attacks have that many more dice
+        const more = ctx?.w ? Math.max(0, Math.round(condMod(x, 'damage_dice', ctx.w))) : 0;
+        if (more && list?.length) { for (const c of list) c.ownDice = (Number(c.ownDice) || 0) + more; log(st, `${list.map(c => c.id).join(', ')}: +${more} damage di${more === 1 ? 'e' : 'ce'} (${ctx.w.name})`); }
+    }
     if (E.endFight) endFight(st, typeof E.endFight === 'string' ? E.endFight : `${x.id}: ${E.text || 'the fight ends'}`);
     if (E.signal) signal(st, x, String(E.signal).trim(), vars);
 }

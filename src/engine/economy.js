@@ -178,11 +178,6 @@ export function refund(c, paid) {
   for (const [x, n] of paid || []) add(c, x, -n);
 }
 
-/** Take again what a pay() took (put back after a refund). */
-export function charge(c, paid) {
-  for (const [x, n] of paid || []) add(c, x, n);
-}
-
 /** "no actions left this turn (2 a turn)" / "no main action left this turn (0 main, 1 move left)". */
 export function noneLeftText(rules, c, cost) {
   const E = economyOf(rules);

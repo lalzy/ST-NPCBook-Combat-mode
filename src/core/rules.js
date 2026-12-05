@@ -69,6 +69,8 @@ function stateOf(x) {
     if (!x || typeof x !== 'object' || !String(x.name || '').trim()) return null;
     return { name: String(x.name).trim().toLowerCase(), mods: modsMap(x.mods), stuck: x.stuck === true, noActions: x.noActions === true, noDefense: x.noDefense === true };
 }
+/** A list of ability kinds, lower case. */
+const kindList = (x) => (Array.isArray(x) ? x : []).map(k => String(k ?? '').trim().toLowerCase()).filter(Boolean);
 function maneuverOf(a) {
     const c = a.contest && typeof a.contest === 'object' ? a.contest : null;
     return {
@@ -235,6 +237,8 @@ function conditionOf(x) {
         keepOwn: x.keepOwn === true,
         // with race: it comes out of the change fully refreshed (full Health and Fatigue, its wounds gone)
         refresh: x.refresh === true,
+        // with refresh: its wounds stay (a severed limb stays severed, even risen from its own death: a war god's scars)
+        keepWounds: x.keepWounds === true,
         // instant: it runs out the moment it is put on (its onExpire happens at once: slain outright)
         instant: x.instant === true,
         // when it runs out (not when it is cured or dispelled): { die: corpse state ('' = the rules' usual), rise: a
@@ -445,7 +449,7 @@ export function normalizeRules(r) {
         damage: formulaOr(BL.damage, '1', false), critDamage: formulaOr(BL.critDamage, '', true),
         stopMargin: BL.stopMargin === '' || BL.stopMargin === undefined || BL.stopMargin === null ? '' : numOr(BL.stopMargin, ''),
     };
-    const fv = (v, where) => formulaOr(v, '', true, ATTACK_VARS);
+    const fv = (v) => formulaOr(v, '', true, ATTACK_VARS);
     const rollOf = (r) => (r && typeof r === 'object' && String(r.stat || '').trim() ? { stat: String(r.stat).trim(), mod: fv(r.mod) } : null);
     out.knockback = list(src.knockback).filter(x => fv(x.yards)).map(x => pushOf(x, fv, rollOf));
     // resources shown counting up (what was used, e.g. Fatigue gained) instead of what is left; the engine keeps what is left
@@ -528,6 +532,9 @@ export function normalizeRules(r) {
             aliases: (Array.isArray(a.aliases) ? a.aliases : []).map(x => String(x).toLowerCase().trim()).filter(Boolean),
             ...(a.effect === 'maneuver' ? maneuverOf(a) : {}),
             ...(a.effect === 'posture' ? { posture: String(a.posture || '').trim() } : {}), // the posture it takes ('' = the one named in the step)
+            // an ability action's own ability kinds: `kinds` (only these: Core's Spell, ["spell"]) and `notKinds` (all but
+            // these: Core's Ability, ["spell"]); neither = every ability. Matched to an ability's kind, case aside
+            ...(a.effect === 'ability' ? { kinds: kindList(a.kinds), notKinds: kindList(a.notKinds) } : {}),
             ...(a.cost !== undefined && String(a.cost).trim() !== '' ? { cost: String(a.cost).trim().toLowerCase() } : {}), // its own cost (economy), instead of its effect's
             ...(normalizeForm(a.form) ? { form: normalizeForm(a.form) } : {}), // its own form fields, instead of rules.actionForms
         }));

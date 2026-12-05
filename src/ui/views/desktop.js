@@ -6,7 +6,7 @@
  * (minimize, maximize, close = end combat); your party over allies on the left, enemies on the right; below, the
  * transcript on the left and the turn panel (turnPanel.js, every feature kept) on the right.
  */
-import { poolText, fpText, shownValue, countsUp } from '../../engine/lookup.js';
+import { poolText, fpText, shownValue } from '../../engine/lookup.js';
 import { esc } from '../../core/text.js';
 import { options, button, icon, posInput } from '../html.js';
 import { dist, nearestOpponent } from '../../engine/geometry.js';

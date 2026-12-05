@@ -265,14 +265,8 @@ function save(ed, t, isNew) {
     select(id, false);
 }
 
-function download(list, filename) {
-    const blob = new Blob([JSON.stringify({ bestiary: list }, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
+/** Save cards as a Bestiary file ({ bestiary: [cards] }), with NPC Book's JSON download. */
+const download = (list, filename) => api().util.downloadJson({ bestiary: list }, filename);
 
 async function importFile(e) {
     const file = e.target.files?.[0];

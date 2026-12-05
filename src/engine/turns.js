@@ -3,7 +3,7 @@
  *   player ─Next turn→ thinking ─LLM→ review ─Run plan→ running ─(defenses)→ enemyDone ─Next turn→ thinking → review ─Start your turn→ player …
  */
 import { byId, log, active, helpless, downThreshold } from './state.js';
-import { enqueue, runQueue, finishDefense, answerDefense, answerChoice, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep, runExpire } from './resolve.js';
+import { enqueue, runQueue, answerDefense, answerChoice, checkOver, rearmReactions, afterHpChange, spendFrom, fatigueCheck, execStep, runExpire } from './resolve.js';
 import { tickConditions, addCondition, removeCondition, conditionText, startOwnTurn, noteLiveConditions } from './effects.js';
 import { putInPosture } from './posture.js';
 import { resetUse } from './economy.js';

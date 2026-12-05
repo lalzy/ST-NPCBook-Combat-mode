@@ -3,7 +3,7 @@ import { defenseNumber, isStowed } from '../engine/resolve.js';
 import { dist, opponents, inReach } from '../engine/geometry.js';
 import { collect } from '../engine/hooks.js';
 import { poolText, fpText, countsUp, allActionIds, describeWeapon, weaponsOnly, abilitiesOnly, canAfford, actionsOf, heldOn, findWeapon, POSTURE_ACTION } from '../engine/lookup.js';
-import { conditions, conditionText, liveConditionTexts, aimOf, fxOf, helpfulOf } from '../engine/effects.js';
+import { conditions, conditionText, liveConditionTexts, helpfulOf } from '../engine/effects.js';
 import { posturesOn, postureChoices, postureText, costText } from '../engine/posture.js';
 import { locationsOn, locationList } from '../engine/locations.js';
 import { macroSummary, formOf } from '../engine/homebrew.js';
@@ -111,7 +111,7 @@ export function buildPrompt(st) {
     }
     if (st.countdowns?.length) L.push(`[Countdowns] ${countdownTexts(st).join('; ')}. The engine counts these down at the end of each round and makes them happen; narrate toward them.`);
     if (st.zones?.length) L.push(`[Zones] ${zoneTexts(st).join('; ')}. Anyone inside at the end of a round is hit by it (friend or foe).`);
-    L.push(`[Actions] ${allActionIds(st.rules).map(id => { const a = (st.rules.actions || []).find(x => x.id === id); const e = a?.effect === 'attack' ? 'an inventory weapon' : a?.effect === 'ability' ? 'an ability' : ''; return e ? `${id} (${e})` : id; }).join(', ')}`);
+    L.push(`[Actions] ${allActionIds(st.rules).map(id => { const a = (st.rules.actions || []).find(x => x.id === id); const e = a?.effect === 'attack' ? 'an inventory weapon' : a?.effect === 'ability' ? (a.kinds?.length ? `an ability: ${a.kinds.join(' / ')}` : a.notKinds?.length ? `an ability that is not a ${a.notKinds.join(' / ')}` : 'an ability') : ''; return e ? `${id} (${e})` : id; }).join(', ')}`);
     if (!econ.legacy) L.push(`[Action economy] each turn: ${econ.kinds.map(k => `${k.per} ${k.name}`).join(', ')} (extra actions are ${econ.extra || econ.kinds[0].name}). Costs: ${economyCostsText(st.rules)}.${Object.entries(econ.uses || {}).filter(([, v]) => v.length).map(([k, v]) => ` A ${k} cost can be paid with ${v.join(' or ')} when no ${k} is left.`).join('')} Steps that can't be paid are skipped.`);
     if (posturesOn(st.rules)) L.push(`[Postures] ${st.rules.postures.list.map(p => `${p.name}${p.words.length ? ` (${p.words.join(', ')})` : ''}`).join('; ')}. Change with "${POSTURE_ACTION} <posture>" (e.g. "goblin ${POSTURE_ACTION} ${st.rules.postures.list[0].name}") or the words in brackets; what it costs is shown on each combatant.`);
     const modes = (st.rules.actions || []).filter(a => a.effect === 'maneuver').map(maneuverText);

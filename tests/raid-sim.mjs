@@ -9,7 +9,8 @@ import { setReview, runPlan, endTurn, startPlayerTurn, playerAction } from '../s
 import { CORE_D100, normalizePack } from '../../RollDice/src/system/packs.js';
 import { CORE_RULES } from '../../NPC-Book-character-sheet/src/core/core.js';
 import { setRules, creatureSheet } from '../../NPC-Book-character-sheet/src/engine/index.js';
-import { resetLibraries, seedCoreLibraries } from '../../NPC-Book-character-sheet/src/library/store.js';
+import { seedCoreLibraries } from '../../NPC-Book-character-sheet/src/library/store.js';
+import { resetLibraries } from '../../NPC-Book-character-sheet/tests/setup-st.mjs';
 import { entryFor } from '../../NPC-Book-character-sheet/src/integrations/rollDice/source.js';
 setRules(CORE_RULES); resetLibraries(); seedCoreLibraries();
 
@@ -18,7 +19,7 @@ const PC = {
   knight: { race: 'Human', level: 10, attrs: { Body: 11, Mind: 6, Personality: 6 }, skills: { Blades: 90, Shield: 80, Athletics: 40 }, traits: ['Tough', 'Armored Veteran', 'Guardian', 'Combat Reflexes', 'Relentless'], items: ['Longsword', 'Heater shield', 'Great helm', 'Plate cuirass', 'Plate vambraces', 'Plate gauntlets', 'Plate greaves', 'Sabatons', 'Healing potion'], held: { primary: 'Longsword', off: 'Heater shield' } },
   brute: { race: 'Orc', level: 10, attrs: { Body: 11, Personality: 6 }, skills: { 'Axes and Maces': 95, Athletics: 50, Intimidation: 40 }, traits: ['Tough', 'Executioner (Axes and Maces)', 'Hardy', 'Combat Reflexes', 'Relentless'], items: ['Greataxe', ...['Mail coif', 'Mail hauberk', 'Mail chausses', 'Reinforced boots']], held: { primary: 'Greataxe' } },
   archer: { race: 'Elf', level: 10, attrs: { Body: 9, Mind: 8 }, skills: { Bows: 95, Stealth: 50, Perception: 50 }, traits: ['Deadeye', 'Nimble', 'Alert', 'Fast Reload'], items: ['Longbow', { name: 'Bodkin arrows', qty: 40 }, 'Leather cap', 'Leather jerkin', 'Leather leggings', 'Leather boots'], held: { primary: 'Longbow' } },
-  mage: { race: 'Human', level: 10, attrs: { Mind: 11, Body: 6 }, skills: { 'Cold Magic': 95, 'Arcane Magic': 70, Lore: 40 }, traits: ['Magic Capacity', 'Focused Caster (Cold)', 'Arcane Conduit', 'Tireless'], abilities: ['Frost Shard', 'Ice Lance', 'Glacial Spike', 'Arcane Missile', 'Arcane Shield'], items: ['Mage robes', 'Quarterstaff'], held: { primary: 'Quarterstaff' } },
+  mage: { race: 'Human', level: 10, attrs: { Mind: 11, Body: 6 }, skills: { 'Cold Magic': 95, 'Arcane Magic': 70, Lore: 40 }, traits: ['Magic Capacity', 'Focused Caster (Cold)', 'Signature School (Cold)', 'Tireless'], abilities: ['Frost Shard', 'Ice Lance', 'Glacial Spike', 'Arcane Missile', 'Arcane Shield'], items: ['Mage robes', 'Quarterstaff'], held: { primary: 'Quarterstaff' } },
 };
 const PARTY8 = ['knight', 'knight', 'brute', 'brute', 'archer', 'archer', 'mage', 'mage'];
 const PARTY4 = ['knight', 'brute', 'archer', 'mage'];
@@ -63,8 +64,10 @@ export function raid(bossId, party, { log = false } = {}) {
         const near = (x) => Math.abs(Number(x.pos) - Number(boss.pos)) <= 1;
         const melee = alive.filter(near);
         if (!melee.length) steps.push({ actor: boss.id, action: 'move_toward', target: alive[0].id });
-        if (ws.includes('Fire Breath') && et % 2) steps.push({ actor: boss.id, action: 'attack', target: (alive.find(x => !near(x)) || t).id, weapon: 'Fire Breath' });
-        const atk = boss.weapons.filter(w => w.name !== 'Unarmed' && w.name !== 'Fire Breath' && !/Ward|Shield|Summon|Dispel|Counter|Teleport|Hex|Sleep|Toxin/.test(w.name)).map(w => w.name);
+        // the dragon's breath: the race's Fire Breath, or an older dragon's "Fire Breath (Adult Dragon)"
+        const br = ws.find(n => /^Fire Breath\b/.test(n));
+        if (br && et % 2) steps.push({ actor: boss.id, action: 'attack', target: (alive.find(x => !near(x)) || t).id, weapon: br });
+        const atk = boss.weapons.filter(w => w.name !== 'Unarmed' && w.name !== br && !/Ward|Shield|Summon|Dispel|Counter|Teleport|Hex|Sleep|Toxin/.test(w.name)).map(w => w.name);
         for (let i = 0; i < 9; i++) { const v = (melee.length ? melee : alive)[(et + i) % (melee.length || alive.length)]; const n = atk[i % atk.length]; if (n) steps.push({ actor: boss.id, action: 'attack', target: v.id, weapon: n }); }
       }
       setReview(st, { steps, reactions: [], narration: '' }); runPlan(st);

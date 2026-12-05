@@ -30,9 +30,9 @@ export const addVarSource = (fn) => { if (!SOURCES.includes(fn)) SOURCES.push(fn
 
 /**
  * Counting variables: {WORN_<tag>}, {HELD_<tag>}, {FX_<effect>}, {COND_<condition>}, {LOCS_<location or group>},
- * {TERRAIN_<terrain>}, {SKILL_<skill>}, {HOLDING_<condition>} (and the other one's under T_). One that names nothing there is 0, not an error.
+ * {TERRAIN_<terrain>}, {SKILL_<skill>}, {LATCH_<effect>}, {HOLDING_<condition>}, {LOST_<condition>} (and the other one's under T_). One that names nothing there is 0, not an error.
  */
-const COUNT_RX = /^(T_)?(WORN|HELD|FX|COND|LOCS|TERRAIN|SKILL|HOLDING)_/;
+const COUNT_RX = /^(T_)?(WORN|HELD|FX|COND|LOCS|TERRAIN|SKILL|HOLDING|LOST|LATCH)_/;
 export { varKey };
 
 /** Variables of `a` with those of `t` added as T_… ({T_HP}, {T_ST} for the attribute ST). */

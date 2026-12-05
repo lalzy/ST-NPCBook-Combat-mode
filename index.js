@@ -24,7 +24,6 @@ import { effectsApi, seedCoreEffects, EFFECTS_EVENT } from './src/effects/librar
 import { extensionApi } from './src/api/extensions.js';
 
 (async function init() {
-    if (typeof SillyTavern === 'undefined') return; // loaded outside ST (tests)
     settings();
     seedCoreEffects(); // the core effects (block, parry, dodge, counter-spell…) come with the extension, once
     startRollLog(); // records combat rolls while Debug is on

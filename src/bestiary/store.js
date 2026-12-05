@@ -45,35 +45,20 @@ export function removeCard(id) {
 const ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 export const validId = (id) => ID_RE.test(String(id ?? ''));
 
-const api = () => window.NPCBook || null;
+const api = () => window.NPCBook;
 
-/** True when an id is used anywhere: the Bestiary, NPC Book's NPC Library (or another extension library). */
+/** True when an id is used anywhere: the Bestiary (every template's), NPC Book's NPC Library or another extension library. */
 export function idTaken(id) {
     const key = String(id ?? '');
     if (!key) return false;
-    if (allCards()[key]) return true;
-    const a = api();
-    if (a?.isIdTaken) return a.isIdTaken(key);
-    return !!a?.getLibrary?.()?.[key];
+    return !!allCards()[key] || api().isIdTaken(key);
 }
 
-function slugify(s) {
-    const slug = String(s ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
-        .replace(/[^a-z0-9\s_-]/g, ' ').trim().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '').replace(/^_+|_+$/g, '');
-    return slug || 'enemy';
-}
-
-/** A free id from a name or id ("_2", "_3"… added while taken in the Bestiary or NPC Book). */
-export function uniqueId(base) {
-    const id = slugify(base);
-    if (!idTaken(id)) return id;
-    let n = 2;
-    while (idTaken(`${id}_${n}`)) n++;
-    return `${id}_${n}`;
-}
+/** A free id from a name or id ("_2", "_3"… added while taken in the Bestiary or NPC Book): NPC Book's own uniqueId. */
+export const uniqueId = (base) => api().util.uniqueId(base, idTaken);
 
 /** The card id an "enemies" entry's id stands for: the id itself when it is a valid card id, else a slug of it ("goblin#1" → "goblin_1"). */
-export const cardIdFor = (ref) => { const r = String(ref ?? '').trim().toLowerCase(); return validId(r) ? r : slugify(r); };
+export const cardIdFor = (ref) => { const r = String(ref ?? '').trim().toLowerCase(); return validId(r) ? r : api().util.slugify(r); };
 
 /**
  * The card for a greeting's "enemies" entry (src/bestiary/enemiesBlock.js): the Bestiary's card with that id when there is

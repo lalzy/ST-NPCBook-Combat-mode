@@ -8,7 +8,9 @@
  *                     ARMOR_WEIGHT and HEAVY, "metal" gives METAL)
  *   {HELD_<tag>}      items in hand with that tag ({HELD_BLOCK}: a shield, its block effect)
  *   {HELD_ARMED}      items in hand that are not tagged unarmed (empty hands, or knuckles: 0)
+ *   {HELD_MELEE}      melee weapons in hand (not a natural or unarmed attack, not a ranged one): an opportunity attack's
  *   {FX_<effect>}     how many of that effect it has (traits, items, race)
+ *   {LATCH_<effect>}  1 while that effect's latched immunity is on (gainWhen / while: an old maw as an awesome beast)
  *   {COND_<name>}     1 while it has that condition ("Shield hooked" → {COND_SHIELD_HOOKED})
  *   {LOCS}            its hit locations that are not severed; {LOCS_<name or group>}: those of that name or group
  *   {TERRAIN_<name>}  1 while the fight is on that terrain (rules.terrains: {TERRAIN_INSIDE})
@@ -16,10 +18,13 @@
  *   {ALLIES}          others on its side still fighting (summons not counted) · {ENEMIES} the other side's
  *   {HOLDING_<cond>}  the most turns one it put that condition on (a hold: Pinned) has ended still in it, among those
  *                     not dead; {HOLDING_<cond>_<race>}: only those of that race ({HOLDING_PINNED_GOLEM}). 0: none
+ *   {LOST_<cond>}     how many turns its last hold of that condition lasted, once it holds none any more (broken free,
+ *                     dead, ended); {LOST_<cond>_<race>} the same for that race ({LOST_PINNED_GOLEM}). 0 while it holds one
  * Each also comes as the other one's, T_ first ({T_WORN_MEDIUM}). A tag or name that isn't there is 0.
  */
 import { addVarSource, varKey } from '../core/formula.js';
 import { norm } from '../core/text.js';
+import { weaponKey } from './lookup.js';
 
 /** The fight formulas are worked out in (set by the turn flow; fight-wide variables need it). */
 let fight = null;
@@ -44,7 +49,10 @@ addVarSource((c) => {
     for (const t of new Set(tags)) bump(v, `HELD_${varKey(t)}`);
     if (!tags.includes('unarmed')) v.HELD_ARMED += 1;
   }
+  const inHand = (w) => (c.held || []).some(h => (!!w.item && norm(h) === norm(w.item)) || weaponKey(h) === weaponKey(w.name));
+  v.HELD_MELEE = new Set((Array.isArray(c.weapons) ? c.weapons : []).filter(w => !w.ability && !w.ranged && !w.natural && !w.unarmed && inHand(w)).map(w => norm(w.item || w.name))).size;
   for (const x of c.homebrew?.list || []) bump(v, `FX_${varKey(x.name)}`);
+  for (const x of c.homebrew?.liveImmune || []) if (x.gain && c.latches?.[`${x.from}|${x.name}`]) v[`LATCH_${varKey(x.fx)}`] = 1;
   for (const s of Array.isArray(c.skills) ? c.skills : []) if (Number.isFinite(Number(s?.value))) v[`SKILL_${varKey(s.name)}`] = Number(s.value);
   for (const x of Array.isArray(c.conditions) ? c.conditions : []) if (x?.name) v[`COND_${varKey(strip(x.name))}`] = 1;
   const st = fightOf(c);
@@ -61,6 +69,12 @@ addVarSource((c) => {
     if (o.status !== 'ok') continue;
     if (o.side === c.side) { if (!o.summonedBy) v.ALLIES += 1; } else v.ENEMIES += 1;
   }
+  // holds it had that are gone (none of that name and race held now): how long the last one lasted
+  for (const seen of Object.values(c.holdsSeen || {})) {
+    const k = varKey(strip(seen.name)), n = Number(seen.held) || 0;
+    if (seen.race && !holdsNow(st, c, seen)) v[`LOST_${k}_${varKey(seen.race)}`] = Math.max(v[`LOST_${k}_${varKey(seen.race)}`] || 0, n);
+    if (!holdsNow(st, c, { name: seen.name })) v[`LOST_${k}`] = Math.max(v[`LOST_${k}`] || 0, n);
+  }
   const body = (st.rules?.bodies?.[c.homebrew?.body] || st.rules?.hitLocations || {}).list;
   for (const l of locationsOf(c, body)) {
     if (c.wounds?.[l.name]?.state === 'severed') continue;
@@ -69,6 +83,10 @@ addVarSource((c) => {
   }
   return v;
 });
+
+/** Does `c` hold one now (a condition it put on, of that name, on one not dead; of that race when given)? */
+const holdsNow = (st, c, { name, race }) => st.combatants.some(o => o !== c && ['ok', 'down'].includes(o.status) && (race === undefined || (o.race || '') === race)
+  && (Array.isArray(o.conditions) ? o.conditions : []).some(x => x?.putBy === c.id && x.name === name));
 
 /**
  * The hit locations of `c` from a body list, with copies made (a location's `copies`, or an effect's

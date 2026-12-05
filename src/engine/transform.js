@@ -39,9 +39,10 @@ function swapBody(c, body) {
 
 /**
  * Make `c` race `race`. False when the sheet can't give that form (no sheet, no such race). The condition's keepOwn: it
- * keeps its own traits, abilities and items (only the race changes); refresh: full Health and Fatigue, wounds gone.
+ * keeps its own traits, abilities and items (only the race changes); refresh: full Health and Fatigue, wounds gone
+ * (keepWounds: they stay).
  */
-function become(st, c, race, { keepOwn = false, refresh = false } = {}) {
+function become(st, c, race, { keepOwn = false, refresh = false, keepWounds = false } = {}) {
     const ch = hooks.form?.(c, race, { keepOwn }) || null;
     if (!ch) return false;
     const f = buildCombatant(ch, { id: c.id, side: c.side, controller: c.controller, role: c.role, pos: c.pos }, st.rules, st.pack);
@@ -52,8 +53,8 @@ function become(st, c, race, { keepOwn = false, refresh = false } = {}) {
     c.hp = hp; c.fp = fp;
     if (refresh) {
         c.hp = c.maxHp; c.fp = c.maxFp;
-        // its wounds are gone (a limb it never had stays missing)
-        c.wounds = Object.fromEntries(Object.entries(c.wounds || {}).filter(([, w]) => w?.missing));
+        // its wounds are gone (a limb it never had stays missing), unless the form keeps them
+        if (!keepWounds) c.wounds = Object.fromEntries(Object.entries(c.wounds || {}).filter(([, w]) => w?.missing));
         // down or dead, it rises from it (a war god incarnate born of its own death)
         if (['down', 'dead'].includes(c.status)) { c.status = 'ok'; delete c.corpse; log(st, `${c.id} rises again`); }
     }
@@ -97,7 +98,7 @@ export function syncRaceForm(st, c) {
     if (lc(want) === lc(now)) return;
     if (now) revert(st, c);
     const F = formNow(c);
-    if (want && !become(st, c, want, { keepOwn: !!F?.keepOwn, refresh: !!F?.refresh })) {
+    if (want && !become(st, c, want, { keepOwn: !!F?.keepOwn, refresh: !!F?.refresh, keepWounds: !!F?.keepWounds })) {
         c.conditions = conditions(c).filter(x => lc(x.race) !== lc(want));
         log(st, `${c.id} can't become a ${want} (no character sheet with that race) · nothing happens`);
         syncRaceForm(st, c);

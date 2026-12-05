@@ -26,8 +26,6 @@ import { runTriggers } from './triggers.js';
 import { syncRaceForm } from './transform.js';
 
 export const STATS = ['attack', 'defense', 'damage', 'skill', 'resist', 'reaction', 'dr', 'move', 'dice', 'dice_attack', 'dice_defense', 'dice_resist', 'dice_skill', 'attacked', 'dice_attacked', 'all'];
-/** The kinds of roll a dice_<kind> modifier can name (plain `dice` counts for every roll). */
-export const DICE_KINDS = ['attack', 'defense', 'resist', 'skill'];
 /** Stats that 'all' covers (DR and Move are only changed when named). */
 const ALL_COVERS = ['attack', 'defense', 'skill', 'resist', 'reaction'];
 export const STUN_DEFENSE = -2;
@@ -292,6 +290,7 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     if (def.irreversible) x.irreversible = true;
     if (def.keepOwn) x.keepOwn = true;
     if (def.refresh) x.refresh = true;
+    if (def.keepWounds) x.keepWounds = true;
     if (def.onExpire) { x.onExpire = { ...def.onExpire, level: Number(skill) || 0 }; if (by) x.putBy = by.id; }
     if (def.instant) x.instant = true;
     if (def.race) { x.race = def.race; syncRaceForm(st, t); if (!conditions(t).includes(x)) return null; }
@@ -523,7 +522,12 @@ export function tickConditions(st, side, ids = null, onDot = null, maintainPays 
             if (!ticks(x)) return true;
             if (x.fresh) { x.fresh = false; return true; }
             // a hold someone put on it (putBy): how many of its turns it has ended still in it ({HOLDING_<name>} of the holder)
-            if (x.putBy) x.held = (Number(x.held) || 0) + 1;
+            if (x.putBy) {
+                x.held = (Number(x.held) || 0) + 1;
+                // the holder remembers how long it has held one of this name and race ({LOST_<name>} once it is gone)
+                const h = st.combatants.find(o => o.id === x.putBy);
+                if (h) h.holdsSeen = { ...(h.holdsSeen || {}), [`${x.name}|${c.race || ''}`]: { name: x.name, race: c.race || '', held: x.held } };
+            }
             if (x.permanent || x.kind === 'bleedroll' || (x.kind === 'state' && x.holder)) return true;
             // a rules condition shaken off by a roll (conditions[].recover), against its DC when it has one
             if (x.kind === 'state' && x.recover?.stat) {

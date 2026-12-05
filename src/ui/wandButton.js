@@ -1,5 +1,5 @@
 import { MODULE } from '../core/constants.js';
-import { ctx, chatMeta } from '../core/context.js';
+import { chatMeta } from '../core/context.js';
 import { openSetup } from './setup.js';
 import { openArena, isOpen } from './arena.js';
 

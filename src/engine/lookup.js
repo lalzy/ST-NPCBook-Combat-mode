@@ -119,8 +119,6 @@ export function fpFloor(st, c) {
     return v === null ? 0 : Math.min(0, Math.floor(v));
 }
 
-/** Action kinds that use up one of a combatant's actions for the turn (moving doesn't). */
-export const COUNTED = ['attack', 'ability', 'skill', 'maneuver'];
 
 // ── weapons in hand, defenses a turn ───────────────────────────────────
 
@@ -234,7 +232,7 @@ export function actionsOf(c) {
  * the first one in hand, else the first weapon on its sheet. No weighing of reach or skill. Only a combatant with
  * no weapons at all falls back to a harmful ability.
  */
-export function pickWeapon(c, t) {
+export function pickWeapon(c) {
     const weapons = c.weapons.filter(w => !w.ability && fxOf(w) === 'damage');
     const mem = c.lastWeapon ? weapons.find(w => w.name === c.lastWeapon) : null;
     if (mem) return mem;
@@ -248,15 +246,29 @@ export function pickWeapon(c, t) {
  * Ability to use when "cast" names none: the one used last (lastAbility), else an affordable one that fits the target
  * (harmful on a reachable opponent first, else a helpful one on self), falling back to a weapon.
  */
-export function pickAbility(st, c, t) {
-    // memory first: the ability this combatant used last, while it can still pay for it
-    const mem = c.lastAbility ? c.weapons.find(w => w.ability && w.name === c.lastAbility && canAfford(c, w)) : null;
+/**
+ * Does ability `w` fit ability action `act` (its `kinds` / `notKinds`: Core's Spell takes spells, its Ability the rest)?
+ * No action, or one without kinds: every ability fits.
+ */
+export function fitsAbility(act, w) {
+    if (!w?.ability) return false;
+    const k = String(w.ability).trim().toLowerCase();
+    if (act?.kinds?.length && !act.kinds.includes(k)) return false;
+    return !(act?.notKinds?.length && act.notKinds.includes(k));
+}
+
+/** The abilities `c` has for ability action `act` (all of them without one). */
+export const abilitiesFor = (c, act = null) => (c?.weapons || []).filter(w => fitsAbility(act, w));
+
+export function pickAbility(st, c, t, act = null) {
+    // memory first: the ability this combatant used last, while it can still pay for it (and it fits the action)
+    const mem = c.lastAbility ? c.weapons.find(w => fitsAbility(act, w) && w.name === c.lastAbility && canAfford(c, w)) : null;
     if (mem) return mem;
-    const abil = c.weapons.filter(w => w.ability && canAfford(c, w));
+    const abil = c.weapons.filter(w => fitsAbility(act, w) && canAfford(c, w));
     const best = (list) => list.reduce((b, w) => (!b || w.skill > b.skill ? w : b), null);
     const opp = t && t.side !== c.side ? t : nearestOpponent(st, c);
     const harmful = abil.filter(w => !helpfulOf(w) && (!opp || inReach(c, w, opp)));
-    return best(harmful) || best(abil.filter(helpfulOf)) || best(abil) || pickWeapon(c, t);
+    return best(harmful) || best(abil.filter(helpfulOf)) || best(abil) || pickWeapon(c);
 }
 
 /** "block", "block shield", "parry broadsword" → the defender's matching defense entry. */

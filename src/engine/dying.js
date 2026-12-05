@@ -85,7 +85,6 @@ function outcome(st, c, r, what) {
         case 'stable':
             s.stable = true;
             log(st, `${c.id} is stable (${r.name}): no more ${r.name} rolls unless hurt again`);
-            return;
         default:
     }
 }

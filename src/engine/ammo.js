@@ -3,7 +3,6 @@
 // its to-hit and damage modifiers, and its effects (armor-pierce, burn…) as if written on the attack. Reload picks the
 // item; with none carried the weapon starts the fight unloaded.
 import { norm } from '../core/text.js';
-import { pool } from './lookup.js';
 
 /** Attack fields merged the way attackFieldsFor merges them: lists add up, the rest the later one wins. */
 function mergeFields(base, more) {
@@ -64,5 +63,3 @@ export const ammoOptionText = (c, x) => `${x.item} (${ammoLeft(c, x.item)})`;
 /** What `w` is loaded with, for the log and the In hand bar: "Fire arrows", or "no arrow". */
 export const loadedText = (w) => (w?.ammo ? (w.ammo.item || `no ${w.ammo.type}`) : '');
 
-/** Is the loaded ammo pool known to `c`? (a choice is always one of its pools) */
-export const hasAmmoPool = (c, name) => !!name && pool(c, name).name.toLowerCase() === String(name).trim().toLowerCase();

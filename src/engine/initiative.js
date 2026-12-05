@@ -140,5 +140,3 @@ export function advance(st, first = false) {
     st.next = lead.controller === 'user' ? 'player' : 'enemy';
 }
 
-/** Who acts now, in words: "kara, bob" (null when turns go by side). */
-export const actingNow = (st) => (byInitiative(st) && Array.isArray(st.turnIds) ? st.turnIds.join(', ') : null);

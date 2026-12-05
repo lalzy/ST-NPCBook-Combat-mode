@@ -1,14 +1,5 @@
-let forced = [];
+// Dice: Roll Dice rolls them (window.RollDice.rollDie: it owns rolling).
 
-/** Tests only: queue exact die faces to be returned by the next rolls. */
-export function forceDice(...faces) { forced.push(...faces.flat()); }
-export function clearForcedDice() { forced = []; }
-
-function uint32() {
-    return crypto.getRandomValues(new Uint32Array(1))[0];
-}
-
-/** Unbiased integer in [1, sides]. */
 // A step that pauses for a player's choice is run again from its start with the same dice (choices.js): while a
 // tape runs, every face is recorded, and a replay hands back the recorded faces first.
 let tape = null;
@@ -23,12 +14,7 @@ export function rollDie(sides = 6) {
 
 function rollFace(sides) {
     if (tape?.replay.length) return tape.replay.shift();
-    if (forced.length) return forced.shift();
-    if (sides <= 1) return 1;
-    const limit = Math.floor(0x100000000 / sides) * sides;
-    let x;
-    do { x = uint32(); } while (x >= limit);
-    return (x % sides) + 1;
+    return window.RollDice.rollDie(sides);
 }
 
 export function rollDice(n, sides = 6) {

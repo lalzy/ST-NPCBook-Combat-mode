@@ -3,13 +3,17 @@ import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement, CSS: { escape: (s) => s } });
 const G = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { testRollDice } = await import(`${G}/tests/setup-system.mjs`); // Roll Dice: its system API and dice, on this window
 const { BOB, SPEARMAN, ARCHER } = await import(`${G}/tests/fixtures.mjs`);
-const { forceDice } = await import(`${G}/src/engine/dice.js`);
+const { forceDice } = await import(`${G}/tests/setup-system.mjs`);
 
 globalThis.toastr = { info() {}, warning() {}, error() {}, success() {} };
+// NPC Book is required (the fight setup asks it whether a card's sheet changed since it joined the chat: API 15)
+window.NPCBook = { templateChanges: () => [], getInstance: () => null, isEnemy: () => false };
 const popups = [];
-class Popup { constructor(html) { this.dlg = document.createElement('dialog'); this.dlg.innerHTML = html; document.body.appendChild(this.dlg); popups.push(this); }
-  show() { return new Promise(res => { this.close = () => { this.dlg.remove(); res(1); }; }); } }
+class Popup { constructor(html) { this.dlg = document.createElement('dialog'); if (html?.nodeType) this.dlg.appendChild(html); else this.dlg.innerHTML = html; document.body.appendChild(this.dlg); popups.push(this); // the reactions step (a second popup, built as an element): accepted as it is
+  if (html?.nodeType) setTimeout(() => html.querySelector('[data-rs="start"]')?.click(), 5); }
+  show() { return new Promise(res => { this.close = () => { this.dlg.remove(); res(1); }; this.complete = (r) => { this.dlg.remove(); res(r); }; }); } }
 const meta = {};
 const prompts = [];
 const context = {
@@ -21,11 +25,11 @@ const context = {
     prompts.push(prompt);
     if (/A turn-based fight just ended/.test(systemPrompt)) return 'NARRATION:\nThe last goblin crumples under the blow.\nRECAP:\nBob scared one goblin into surrender and felled the other.';
     if (/Judge one free-form action/.test(prompt)) return 'INTENT: surrender\nROLL: Will\nRESIST: Will\nMODIFIER: 2\nWHY: Bob towers over it.';
-    return 'NARRATION:\nThey circle.\nREACTIONS:\n- goblin#2 if_ally_down -> flee';
+    return 'NARRATION:\nThey circle.';
   },
 };
 globalThis.SillyTavern = { getContext: () => context };
-window.RollDice = { setCombatActive() {}, getCharacters: () => [BOB, SPEARMAN, ARCHER], insertIntoInput() {} };
+window.RollDice = { ...testRollDice(), setCombatActive() {}, getCharacters: () => [BOB, SPEARMAN, ARCHER], insertIntoInput() {} };
 
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);
@@ -41,9 +45,8 @@ await tick(1);
 const dlg = popups.at(-1).dlg;
 for (const i of [1, 2]) { const cb = dlg.querySelector(`[data-i="${i}"][data-k="include"]`); cb.checked = true; cb.dispatchEvent(new window.Event('change')); }
 popups.at(-1).close(); await p; await tick(40);
-click('[data-act="apply"]'); await tick();
 const st = () => meta.NPC_Book_Combat;
-ok(st().phase === 'player', 'player turn');
+ok(st().phase === 'player' && !prompts.length, 'the fight opens on the player\'s turn, with no LLM call');
 
 // an ordinary attack, so the roll log has an attack and a defense
 st().combatants.find(c => c.id === 'goblin#1').pos = 1;
@@ -108,7 +111,7 @@ ok($('.gc-helpless') && /goblin#2/.test($('.gc-helpless').textContent), 'helples
 click(document.querySelector('[data-act="finish"][data-id="goblin#2"]')); await tick();
 ok(st().combatants.find(c => c.id === 'goblin#2').status === 'dead', 'finished off');
 const markedDead = [];
-window.NPCBook = { markDead: (k) => { markedDead.push(k); return true; } };
+window.NPCBook = { ...window.NPCBook, markDead: (k) => { markedDead.push(k); return true; } };
 // End & send summary: Combat sends it as the user's message (SillyTavern fires MESSAGE_SENT) and asks for the reply
 const { onMessageSent, onNpcBookMessage } = await import(`${G}/src/ui/deaths.js`);
 const sent = []; let generated = 0;

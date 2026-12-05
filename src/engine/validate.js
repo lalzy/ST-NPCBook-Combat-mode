@@ -39,8 +39,8 @@ export function validateReview(st, review) {
 
     const isUse = ['attack', 'ability'].includes(eff.effect) && !eff.skill;
     const named = isUse && s.weapon ? findWeapon(a, s.weapon) : null;
-    const ab = named?.ability ? named : (isUse && !s.weapon && eff.effect === 'ability' ? pickAbility({ combatants: sim }, a, t) : null);
-    const wForCost = named || ab || (isUse && !s.weapon && eff.effect === 'attack' ? pickWeapon(a, t) : null);
+    const ab = named?.ability ? named : (isUse && !s.weapon && eff.effect === 'ability' ? pickAbility({ combatants: sim }, a, t, eff) : null);
+    const wForCost = named || ab || (isUse && !s.weapon && eff.effect === 'attack' ? pickWeapon(a) : null);
 
     // what it costs (rules.economy), paid on the copy so later steps see what is left
     if (eff.effect !== 'posture') {
@@ -98,11 +98,11 @@ export function validateReview(st, review) {
     if (isUse && t) {
       const named = s.weapon ? findWeapon(a, s.weapon) : null;
       if (s.weapon && !named) {
-        const alt = pickWeapon(a, t);
+        const alt = pickWeapon(a);
         s.flags.push({ level: 'error', msg: `${a.id} has no "${s.weapon}" on its sheet`, fix: alt ? { field: 'weapon', value: alt.name, label: `Use ${alt.name}` } : null });
         continue;
       }
-      const w = named || pickWeapon(a, t);
+      const w = named || pickWeapon(a);
       if (!w) { s.flags.push({ level: 'error', msg: `${a.id} has no weapons on its sheet` }); continue; }
       if (!s.weapon) { s.weapon = w.name; s.flags.push({ level: 'warn', msg: `Weapon assumed: ${w.name}` }); }
       if (!inReach(a, w, t)) s.flags.push({ level: 'warn', msg: `Out of range when this runs (${dist(a, t)} yd): it will fail, and the action is still spent` });

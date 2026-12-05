@@ -4,8 +4,10 @@ import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement });
 const G = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { testRollDice } = await import(`${G}/tests/setup-system.mjs`); // Roll Dice: its system API and dice, on this window
 const { BOB, SPEARMAN, ARCHER } = await import(`${G}/tests/fixtures.mjs`);
 const { extractJsonKey, parseLenientJson, dropEmptyFences } = await import(`${G}/../NPC-Book/src/logic/json.js`);
+const { slugify, uniqueId } = await import(`${G}/../NPC-Book/src/logic/text.js`);
 
 const toasts = [];
 globalThis.toastr = { info: (...a) => toasts.push(a), warning: (...a) => toasts.push(a), error: (...a) => toasts.push(a), success() {} };
@@ -21,9 +23,10 @@ const added = [];
 const removed = [];
 const exts = {};
 window.NPCBook = {
-  util: { extractJsonKey, parseJson: parseLenientJson, dropEmptyFences },
+  util: { extractJsonKey, parseJson: parseLenientJson, dropEmptyFences, slugify, uniqueId },
   registerExtension: (d) => { exts[d.id] = d; },
   getSettings: () => ({ enabled: true }),
+  isIdTaken: (id) => ['tom', 'tobb'].includes(id), // NPC Book's own NPC Library
   isEnemy: (k) => /^gob/.test(k), getInstance: () => null, templateChanges: () => [],
   getScene: () => ({ roster: scene.map(id => ({ id, name: id })) }),
   resolveNpc: (ref) => ({ tom: 'tom', goblin: 'gob_spear', 'goblin archer': 'gob_bow', tobb: 'tobb' })[String(ref).toLowerCase()] ?? (bestiaryCards()[ref] ? ref : null),
@@ -45,7 +48,7 @@ const context = {
 const emit = (e, ...a) => (listeners[e] || []).forEach(f => f(...a));
 globalThis.SillyTavern = { getContext: () => context };
 globalThis.$ = () => ({ is: () => false }); // jQuery: the Bestiary window is closed
-window.RollDice = { setCombatActive() {}, getCharacters: () => [BOB, ...scene.map(charOf)], insertIntoInput() {} };
+window.RollDice = { ...testRollDice(), setCombatActive() {}, getCharacters: () => [BOB, ...scene.map(charOf)], insertIntoInput() {} };
 
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const ok = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok -', msg); };

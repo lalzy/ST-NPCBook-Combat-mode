@@ -3,12 +3,16 @@ import { JSDOM } from 'jsdom';
 const dom = new JSDOM('<!doctype html><body><textarea id="send_textarea"></textarea><div id="send_form"></div><div id="extensionsMenu"></div><div id="extensions_settings2"></div></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, Event: dom.window.Event, CustomEvent: dom.window.CustomEvent, HTMLElement: dom.window.HTMLElement });
 const G = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { testRollDice } = await import(`${G}/tests/setup-system.mjs`); // Roll Dice: its system API and dice, on this window
 const { BOB, SPEARMAN, ARCHER } = await import(`${G}/tests/fixtures.mjs`);
 
 globalThis.toastr = { info() {}, warning() {}, error() {}, success() {} };
+// NPC Book is required (the fight setup asks it whether a card's sheet changed since it joined the chat: API 15)
+window.NPCBook = { templateChanges: () => [], getInstance: () => null, isEnemy: () => false };
 let popupAnswer = 1; const popups = [];
-class Popup { constructor(html) { this.dlg = document.createElement('dialog'); this.dlg.innerHTML = html; document.body.appendChild(this.dlg); popups.push(this); }
-  show() { return new Promise(res => setTimeout(() => { this.dlg.remove(); res(popupAnswer); }, 150)); } }
+class Popup { constructor(html) { this.dlg = document.createElement('dialog'); if (html?.nodeType) this.dlg.appendChild(html); else this.dlg.innerHTML = html; document.body.appendChild(this.dlg); popups.push(this); // the reactions step (a second popup, built as an element): accepted as it is
+  if (html?.nodeType) setTimeout(() => html.querySelector('[data-rs="start"]')?.click(), 5); }
+  show() { return new Promise(res => { this.complete = (r) => { this.dlg.remove(); res(r); }; setTimeout(() => { this.dlg.remove(); res(popupAnswer); }, 150); }); } }
 
 // A fake ST server: the chat-completions endpoint answers with reasoning only and no content.
 globalThis.fetch = async (url, init) => new Response(JSON.stringify({ choices: [{ message: { content: '', reasoning: 'Let me think about the goblins…' }, finish_reason: 'length' }] }), { status: 200 });
@@ -16,7 +20,7 @@ let mode = 'empty';
 const meta = {};
 const context = {
   chatMetadata: meta, extensionSettings: { NPC_Book_Combat: { rulesTemplates: { active: 'builtin:none', items: {} } } }, name1: 'Bob', chat: [], mainApi: 'openai', onlineStatus: 'gpt-x',
-  chatCompletionSettings: { chat_completion_source: 'openrouter', reasoning_effort: 'high' },
+  chatCompletionSettings: { chat_completion_source: 'openrouter', reasoning_effort: 'high' }, getChatCompletionModel: () => 'gpt-x',
   saveSettingsDebounced() {}, saveMetadata() {}, setExtensionPrompt() {},
   eventSource: { on() {} }, event_types: { MESSAGE_RECEIVED: 'mr', CHAT_CHANGED: 'cc' },
   Popup, POPUP_TYPE: { CONFIRM: 2 }, POPUP_RESULT: { AFFIRMATIVE: 1, NEGATIVE: 0 },
@@ -29,7 +33,7 @@ const context = {
   },
 };
 globalThis.SillyTavern = { getContext: () => context };
-window.RollDice = { setCombatActive() {}, getCharacters: () => [BOB, SPEARMAN, ARCHER], insertIntoInput() {} };
+window.RollDice = { ...testRollDice(), setCombatActive() {}, getCharacters: () => [BOB, SPEARMAN, ARCHER], insertIntoInput() {} };
 
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const $ = (s) => document.querySelector(s);
@@ -41,7 +45,7 @@ ok($('#gc_debug') && !$('#gc_debug').checked, 'Debug setting present, off by def
 
 const start = async () => {
   const { openSetup } = await import(`${G}/src/ui/setup.js`);
-  const p = openSetup({ scene: 'Goblin ambush' });
+  const p = openSetup({ scene: 'Goblin ambush', ambush: 'enemy' }); // the enemies act first: the fight opens with an LLM call
   await tick(1);
   const dlg = popups.at(-1).dlg;
   for (const i of [1, 2]) { const cb = dlg.querySelector(`[data-i="${i}"][data-k="include"]`); cb.checked = true; cb.dispatchEvent(new window.Event('change')); }

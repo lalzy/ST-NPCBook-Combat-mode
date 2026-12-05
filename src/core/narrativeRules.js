@@ -363,7 +363,7 @@ export const NARRATIVE = {
     },
     "defaultType": "blunt",
     "strength": "strength",
-    "bonus": "(ST - 10) / 2",
+    "bonus": "({ST} - 10) / 2",
     "bonusMin": -2,
     "bonusMax": 3,
     "maxDice": 3,

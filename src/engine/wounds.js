@@ -49,7 +49,6 @@ export function woundOutcome(st, t, what, why, turns = 1) {
               t.status = 'dead';
               log(st, `${t.id} is dead (${why})`);
               if (was === 'ok') fireAllyDown(st, t); }
-            return;
         default:
     }
 }
@@ -103,6 +102,16 @@ function woundEffect(st, t, loc, e, what, injury) {
     if (e.trait) (t.lastingTraits ||= []).push({ trait: e.trait, loc: loc.name });
     if (e.stun) stunTarget(st, t, e.stun, why);
     if (e.roll) woundRoll(st, t, e.roll, { ...formulaVars(t), INJURY: injury }, why, 1);
+    const at = (list) => (list || []).some(x => x === loc.name.toLowerCase() || (loc.groups || []).some(g => String(g).toLowerCase() === x));
+    // finalSever (a war god incarnate's head): severed, it is gone for good: nothing brings it back
+    if (what === 'severed' && at(t.homebrew?.finalSever) && !t.noReturn) {
+        t.noReturn = true;
+        const L = t.homebrew.finalTrait;
+        if (L && !(t.gainedTraits ||= []).includes(L)) t.gainedTraits.push(L);
+        log(st, `${t.id}: its ${loc.name} is gone, and with it any return${L ? ` (${L})` : ''}`);
+    }
+    // surviveSever (a skeleton's head): severing it neither kills nor downs it
+    if ((e.dead || e.down) && what === 'severed' && at(t.homebrew?.surviveSever)) { log(st, `${t.id} fights on without its ${loc.name}`); return; }
     if (e.dead) woundOutcome(st, t, 'dead', why);
     else if (e.down) woundOutcome(st, t, 'down', why);
 }
@@ -146,6 +155,7 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
     if (critSever || plainSever || easier) {
         const was = s.state;
         s.state = 'severed';
+        s.round = Number(st.round) || 0; // when (a fresh limb can go back on soon after: attack field reattach)
         log(st, `${t.id}'s ${loc.name} is severed${easier ? ` (${sf.from.join(', ')}: at ×${sf.mult} the usual injury)` : ''}`);
         if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
         woundEffect(st, t, loc, loc.onSever, 'severed', injury);
@@ -253,6 +263,7 @@ export function severOne(st, t, names, w = null) {
     const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
     const was = s.state;
     s.state = 'severed';
+    s.round = Number(st.round) || 0;
     log(st, `${t.id}'s ${loc.name} is gone${w ? ` (${w.name})` : ''}`);
     if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', 0);
     woundEffect(st, t, loc, loc.onSever, 'severed', 0);

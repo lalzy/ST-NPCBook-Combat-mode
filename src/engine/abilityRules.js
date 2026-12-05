@@ -33,7 +33,8 @@ export function blockedBy(st, w, actor = null) {
     const x = activeSituations(st).find(s => s.blocks.length && s.blocks.some(k => attackKeywords(w).includes(` ${k} `)));
     if (x) return x.name;
     // the user's own effects' blocks (a pacifist's damage types, a mage-phobe's magic items)
-    const own = (actor?.homebrew?.blocks || []).find(k => attackKeywords(w).includes(` ${k} `));
+    // (and what its summoner passed down to it: passDown, a pacifist's wolf)
+    const own = [...(actor?.homebrew?.blocks || []), ...(actor?.passedBlocks || [])].find(k => attackKeywords(w).includes(` ${k} `));
     return own ? `${own}: not for ${actor.id}` : '';
 }
 

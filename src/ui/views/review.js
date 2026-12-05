@@ -39,7 +39,7 @@ export function reviewView(st, ui, split = false) {
     return `
       <h3>${enemyNext ? (llm.some(c => c.side === 'player') ? 'LLM plan for enemies and allies' : 'LLM plan for the enemy turn') : 'LLM narration before your turn'} · check it</h3>
       ${ui.error && !split ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ui.error)}. Paste a reply under Raw reply, or ask again.</div>` : ''}
-      ${split ? '' : narrationBlock(st, ui)}
+      ${split ? '' : narrationBlock(st)}
       <details class="gc-details gc-raw">
         <summary>Raw reply (edit or paste, then re-read)</summary>
         <textarea class="text_pole" rows="6" data-rv="raw">${esc(rv.raw || '')}</textarea>
@@ -54,7 +54,7 @@ export function reviewView(st, ui, split = false) {
 }
 
 /** Ask again / Run plan and the editable narration. */
-function narrationBlock(st, ui) {
+function narrationBlock(st) {
     const rv = st.review;
     const enemyNext = rv.next === 'enemy';
     return `
@@ -72,5 +72,5 @@ function narrationBlock(st, ui) {
 export function narrationCard(st, ui) {
     return `<section class="gc-panel gc-narr" aria-label="Narration">
       ${ui.error ? `<div class="gc-flag gc-flag-error">${icon('triangle-exclamation')} ${esc(ui.error)}. Paste a reply under Raw reply, or ask again.</div>` : ''}
-      ${narrationBlock(st, ui)}</section>`;
+      ${narrationBlock(st)}</section>`;
 }

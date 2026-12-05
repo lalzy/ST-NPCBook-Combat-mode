@@ -107,8 +107,18 @@ export function buildImprovised(a, { object, size, ranged, type, n, add }, N) {
     return {
         object: String(object || 'object').slice(0, 40), size: sizeId, ranged: !!ranged, type: t,
         reach: 1, range: ranged ? Math.max(I.minRange, Math.round(ST * S.throwRange)) : null,
-        damage: { n: dice, add: plus, type: t, mult: 1 },
+        damage: { n: dice, sides: Math.max(1, Math.trunc(Number(S.sides)) || 6), add: plus, type: t, mult: 1 },
     };
+}
+
+/** Why `a` can't use an object of this size ('' = it can): the size's `need` (a formula on {ST}) is not met. */
+export function sizeBlocked(a, size, N, pack = null) {
+    const I = N.improvised;
+    const S = I.sizes[size];
+    if (!S?.need) return '';
+    if (evalFormula(S.need, { ST: attrValue(a, I.strength) })) return '';
+    const stat = attrName(a, I.strength, pack);
+    return `${a.id} is not strong enough for a ${size} object (it needs ${String(S.need).replace(/\{ST\}/g, stat)}; ${stat} ${attrValue(a, I.strength)})`;
 }
 
 const damageText = (d) => `${d.n}d${d.sides || 6}${d.add ? (d.add > 0 ? `+${d.add}` : d.add) : ''} ${d.type}`;
@@ -252,6 +262,8 @@ function proposeAttack(st, a, t, text, intent, weaponOpts) {
     if (!a) { check.blocked = 'No actor'; return check; }
     const why = feasibility(a, text, weapon?.object, N);
     if (why) { check.blocked = `Impossible: ${why}`; check.impossible = true; return check; }
+    const weak = sizeBlocked(a, weapon.size, N, packOf(st));
+    if (weak) { check.blocked = `Impossible: ${weak}`; check.impossible = true; return check; }
     if (!t) { check.blocked = 'Pick a target'; return check; }
     if (t.status !== 'ok') check.blocked = `${t.id} is ${t.status}`;
     else if (t.side === a.side) check.notes.push(`${t.id} is on your side`);

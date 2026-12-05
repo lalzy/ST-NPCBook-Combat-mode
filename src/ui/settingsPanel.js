@@ -4,7 +4,6 @@ import { BUILT_INS } from '../core/builtins.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeRules, fillRules } from '../core/rules.js';
 import { formulaError } from '../core/formula.js';
-import { normalizeMacroDefs } from '../engine/homebrew.js';
 import { esc } from '../core/text.js';
 import { DEFAULT_SYSTEM_PROMPT } from '../llm/prompt.js';
 import { updateStartInstruction } from './startDetection.js';
