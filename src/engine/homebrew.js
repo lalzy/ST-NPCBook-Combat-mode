@@ -296,6 +296,7 @@ function attackFields(d, params, at, bad) {
     out.area = {
       radius: f(A.radius, 'area.radius'), falloff: f(A.falloff, 'area.falloff') || '1',
       center: A.center === 'self' ? 'self' : 'target',
+      ...(A.shape === 'cone' ? { shape: 'cone', angle: f(A.angle, 'area.angle') || '60' } : {}),
       hits: ['all', 'enemies', 'others', 'allies'].includes(A.hits) ? A.hits : 'all',
       // corpses: [corpse states]: the dead in it whose corpse is in one of these states are caught too (a mass resurrection)
       ...(words(A.corpses).length ? { corpses: words(A.corpses) } : {}),
@@ -305,6 +306,7 @@ function attackFields(d, params, at, bad) {
       inner: f(A.inner, 'area.inner'),
     };
   }
+  if (d.ground === true) out.ground = true;
   // a lasting hazard where an area attack lands: { radius, turns, dice }. At the end of each round everyone inside takes
   // `dice` of the attack's damage type and its conditions again, for `turns` rounds
   const Z = obj(d.zone);

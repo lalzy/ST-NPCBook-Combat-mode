@@ -75,9 +75,15 @@ const MY_GRID = {
 
     // optional
     moveTo(c, pos, yards) {},      // move c toward a position, at most `yards`; set c.pos; return yards moved
+    teleport(c, pos, yards) {},    // Blink / Teleport directly to `pos` (ignoring obstacles) within `yards`; return yards moved or null
     scatter(pos, yards) {},        // an area attack missed its spot by `yards`: return { pos, text }
     place(st, c, by) {},           // c enters the fight: set c.pos (by = the combatant who summoned it, or null)
-    inWall(c, center, wall) {},    // is c inside a wall standing at `center`? wall = { thick, span, from } (yards; from = its caster's position)
+    inWall(c, center, wall) {},    // is c inside a wall standing at `center`? wall = { thick, span, from, dir?, end? }
+    inCone(a, targetPos, cone, c) {}, // is c inside a cone ({ radius, angle }) from `a` toward `targetPos`? (Fire Breath)
+    inGuardCone(a, g, t) {},       // does guardian `g` protect `t` from `a`? (default 2D: 90° cone behind `g` away from `a`)
+    firstInPath(st, a, t, far) {}, // first opponent on the ray from `a` toward `t` within `far` yards (Arcane Wave)
+    minDistOnPath(from, to, other) {}, // closest distance `other` came along a move from `from` to `to` (2D pass-through OA / Bridge-cover)
+    canFlee(st, c) {},             // can `c` escape the fight here? (for bounded 2D maps with exit edges)
     blocked(a, t, weapon) {},      // '' = a can use `weapon` on t; any text = why not ("a wall is in the way")
     posText(pos) {},               // a position as text, for the log and the roster
     parsePos(text) {},             // the roster's text back into a position
@@ -90,10 +96,16 @@ const MY_GRID = {
 | `distanceTo` | An area's victims, the combatant standing on a targeted spot. |
 | `moveToward` / `moveAway` | Move, retreat and flee steps, the LLM's moves, knockback and pull effects, the plan review's simulation. `from` can be a pseudo-combatant `{ id, pos }`, such as the blast of an area attack pushing people away. |
 | `moveTo` | A step that carries `to` (see "Acting"). Without `moveTo`, such a step is logged as impossible. |
-| `spot` | An ability aimed at a spot ("anywhere" abilities, area centers). |
+| `teleport` | `Blink` / `Teleport` when the step carries a destination tile `to`. Without `teleport`, sets `c.pos = pos` if `distanceTo(c, pos) <= yards`. |
+| `spot` | An ability aimed at a scalar spot distance. For 2D tile targeting, `step.spot` (or `step.spotPos`) may also be a raw space position object (e.g. `{ x: 4, y: 2 }`). |
 | `scatter` | An area attack with `scatter` misses. `text` completes "lands N yd ___ the spot" (the line uses "short of" / "past"). |
-| `place` | `createCombat` (each combatant) and `addCombatant` (summons, joiners). On entry, `c.pos` holds the setup's line yards, which you may use as a hint. A creature an ability places at a spot (`place`) already has `c.pos` = that spot, and a wall one (`wallLine`) has `c.wall = { thick, span, from }`: lay its squares out from them. |
-| `inWall` | A wall spell (attack field `wallLine`): who its area and zone catch. `thick` yards thick, `span` yards long, `from` where it was cast from (lay it across that line, or as you like). Without `inWall`, a wall catches whoever is within `thick` / 2 of `center`. |
+| `place` | `createCombat` (each combatant) and `addCombatant` (summons, joiners). On entry, `c.pos` holds the setup's line yards, and `c.size` holds its tile footprint (`1`, `2`, `3`, unused in 1D). A creature an ability places at a spot (`place`) already has `c.pos` = that spot, and a wall one (`wallLine`) has `c.wall = { thick, span, from, dir?, end? }`. |
+| `inWall` | A wall spell (attack field `wallLine`): who its area and zone catch. `thick` yards thick, `span` yards long, `from` where it was cast from (optional `dir` / `end` from `step.wallDir` / `step.wallEnd`). |
+| `inCone` | A cone ability (`Fire Breath`, effect `cone`): who inside `{ radius, angle }` from `a` toward `targetPos` is hit. Default 2D `{ x, y }` uses an angular cone. |
+| `inGuardCone` | `Guardian` trait: whether guardian `g` intercepts an attack from `a` to `t`. Default 2D `{ x, y }` uses a 90° cone (±45°) behind `g` away from `a`. |
+| `firstInPath` | `Arcane Wave` (`firstInPath`): first active opponent on the ray from `a` toward `t` within `far` yards. Default 2D `{ x, y }` raycasts a 1-tile-wide beam. |
+| `minDistOnPath` | `moved` triggers (`Bridge-cover`): closest distance to `other` during a move from `from` to `to`, so moving *through* reach triggers in 2D. |
+| `canFlee` | `flee` action: lets bounded 2D maps allow escaping at map edges/exit tiles instead of requiring `escapeDistance` (30 yd). |
 | `blocked` | Every `inReach` check. A non-empty answer makes the target out of reach, and the text appears in the log ("out of range (…, a wall is in the way)"). |
 | `posText` / `parsePos` | The log ("bo position → 7,2", "moves 4 yd · 0,0 → 4,1") and the roster's position field. Without them, positions are shown and read as JSON. |
 

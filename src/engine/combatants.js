@@ -333,6 +333,7 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         charging: null,     // an ability being cast over several turns: { weapon, target, location, done, turn }
         pos: Number(opts.pos) || 0,
         status: 'ok',
+        size: Number(opts.size ?? ch.size) || 1,
         aimed: false,
         // rules.postures: the one picked in the setup, else the character's own (the sheet's posture), else the default
         posture: startPosture(rules, opts.posture, ch.posture),

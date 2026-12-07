@@ -43,6 +43,8 @@ export const defendable = (w) => w?.hits !== 'direct';
 
 export const conditions = (c) => (Array.isArray(c?.conditions) ? c.conditions : []);
 export const isStunned = (c) => conditions(c).some(x => x.kind === 'stun' || x.noActions) || liveFlag(c, 'noActions');
+export const isFlying = (c) => conditions(c).some(x => x.flying || String(x.name || '').toLowerCase() === 'flying') || liveFlag(c, 'flying');
+export const passesSolid = (c) => !!(c?.homebrew?.passesSolid || isFlying(c) || conditions(c).some(x => x.passesSolid) || liveFlag(c, 'passesSolid'));
 
 /** Total modifier from conditions for one stat, plus always-on home-brew macro modifiers (mods). */
 export function condMod(c, stat, w = null) {
@@ -274,6 +276,7 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     const x = addCondition(st, t, {
         name: def.name, kind: 'state', state: def.name.toLowerCase(), stat: '', mod: 0, mods,
         noActions: def.noActions || undefined, noDefense: def.noDefense || undefined, stuck: def.stuck || undefined,
+        flying: def.flying || undefined, passesSolid: def.passesSolid || undefined,
         turns: def.turns || 1, permanent: def.turns === 0 && !recover ? true : undefined, recover: recover || undefined,
         source: def.stacks ? (source || by?.id || '') : `condition:${def.name.toLowerCase()}`,
         perTurn: def.perTurn || undefined, by: def.perTurn && by ? by.id : undefined,
@@ -461,7 +464,7 @@ export function addCondition(st, c, cond) {
     if (clock) entry.clock = clock.id;
     if (Number(cond.uses) > 0) entry.uses = Math.floor(Number(cond.uses));
     if (cond.untilStart) entry.untilStart = true;
-    for (const k of ['defMod', 'recover', 'stuck', 'noActions', 'holder', 'mods', 'maintain', 'bleed', 'permanent', 'every', 'defenses', 'state', 'noDefense', 'perTurn', 'by']) if (cond[k] !== undefined && cond[k] !== null) entry[k] = structuredClone(cond[k]);
+    for (const k of ['defMod', 'recover', 'stuck', 'noActions', 'holder', 'mods', 'maintain', 'bleed', 'permanent', 'every', 'defenses', 'state', 'noDefense', 'perTurn', 'by', 'flying', 'passesSolid']) if (cond[k] !== undefined && cond[k] !== null) entry[k] = structuredClone(cond[k]);
     if (cond.amount) entry.amount = { n: Number(cond.amount.n) || 0, sides: Number(cond.amount.sides) || 6, add: Number(cond.amount.add) || 0 };
     if (same >= 0) c.conditions[same] = entry; else c.conditions.push(entry);
     return entry;

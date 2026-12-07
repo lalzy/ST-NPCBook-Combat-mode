@@ -11,12 +11,12 @@
 import { evalFormula, formulaVars } from '../core/formula.js';
 import { check, describeRoll, packOf, lastRollOf } from './system.js';
 import { log, byId } from './state.js';
-import { condMod, diceMod, resists, applyEffect, fxOf, helpfulOf } from './effects.js';
+import { condMod, diceMod, resists, applyEffect, fxOf, helpfulOf, isFlying, passesSolid } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
 import { applyDamage, stopsHit, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll, damageParts, spareOwn, corpseOf, spellBaseTarget } from './resolve.js';
 import { parseDamageText } from './homebrew.js';
 import { levelOf } from './homebrew.js';
-import { spotPos, spotOf, dist, distTo, posText, scatter, inWall } from './geometry.js';
+import { spotPos, spotOf, spotDistance, dist, distTo, posText, scatter, inWall, inCone } from './geometry.js';
 import { signed } from '../core/text.js';
 import { endSustained } from './sustain.js';
 import { runTriggers } from './triggers.js';
@@ -27,12 +27,16 @@ export const hasArea = (w) => !!(w?.hb?.area || w?.hb?.frag);
 const num = (f, vars, d) => { const v = evalFormula(f, vars); return v === null ? d : v; };
 const round1 = (n) => Math.round(n * 10) / 10;
 
-/** Who is within `radius` yards of the center position, by the area's `hits` rule. */
-function caught(st, a, pos, radius, hits, w = null, inner = -1, wall = null, corpses = []) {
-    // inner: a hole in the middle (ground zero: the user's own spot) that isn't caught; a wall (wallLine): its shape instead
+/** Who is within `radius` yards of the center position (or inside a wall / cone), by the area's `hits` rule. */
+function caught(st, a, pos, radius, hits, w = null, inner = -1, wall = null, corpses = [], cone = null) {
+    // inner: a hole in the middle (ground zero: the user's own spot) that isn't caught; a wall (wallLine) or cone: its shape instead
     // corpses: the dead whose corpse is in one of these states are caught too
     const there = (c) => ['ok', 'down'].includes(c.status) || (corpses.length && corpses.includes(corpseOf(st, c)));
-    return st.combatants.filter(c => there(c) && (wall ? inWall(c, pos, wall) : distTo(c, pos) <= radius && distTo(c, pos) > inner))
+    const isGround = !!(w?.hb?.ground || (w?.keywords || []).includes('ground'));
+    const inShape = (c) => (wall ? inWall(c, pos, wall) : cone ? inCone(a, pos, cone, c) : distTo(c, pos) <= radius && distTo(c, pos) > inner);
+    return st.combatants.filter(c => there(c) && inShape(c))
+        .filter(c => !(isGround && passesSolid(c)))
+        .filter(c => !(w && !w.ranged && c !== a && isFlying(c)))
         .filter(c => (hits === 'enemies' ? c.side !== a.side : hits === 'others' ? c !== a : hits === 'allies' ? c.side === a.side : true))
         // spareAllies (an effect of the user: Controlled chaos, a dragon's own breath): its own side isn't caught
         .filter(c => !w || !spareOwn(a, c, w));
@@ -58,17 +62,18 @@ export function areaAttack(st, a, t, w, step = {}) {
     const F = w.hb.frag || null;
     const vars = { ...formulaVars(a), N: Number(w.power) || 0, LEVEL: levelOf(a, w) };
     const selfCentred = A?.center === 'self';
-    // aimed at a spot (an ability that can target anywhere): `spot` yards from the user, toward the target
+    // aimed at a spot (an ability that can target anywhere): scalar yards toward target, or raw 2D position object
     const spot = selfCentred ? null : spotOf(w, step);
-    let center = spot !== null ? spotPos(st, a, step.target ? t : null, spot) : selfCentred || !t ? a.pos : t.pos;
-    const atText = spot !== null ? `a spot ${spot} yd away` : selfCentred || !t ? 'around itself' : `${t.id}'s spot`;
+    const spotDist = spot !== null ? spotDistance(a, spot) : null;
+    let center = spot !== null ? (typeof spot === 'object' ? structuredClone(spot) : spotPos(st, a, step.target ? t : null, spot)) : selfCentred || !t ? a.pos : t.pos;
+    const atText = spot !== null ? (typeof spot === 'object' ? `spot ${posText(spot)}` : `a spot ${spot} yd away`) : selfCentred || !t ? 'around itself' : `${t.id}'s spot`;
     // the roll: at the spot (no defense), or the ability's own roll when it is centred on the user
     // an ability with a DC isn't rolled by its user (like a one-target one): everyone caught saves against the DC instead
     const dc = !!(w.ability && hasDc(w));
     let placed = null; // the margin of the placement roll ({MARGIN} for damage), when there is one
     let placedRoll = null;
     if (!(w.ability && (w.hits === 'auto' || dc))) {
-        const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (spot !== null ? rangeMod(st, w, spot) : selfCentred || !t ? 0 : rangeMod(st, w, dist(a, t)));
+        const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (spotDist !== null ? rangeMod(st, w, spotDist) : selfCentred || !t ? 0 : rangeMod(st, w, dist(a, t)));
         a.aimed = false; a.aimTurns = 0;
         const r = check(st, spellBaseTarget(st, w) + bonus, { extra: diceMod(a, w.ability ? 'skill' : 'attack', w, selfCentred ? null : t) });
         placed = r.margin;
@@ -85,14 +90,15 @@ export function areaAttack(st, a, t, w, step = {}) {
         }
     } else log(st, `${a.id} ${w.name}${selfCentred ? ' around itself' : spot !== null || t ? ` at ${atText}` : ''}`);
     const from = { pos: center, id: 'the blast' };
-    const wall = wallOf(a, w, vars);
+    const wall = wallOf(a, w, vars, step);
     // who is alive before it (its kills, for the stage 'resolved')
     const alive = st.combatants.filter(c => c !== a && ['ok', 'down'].includes(c.status));
     let caughtN = 0;
     if (A) {
         const radius = Math.max(0, num(A.radius, vars, 0));
-        const list = caught(st, a, center, radius, A.hits, w, A.inner ? num(A.inner, vars, -1) : -1, wall, A.corpses || []);
-        log(st, `${w.name}: ${wall ? wallText(wall, center) : `${radius} yd around ${posText(center)}`} · ${list.length ? list.map(c => `${c.id} (${round1(distTo(c, center))} yd)`).join(', ') : 'nobody there'}`);
+        const cone = A.shape === 'cone' ? { radius, angle: Math.max(1, num(A.angle, vars, 60)) } : null;
+        const list = caught(st, a, center, radius, A.hits, w, A.inner ? num(A.inner, vars, -1) : -1, wall, A.corpses || [], cone);
+        log(st, `${w.name}: ${wall ? wallText(wall, center) : cone ? `${radius} yd cone (${cone.angle}°) toward ${posText(center)}` : `${radius} yd around ${posText(center)}`} · ${list.length ? list.map(c => `${c.id} (${round1(cone ? dist(a, c) : distTo(c, center))} yd)`).join(', ') : 'nobody there'}`);
         caughtN = list.length;
         // the living in a resurrecting area get the rest of it (not "is not dead")
         const living = w.hb.resurrect ? { ...w, hb: { ...w.hb, resurrect: '' } } : w;
@@ -104,7 +110,7 @@ export function areaAttack(st, a, t, w, step = {}) {
             w = living;
             // allyHeal (attack field): its own side is healed instead of hit
             if (w.hb.allyHeal && c.side === a.side) { hitConditions(st, a, c, { ...w, hb: { heal: w.hb.allyHeal } }, 0); continue; }
-            const yards = round1(distTo(c, center));
+            const yards = round1(cone ? dist(a, c) : distTo(c, center));
             let factor = Math.max(0, num(A.falloff, { ...vars, YARDS: yards, RADIUS: radius }, 1));
             if (!(factor > 0)) { log(st, `${c.id} is too far from the center to be hurt`); continue; }
             if (A.defenses.length && c.status === 'ok' && areaDefense(st, c, A.defenses, w, placedRoll)) {
@@ -126,11 +132,17 @@ export function areaAttack(st, a, t, w, step = {}) {
     runTriggers(st, 'resolved', { subject: a, w, vars: { ...formulaVars(a), KILLS: killed.length, KILLS_LIVING: killed.filter(isLiving).length, CAUGHT: caughtN } });
 }
 
-/** The wall an attack makes (attack field wallLine): { thick, span, from } (from: where its user stands), or null. */
-export function wallOf(a, w, vars = {}) {
+/** The wall an attack makes (attack field wallLine): { thick, span, from, dir?, end? } (from: where its user stands), or null. */
+export function wallOf(a, w, vars = {}, step = {}) {
     const WL = w?.hb?.wallLine;
     if (!WL) return null;
-    return { thick: Math.max(0, num(WL.thick, vars, 1)), span: Math.max(0, num(WL.span, vars, 0)), from: structuredClone(a.pos) };
+    return {
+        thick: Math.max(0, num(WL.thick, vars, 1)),
+        span: Math.max(0, num(WL.span, vars, 0)),
+        from: structuredClone(a.pos),
+        ...(step?.wallDir !== undefined ? { dir: structuredClone(step.wallDir) } : {}),
+        ...(step?.wallEnd !== undefined ? { end: structuredClone(step.wallEnd) } : {}),
+    };
 }
 const wallText = (wall, center) => `a wall ${wall.thick} yd thick${wall.span ? ` (${wall.span} yd long off the line)` : ''} at ${posText(center)}`;
 
@@ -146,7 +158,8 @@ function startZone(st, a, w, center, vars, wall = null) {
     if (!(radius > 0) || !(left > 0)) return;
     const type = damageParts(w)[0]?.type || String(w.damage?.type || '').toLowerCase();
     const d = Z.dice ? parseDamageText(Z.dice) : null;
-    const zone = { name: w.name, by: a.id, center: structuredClone(center), radius, left, ...(wall ? { wall } : {}), damage: d ? { n: d.n, sides: d.sides, add: d.add, type: type || d.type } : null, conditions: [...(w.hb.condition || [])] };
+    const ground = !!(w.hb.ground || (w.keywords || []).includes('ground'));
+    const zone = { name: w.name, by: a.id, center: structuredClone(center), radius, left, ...(wall ? { wall } : {}), ...(ground ? { ground: true } : {}), damage: d ? { n: d.n, sides: d.sides, add: d.add, type: type || d.type } : null, conditions: [...(w.hb.condition || [])] };
     // inner: the middle of it (ground zero) is no part of it; stepping out of it is stepping in
     const inner = Z.inner ? num(Z.inner, vars, 0) : 0;
     if (inner > 0) zone.inner = inner;
@@ -168,7 +181,7 @@ export function groundHazard(st, a, w, center, G, vars = {}) {
     const radius = Math.max(0, num(G.radius, vars, 1));
     const left = Math.max(0, Math.floor(num(G.turns, vars, 1)));
     if (!(radius > 0) || !(left > 0) || !center && center !== 0) return;
-    const zone = { name: `${w.name} (ground)`, by: a.id, center: structuredClone(center), radius, left, damage: null, conditions: [...(G.condition || [])] };
+    const zone = { name: `${w.name} (ground)`, by: a.id, center: structuredClone(center), radius, left, ground: true, damage: null, conditions: [...(G.condition || [])] };
     st.zones = [...(st.zones || []), zone];
     log(st, `${zone.name}: ${radius} yd around ${posText(center)} for ${left} round${left === 1 ? '' : 's'}${zoneWhat(zone)}`);
 }
@@ -181,8 +194,8 @@ export function tickZones(st) {
     for (const z of list) {
         if (st.phase === 'over') break;
         const a = byId(st, z.by) || null;
-        const w = { name: z.name, skill: 0, ability: true, damage: z.damage ? { ...z.damage, mult: 1 } : null, keywords: z.damage?.type ? [z.damage.type] : [], hb: { condition: [...z.conditions] }, hitLoc: null };
-        const inside = st.combatants.filter(c => ['ok', 'down'].includes(c.status) && (z.wall ? inWall(c, z.center, z.wall) : distTo(c, z.center) <= z.radius) && !(z.inner && distTo(c, z.center) <= z.inner) && !(z.spares && c.side === z.spares));
+        const w = { name: z.name, skill: 0, ability: true, damage: z.damage ? { ...z.damage, mult: 1 } : null, keywords: [...(z.damage?.type ? [z.damage.type] : []), ...(z.ground ? ['ground'] : [])], hb: { condition: [...z.conditions], ...(z.ground ? { ground: true } : {}) }, hitLoc: null };
+        const inside = st.combatants.filter(c => ['ok', 'down'].includes(c.status) && !(z.ground && passesSolid(c)) && (z.wall ? inWall(c, z.center, z.wall) : distTo(c, z.center) <= z.radius) && !(z.inner && distTo(c, z.center) <= z.inner) && !(z.spares && c.side === z.spares));
         log(st, `${z.name} (zone, ${z.left} round${z.left === 1 ? '' : 's'} left): ${inside.length ? inside.map(c => c.id).join(', ') : 'nobody inside'}`);
         for (const c of inside) {
             if (!['ok', 'down'].includes(c.status) || (a && stopsHit(st, a, c, w))) continue;

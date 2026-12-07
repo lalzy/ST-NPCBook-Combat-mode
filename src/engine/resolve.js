@@ -9,7 +9,7 @@ import { pickAmmo, ammoChoice, ammoLeft, loadAmmo } from './ammo.js';
 import { rollDice, rollDie, sum } from './dice.js';
 import { check, describeRoll, packOf, defenseActions, statMod, rollVars, lastRollOf, critSuccessFaces, critFace, plainRoll } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
-import { dist, distTo, posText, opponents, nearestOpponent, moveToward, moveAway, moveTo, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
+import { dist, distTo, posText, opponents, nearestOpponent, moveToward, moveAway, moveTo, inReach, clampYards, spotPos, spotOf, spotInReach, inGuardCone, rayFirstInPath, teleportTo, canFleeSpace } from './geometry.js';
 import { space } from './space.js';
 import { emit, collect, firstOf } from './hooks.js';
 import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, usableItemsFor, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
@@ -23,7 +23,7 @@ import { chargesOf, chargeTargets } from './multi.js';
 import { findPosture, postureCost, postureEntry, postureText } from './posture.js';
 import { economyOf, readCost, stepCost, pay, refund, grant, canPay, costWords, leftText, noneLeftText, lowerCost } from './economy.js';
 import { handsMode, handsFor, heldName, handOf, takeInHand, takeInOffHand, dropFromHand, shieldsOf } from './held.js';
-import { fxOf, aimOf, helpfulOf, defendable, isStunned, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, putCondition, endConditions, fixation, bearings, diceFormula, diceMod, noteLiveConditions, poolOpts, condParts, unseenBy } from './effects.js';
+import { fxOf, aimOf, helpfulOf, defendable, isStunned, isFlying, passesSolid, condMod, effDr, effMove, resists, applyEffect, rearm, attrValue, attrRoll, attrName, addCondition, conditions, useUp, putCondition, endConditions, fixation, bearings, diceFormula, diceMod, noteLiveConditions, poolOpts, condParts, unseenBy } from './effects.js';
 import { actHpRolls, hitHpRolls, healedHpRolls, downedHpRolls } from './dying.js';
 import { immunityTo, damageTakenMult, phaseBlock, scopedDice, attackKeywords, levelOf, formOf, cantDealTo, healBlocked, onlyMatches, actionCostFor, actionCostRule, countCostUse, notExcepted, scopeMatches, parseDamageText, healTakenMult, updateLatches } from './homebrew.js';
 import { runTriggers } from './triggers.js';
@@ -253,25 +253,34 @@ function reattach(st, t, w) {
 
 /** The first one not on `a`'s side on the way from `a` toward `t` (the nearest, `t` included), within w's reach or range. */
 export function firstInPath(st, a, t, w) {
-  const d = (Number(t.pos) || 0) - (Number(a.pos) || 0);
   const far = w.ranged ? Number(w.range) || 0 : Number(w.reach) || 1;
-  return st.combatants.filter(c => c !== a && c.side !== a.side && c.status === 'ok')
-    .filter(c => { const e = (Number(c.pos) || 0) - (Number(a.pos) || 0); return (d === 0 ? e === 0 : Math.sign(e) === Math.sign(d) || e === 0) && Math.abs(e) <= far; })
-    .sort((p, q) => Math.abs(p.pos - a.pos) - Math.abs(q.pos - a.pos))[0] || null;
+  return rayFirstInPath(st, a, t, far);
 }
 
+const isImmaterial = (c) => (c?.homebrew?.list || []).some(e => String(e.name || '').toLowerCase() === 'immaterial');
+
 /**
- * A guardian (an effect with `guards`) on the target's side stands in the way: an active one strictly between the
- * attacker and its target on the line (same direction, nearer) is attacked instead. Allies in front of it, or beside
- * it, are not covered. Returns the guardian, or null.
+ * A guardian (an effect with `guards`) on the target's side stands in the way: on the line, strictly between `a` and `t`;
+ * in 2D, `t` is inside the 90° cone behind `g` away from `a` (or whatever `space().inGuardCone` defines).
+ * Immaterial attackers pass right through guardians, and immaterial creatures cannot body-block as guardians.
+ * Nearest guardian to `a` intercepts first. Returns the guardian, or null.
  */
 export function guardianFor(st, a, t) {
-  if (!a || !t || a === t || a.side === t.side) return null;
-  const d = (Number(t.pos) || 0) - (Number(a.pos) || 0);
-  if (!d) return null;
-  return st.combatants.filter(g => g !== t && g.side === t.side && g.status === 'ok' && g.homebrew?.guards)
-    .filter(g => { const e = (Number(g.pos) || 0) - (Number(a.pos) || 0); return Math.sign(e) === Math.sign(d) && Math.abs(e) < Math.abs(d); })
-    .sort((p, q) => Math.abs(p.pos - a.pos) - Math.abs(q.pos - a.pos))[0] || null;
+  if (!a || !t || a === t || a.side === t.side || isImmaterial(a)) return null;
+  return st.combatants.filter(g => g !== t && g.side === t.side && g.status === 'ok' && g.homebrew?.guards && !isImmaterial(g) && inGuardCone(a, g, t))
+    .sort((p, q) => dist(a, p) - dist(a, q))[0] || null;
+}
+
+/** Flight & ground-hazard block: returns reason string when attack `w` from `a` cannot hit `t`, else ''. */
+export function flightBlock(a, t, w) {
+  if (!a || !t || !w) return '';
+  const isGround = !!(w.hb?.ground || (w.keywords || []).includes('ground'));
+  if (isGround && t !== a && passesSolid(t)) return `${t.id} passes over ground hazards`;
+  if (t !== a && !w.ranged) {
+    if (isFlying(t)) return `${t.id} is flying (melee cannot reach it)`;
+    if (isFlying(a)) return `${a.id} is flying (cannot use melee while airborne)`;
+  }
+  return '';
 }
 
 // ── queue ──────────────────────────────────────────────────────────────
@@ -304,7 +313,7 @@ function runTask(st, task) {
 function runCharge(st, { actor, w, target, n, step }) {
   const a = byId(st, actor);
   if (!a || !active(a)) return;
-  const t = abilityTarget(st, a, w, target);
+  const t = (step?.forceTarget && target ? byId(st, target) : null) || abilityTarget(st, a, w, target);
   if (!t) { log(st, `${w.name} charge ${n}: no valid target (${target})`); return; }
   if (t !== a && !inReach(a, w, t)) { log(st, `${w.name} charge ${n} at ${t.id}: out of range (${reachText(a, w, t)})`); return; }
   hitWith(st, a, t, w, step);
@@ -331,18 +340,19 @@ export function killNow(st, t, why = '', corpse = '') {
  * side, after the ability's own roll. The spot must be empty: anyone standing there (friend or foe) and it fails.
  */
 function placeAt(st, actor, w, step, at, spot, there = null) {
+  const spotLabel = typeof spot === 'object' ? `spot ${posText(spot)}` : `a spot ${spot} yd away`;
   if (!there && distTo(actor, at) <= 0.5) there = actor; // its user's own spot is taken too
-  if (there) { log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: ${there.id} stands there · the spot is taken, nothing happens`); return; }
+  if (there) { log(st, `${actor.id} ${w.name} → ${spotLabel}: ${there.id} stands there · the spot is taken, nothing happens`); return; }
   if (w.hits !== 'auto') {
     const bonus = condMod(actor, 'skill', w) + (Number(step.mod) || 0);
     const r = check(st, w.skill + bonus, { extra: diceMod(actor, 'skill', w) });
     actor.lastRoll = lastRollOf(r);
-    log(st, `${actor.id} ${w.name} → a spot ${spot} yd away${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
+    log(st, `${actor.id} ${w.name} → ${spotLabel}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
     if (!r.success) return;
-  } else log(st, `${actor.id} ${w.name} → a spot ${spot} yd away`);
+  } else log(st, `${actor.id} ${w.name} → ${spotLabel}`);
   const turns = Math.max(0, Math.floor(evalFormula(w.hb.place.turns, formulaVars(actor)) ?? 0));
-  // a wall (attack field wallLine): the placed creature is one ({ thick, span, from } on it as c.wall), standing at the spot
-  const wall = wallOf(actor, w, formulaVars(actor));
+  // a wall (attack field wallLine): the placed creature is one ({ thick, span, from, dir?, end? } on it as c.wall), standing at the spot
+  const wall = wallOf(actor, w, formulaVars(actor), step);
   for (const c of summon(st, { name: w.hb.place.name, count: 1, turns, sustain: !!w.hb.sustain, at, ...(wall ? { wall } : {}) }, actor)) log(st, `${c.id} stands at ${posText(c.pos)}${c.wall ? ` (${c.wall.thick} yd thick${c.wall.span ? `, ${c.wall.span} yd long off the line` : ''})` : ''}`);
 }
 
@@ -419,13 +429,14 @@ function hitOnly(st, actor, t, w, step, finishing = false) {
   // aimed at a spot with no area: whoever stands there (within half a yard) is the target
   const spot = spotOf(w, step);
   if (spot !== null) {
-    const at = spotPos(st, actor, step.target ? t : null, spot);
+    const at = typeof spot === 'object' ? structuredClone(spot) : spotPos(st, actor, step.target ? t : null, spot);
+    const spotLabel = typeof spot === 'object' ? `spot ${posText(spot)}` : `a spot ${spot} yd away`;
     const there = st.combatants.filter(c => c !== actor && ['ok', 'down'].includes(c.status) && distTo(c, at) <= 0.5)
       .sort((a, b) => distTo(a, at) - distTo(b, at))[0];
     if (!there && w.hb?.volley) { volley(st, actor, null, w, at); return; }
     if (w.hb?.place) { placeAt(st, actor, w, step, at, spot, there); return; }
-    if (!there) { log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: nobody there`); return; }
-    log(st, `${actor.id} ${w.name} → a spot ${spot} yd away: ${there.id} stands there`);
+    if (!there) { log(st, `${actor.id} ${w.name} → ${spotLabel}: nobody there`); return; }
+    log(st, `${actor.id} ${w.name} → ${spotLabel}: ${there.id} stands there`);
     t = there;
   }
   if (w.hb?.volley) { volley(st, actor, t, w, t.pos); return; }
@@ -436,7 +447,7 @@ function hitOnly(st, actor, t, w, step, finishing = false) {
     if (fxOf(w) === 'damage') applyDamage(st, actor, t, w);
     else applyEffect(st, actor, t, w);
     // its conditions too (macro attack field `condition`), like any hit
-    hitConditions(st, actor, t, w, 0);
+    hitConditions(st, actor, t, w, 0, step);
     return;
   }
   if (finishing) {
@@ -558,14 +569,16 @@ export function execStep(st, step, source) {
         : eff.effect === 'move_away' ? near.find(o => o !== target) || near[0]
         : near.includes(target) ? target : near[0];
       if (d <= 1) { say(); skip(`${actor.id} stays by ${pick.id}`); return; }
-      // the move asked: toward the one it goes to, short of it (a spot between them), else it is turned
-      const fits = spot !== null ? distTo(pick, spot) >= 1 && Math.abs(distTo(actor, spot) + distTo(pick, spot) - d) < 0.01
+      // the move asked: toward the one it goes to, short of it (a spot between them on the line, or any closer tile in 2D), else it is turned
+      const isLine = space().id === 'line';
+      const fits = spot !== null
+        ? (isLine ? distTo(pick, spot) >= 1 && Math.abs(distTo(actor, spot) + distTo(pick, spot) - d) < 0.01 : distTo(pick, spot) >= 1 && distTo(pick, spot) < d)
         : eff.effect === 'move_toward' && target === pick;
       if (!fits && !(eff.effect === 'move_away' && pick !== target && spot === null)) say();
       const yards = spot !== null && fits ? Math.min(Number(step.yards) || effMove(actor), distTo(actor, spot)) : step.yards;
       eff = { ...eff, effect: 'move_toward' };
       target = pick;
-      step = { ...step, target: pick.id, to: null, dir: '', yards };
+      step = { ...step, target: pick.id, to: !isLine && fits && spot !== null ? spot : null, dir: '', yards };
     }
   }
   // other fixed conditions: afraid of someone (only getting away), charmed by someone (never harming that one)
@@ -652,7 +665,9 @@ export function execStep(st, step, source) {
       // a coating on the weapon (an oil, a venom: a condition's weapon fields) goes on this attack
       if (!w.ability) w = coatedWeapon(actor, raw, w);
       // aimed at a spot with no target named (Target "Anywhere"): it needs nobody to aim at
-      let t = (w.ability ? abilityTarget(st, actor, w, step.target) : target) || (spotOf(w, step) !== null && !step.target ? actor : null);
+      let t = (step.forceTarget && step.target ? byId(st, step.target) : null)
+        || (w.ability ? abilityTarget(st, actor, w, step.target) : target)
+        || (spotOf(w, step) !== null && !step.target ? actor : null);
       // a spell cast over several turns at an area (an area, a volley: Inferno, Meteors) whose target fell during the
       // cast lands where the target last was: it isn't lost
       if (!t && w.ability && Number(w.castTime) > 1 && actor.charging?.weapon === w.name && (hasArea(w) || w.hb?.volley)) {
@@ -684,7 +699,7 @@ export function execStep(st, step, source) {
       // out of range: it is still tried, so the turn (the action) is spent, but it fails (no roll, its own cost not paid)
       // aimed at a spot (an ability that can target anywhere): the spot's distance is what must be in range
       let spot = spotOf(w, step);
-      if (spot !== null && !spotInReach(w, spot)) { log(st, `${actor.id} ${w.name} at ${spot} yd: out of range (${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}) · fails, the action is spent`); actor.charging = null; return; }
+      if (spot !== null && !spotInReach(w, spot, actor)) { log(st, `${actor.id} ${w.name} at ${typeof spot === 'object' ? posText(spot) : `${spot} yd`}: out of range (${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}) · fails, the action is spent`); actor.charging = null; return; }
       if (spot === null && t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name} at ${t.id}: out of range (${reachText(actor, w, t)}) · fails, the action is spent`); actor.charging = null; return; }
       // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
       if (held && w.hb?.deliver) { deliverCharge(st, actor, t, w, held, step); return; }
@@ -695,7 +710,7 @@ export function execStep(st, step, source) {
         if (!ch) {
           actor.charging = { weapon: w.name, target: t.id, location: step.location || null, done: 1, turn: Number(st.turnNo) || 0, power: w.power || 0, ...(spot !== null ? { spot } : {}) };
           for (const k of Object.keys(actor.actions || {})) actor.actions[k] = 0;
-          log(st, `${actor.id} begins casting ${w.name}${spot !== null ? ` at a spot ${spot} yd away` : t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
+          log(st, `${actor.id} begins casting ${w.name}${spot !== null ? ` at ${typeof spot === 'object' ? `spot ${posText(spot)}` : `a spot ${spot} yd away`}` : t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
           return;
         }
         if (ch.turn === (Number(st.turnNo) || 0)) { skip(`${actor.id} is already concentrating on ${w.name} this turn`); return; }
@@ -710,6 +725,8 @@ export function execStep(st, step, source) {
       }
       // two-step abilities: this roll charges it, the next action delivers it
       if (w.ability && w.hb?.deliver) { chargeAbility(st, actor, w, step.mod); return; }
+      // flight & ground hazards: flying targets cannot be hit by melee or ground hazards, and flying attackers cannot use melee
+      { const fl = spot === null && t ? flightBlock(actor, t, w) : ''; if (fl && (fxOf(w) === 'damage' || t.side !== actor.side)) { skip(`${fl}: ${actor.id}'s ${w.name} can't hit ${t.id}`); return; } }
       // a target in a phase this attack can't reach: nothing is rolled or paid (phases, rules.conditions / macros)
       { const ph = t !== actor && spot === null ? phaseBlock(actor, t, w) : ''; if (ph && (fxOf(w) === 'damage' || t.side !== actor.side)) { skip(`${ph}: ${actor.id}'s ${w.name} can't reach ${t.id}`); return; } }
       // consent (attack field): used on someone else, they must agree first (a sacrifice: Discarding the body)
@@ -763,7 +780,7 @@ export function execStep(st, step, source) {
       }
       // its effects spare its own side (macro spareAllies: a dragon's breath, controlled chaos): a harmful one at an ally does nothing
       // (an area's target is only its centre: whom it spares is decided per victim, in the area)
-      if (t && t !== null && !hasArea(w) && spareOwn(actor, t, w)) { log(st, `${actor.id}'s ${w.name} spares ${t === actor ? 'itself' : t.id}: no effect`); return; }
+      if (!step.forceTarget && t && t !== null && !hasArea(w) && spareOwn(actor, t, w)) { log(st, `${actor.id}'s ${w.name} spares ${t === actor ? 'itself' : t.id}: no effect`); return; }
       if (!w.ability) {
         actor.attacksBy = { ...(actor.attacksBy || {}), [weaponKey(w.name)]: (Number(actor.attacksBy?.[weaponKey(w.name)]) || 0) + 1 };
         if (raw.shots) {
@@ -885,7 +902,7 @@ export function execStep(st, step, source) {
       if (fled > 0) runTriggers(st, 'moved', { subject: actor, other: from, from: fleeFrom, vars: { YARDS: fled } });
       if (actor.status !== 'ok') return;
       const near = nearestOpponent(st, actor);
-      if (!near || dist(actor, near) >= st.rules.escapeDistance) {
+      if (!near || canFleeSpace(st, actor, st.rules.escapeDistance)) {
         actor.status = 'fled';
         actor.ranAway = true;
         log(st, `${actor.id} flees and escapes`);
@@ -1311,10 +1328,10 @@ function spendCoatings(st, a, w) {
 }
 
 /** The rules conditions an attack puts on what it hits (macro attack field `condition`). */
-export function hitConditions(st, a, t, w, margin = 0) {
+export function hitConditions(st, a, t, w, margin = 0, step = null) {
   // first what it ends (macro attack field `ends`: First Aid stops bleeding), then what it puts on (a change: end one, put on another)
   if (w?.hb?.ends?.length && ['ok', 'down'].includes(t.status)) endConditions(st, t, w.hb.ends, { max: w.hb.endsMax || 0, why: `${a?.id || ''} ${w.name}`.trim() });
-  hitExtras(st, a, t, w, margin);
+  hitExtras(st, a, t, w, margin, step);
   for (const name of w?.hb?.condition || []) {
     if (!['ok', 'down'].includes(t.status)) continue;
     const x = putCondition(st, a, t, name, { margin, skill: a ? levelOf(a, w) : 0, w });
@@ -1355,7 +1372,7 @@ export function runExpire(st, E) {
  * The other attack fields of an effect, on the one it hits or is used on: heal, restore (resources), revive (wake up),
  * disarm (drops its primary weapon), knockdown; and blink (the user moves away from its nearest enemy).
  */
-function hitExtras(st, a, t, w, margin) {
+function hitExtras(st, a, t, w, margin, step = null) {
   if (['ok', 'down'].includes(t.status)) hydraStumpEffect(st, t, w, null);
   const H = w?.hb;
   if (!H) return;
@@ -1436,9 +1453,15 @@ function hitExtras(st, a, t, w, margin) {
   }
   if (H.knockdown && t.status === 'ok') knockedDown(st, t);
   if (H.blink && a && a.status === 'ok') {
-    const from = nearestOpponent(st, a);
     const yd = Math.max(0, Math.floor(evalFormula(H.blink, vars) ?? 0));
-    if (from && yd) { moveAway(a, from, yd); log(st, `${a.id} blinks ${yd} yd away from ${from.id} (now ${dist(a, from)} yd)`); }
+    if (yd && step?.to !== undefined && step?.to !== null) {
+      const moved = teleportTo(a, step.to, yd);
+      if (moved !== null) log(st, `${a.id} teleports ${moved} yd → ${posText(a.pos)}`);
+      else log(st, `${a.id} cannot teleport to ${posText(step.to)} (max ${yd} yd)`);
+    } else {
+      const from = nearestOpponent(st, a);
+      if (from && yd) { moveAway(a, from, yd); log(st, `${a.id} blinks ${yd} yd away from ${from.id} (now ${dist(a, from)} yd)`); }
+    }
   }
 }
 
@@ -1600,12 +1623,12 @@ function offHandMod(st, a) {
  * Returns the yards actually moved. Other spaces (a grid) decide their own obstacles.
  */
 function wallStop(st, c, from, moved) {
-  if (c.homebrew?.passesSolid) return moved;
+  if (passesSolid(c)) return moved;
   const a = Number(from), b = Number(c.pos);
   if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return moved;
   const dir = Math.sign(b - a);
-  // a standing wall (holdsLine) of the other side, while it is up and able, is a wall to its enemies too
-  const holds = (w) => w.homebrew?.holdsLine && w.side !== c.side && active(w) && !conditions(w).some(x => x.noActions);
+  // a standing wall (holdsLine) of the other side, while it is up and able (and solid), is a wall to its enemies too
+  const holds = (w) => w.homebrew?.holdsLine && !isImmaterial(w) && w.side !== c.side && active(w) && !conditions(w).some(x => x.noActions);
   const wall = st.combatants.filter(w => w !== c && ((w.homebrew?.solid && ['ok', 'down'].includes(w.status)) || holds(w)) && Number.isFinite(Number(w.pos)))
     .filter(w => { const e = (Number(w.pos) - a) * dir; return e > 0 && e <= Math.abs(b - a); })
     .sort((p, q) => Math.abs(p.pos - a) - Math.abs(q.pos - a))[0];
@@ -1618,18 +1641,19 @@ function wallStop(st, c, from, moved) {
 
 /**
  * In a space other than the line, an enemy standing wall (holdsLine) next to `c` (within 1 yard), while it is up and
- * able, keeps `c` where it is: the one holding it, or null. On the line it only stops passing (wallStop).
+ * able, stops `c` from moving away from it (if `dest` is given and stays within 1 yd of the blocker, circling is allowed).
+ * On the line it only stops passing (wallStop).
  */
-function heldInPlace(st, c) {
-  if (space().id === 'line' || c.homebrew?.passesSolid) return null;
-  return st.combatants.find(w => w !== c && w.homebrew?.holdsLine && w.side !== c.side && active(w) && !conditions(w).some(x => x.noActions) && dist(w, c) <= 1) || null;
+function heldInPlace(st, c, dest = null) {
+  if (space().id === 'line' || passesSolid(c)) return null;
+  return st.combatants.find(w => w !== c && w.homebrew?.holdsLine && !isImmaterial(w) && w.side !== c.side && active(w) && !conditions(w).some(x => x.noActions) && dist(w, c) <= 1 && (dest === null || distTo(w, dest) > 1)) || null;
 }
 
 /** Opponents that could hit `c` in melee right now (used for retreat reactions). */
 /** A move to a position the step names (step.to, the active space's value: a grid square…), at most the mover's Move. */
 function moveToSpot(st, actor, step, source) {
   if (conditions(actor).some(x => x.stuck)) { log(st, `${actor.id} can't move (${conditions(actor).filter(x => x.stuck).map(x => x.name).join(', ')})`); return; }
-  { const h = heldInPlace(st, actor); if (h) { log(st, `${actor.id} can't move: ${h.id} stands in the way (it holds the line)`); return; } }
+  { const h = heldInPlace(st, actor, step.to); if (h) { log(st, `${actor.id} can't move: ${h.id} stands in the way (it holds the line)`); return; } }
   if (runTriggers(st, 'move', { subject: actor, other: null, vars: { YARDS: Number(step.yards) || effMove(actor) } }).cancel) { log(st, `${actor.id} can't move`); return; }
   const threatened = threats(st, actor);
   const before = posText(actor.pos);

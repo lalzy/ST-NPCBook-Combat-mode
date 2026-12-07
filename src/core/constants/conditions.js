@@ -117,6 +117,11 @@ export const C = {
   batForm: { name: 'Bat form', turns: 5, race: 'Bat', text: 'a vampire bat (the Bat race) for 5 turns: fast flight, ignores battlefield obstacles and ground hazards' },
   monstrousVampireForm: { name: 'Monstrous Vampire', turns: 0, race: 'Vampire (Monstrous)', text: 'monstrous vampire form (Form 2, Lv12-14 stats, sharp claws and deadlier life-draining bite)' },
   transformationHalted: { name: 'Transformation Halted', turns: 0, text: 'cannot transform for the entire battle (blocks all race and shape transformations)' },
+  // ── Flight (2D-ready airborne state) ──
+  flying: { name: 'Flying', turns: 0, flying: true, passesSolid: true, text: 'airborne: immune to melee attacks and ground hazards, passes over solid obstacles; cannot use melee attacks while flying (ranged, spells, and breath still work)' },
+  // ── Slime Devour ──
+  devoured: { name: 'Devoured', turns: 3, stuck: true, noActions: true, noDefense: true, resist: { stat: 'Vigor' }, recover: { stat: 'Vigor' }, onExpire: { die: 'destroyed' },
+    text: "engulfed inside a slime: can't act, defend, or move; rolls Vigor each turn to break free, or after 3 turns is dissolved (dead, unrecoverable)" },
 };
 export const MAGIC = ['Storm shield', 'Lightning whip', 'Protected', 'Ignited weapon', 'Heated metal', 'Wraith form', 'Prayer', 'Granted success', 'Charmed animal', 'Crow form', 'Bear form', 'Shade form', 'Bat form', 'Monstrous Vampire', 'Guard Broken', 'Hasted', 'Slowed', 'Blessed', 'Cursed', 'Shielded', 'Armored', 'Invisible', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Silenced', 'In darkness', 'Inspired'];
 export const HARMFUL = ['Rotting flesh', 'Frozen', 'Impaled', 'Heated metal', 'Armor wrecked', 'Shield hooked', 'Distracted', 'Guard Broken', 'Bleeding*', 'Burning', 'Chilled', 'Poisoned', 'Rotting', 'Smitten', 'Slowed', 'Cursed', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Blinded', 'Dazzled', 'Stunned', 'Silenced', 'Rooted', 'Grappled', 'Fumbled', 'Woken', 'In darkness'];

@@ -34,6 +34,7 @@ export const CORE_EFFECTS = [
   ...DAMAGE_TYPES.map(t => ({ name: `damage-${t}`, kind: 'damage-type', damageType: t, text: `${t} damage`, ...(PHYSICAL.includes(t) ? { keywords: ['physical'] } : {}) })),
   // ── on an attack, weapon or spell: what a hit does ──
   { name: 'blast', params: ['yd'], defaults: { yd: '2' }, ui: { fields: { yd: 'number' } }, text: 'hits everyone within {yd} yards of where it lands', area: { radius: '{YD}', falloff: '1', hits: 'all' } },
+  { name: 'cone', params: ['yd', 'angle'], defaults: { yd: '15', angle: '60' }, ui: { fields: { yd: 'number', angle: 'number' } }, text: 'a {yd}-yard cone ({angle}° in 2D) from the user toward the target', area: { shape: 'cone', radius: '{YD}', angle: '{ANGLE}', falloff: '1', hits: 'all' } },
   { name: 'armor-pierce', params: ['amount'], defaults: { amount: '10' }, ui: { fields: { amount: 'number' } }, text: 'ignores {amount} of the armor (Defense)', armorPierce: '{AMOUNT}' },
   { name: 'sunder', text: 'damages armor: the one hit has -5 Defense for the rest of the fight', condition: 'Sundered', conditions: [C.sundered] },
   { name: 'knockdown', text: 'the one hit falls prone', knockdown: true },
@@ -107,7 +108,7 @@ export const CORE_EFFECTS = [
   { name: 'weak', params: ['type', 'mult'], defaults: { mult: '2' }, ui: { fields: { type: 'damageType', mult: 'number' } }, text: 'takes x{mult} from {type}', damageTaken: [{ match: '{type}', mult: '{MULT}' }] },
   { name: 'immune', params: ['type'], ui: { fields: { type: 'damageType' } }, text: 'nothing {type} affects it (no damage, no effect)', immune: ['{type}'] },
   { name: 'no-condition', params: ['what'], ui: { fields: { what: 'condition' } }, text: 'never gets {what}', immuneConditions: ['{what}'] },
-  { name: 'immaterial', text: 'immaterial: physical damage (cut, pierce, blunt) does nothing to it, and it can deal none itself (only magic and other non-physical damage); it passes through solid things (walls)',
+  { name: 'immaterial', text: 'immaterial: physical damage (cut, pierce, blunt) does nothing to it, and it can deal none itself (only magic and other non-physical damage); it passes through solid things (walls, Standing-wall) and Guardian',
     immune: ['physical'], cantDeal: ['physical'], passesSolid: true },
   { name: 'bloodless', text: "can't bleed (no Bleeding, no bleeding severed limb)", immuneConditions: ['Bleeding*', 'Severed limb'] },
   { name: 'berserk', text: 'when anyone else starts bleeding, goes Berserk on them until they are dead (unless I...Am...In..Control!)',
@@ -119,7 +120,7 @@ export const CORE_EFFECTS = [
     conditions: [C.seared], on: [{ name: 'Seared', at: 'damaged', who: 'self', only: ['{type}'], effect: { condition: 'Seared', conditionOn: 'self' }, text: 'is seared: its regeneration stops' }] },
   // a hit-location table of the rules' bodies (Core: beast, for creatures without arms)
   { name: 'body', params: ['what'], defaults: { what: 'beast' }, ui: { fields: { what: 'text' } }, text: 'its hit locations are those of a {what} body (Core beast: head, torso, four legs; no arms)', body: '{what}' },
-  { name: 'guardian', text: "enemies can't get past it: their attacks and single-target spells at an ally behind it (farther along the line) go at it instead; allies in front of it are not covered", guards: true },
+  { name: 'guardian', text: "enemies can't get past it: their attacks and single-target spells at an ally behind it (on the line, or in the 90° cone behind it in 2D) go at it instead; allies in front of or beside it are not covered", guards: true },
   { name: 'duelist', params: ['bonus'], defaults: { bonus: '5' }, ui: { fields: { bonus: 'number' } }, text: '+{bonus} Defense while one hand is empty (a one-handed weapon, nothing in the off-hand)',
     while: '{HANDS_USED} <= 1', mods: { defense: '{BONUS}' } },
   // Heavy-feet (a flaw): moving is never the minor action
@@ -203,13 +204,13 @@ export const CORE_EFFECTS = [
     on: [{ name: 'Step back', at: 'roll', who: 'self', only: ['ranged'], effect: { step: { yards: '{YD}', dir: 'away' } }, text: 'steps back' }] },
   // Bridge-cover: free, auto-triggering melee strike on any enemy stepping into melee weapon reach
   { name: 'bridge-cover', params: ['weapon'], defaults: { weapon: 'melee' }, ui: { fields: { weapon: 'text' } }, text: 'You automatically hit any enemy that step within your range (melee weapon required).',
-    on: [{ name: 'Bridge-cover', at: 'moved', who: 'enemy', only: ['{weapon}'], reaction: true, ask: false, if: 'min({DIST} <= {REACH}, {DIST_BEFORE} > {REACH}, {HELD_MELEE} > 0)', effect: { strike: { only: ['{weapon}'] } }, text: 'automatically strikes as it steps into reach' }] },
+    on: [{ name: 'Bridge-cover', at: 'moved', who: 'enemy', only: ['{weapon}'], reaction: true, ask: false, if: 'min({DIST_MIN} <= {REACH}, {DIST_BEFORE} > {REACH}, {HELD_MELEE} > 0)', effect: { strike: { only: ['{weapon}'] } }, text: 'automatically strikes as it steps into reach' }] },
   // Trigger discipline: once a fight, a shot with a bow or a thrown weapon at an enemy that moves
   { name: 'trigger-discipline', text: 'once a fight, a shot (bow or thrown) at an enemy that moves',
     on: [{ name: 'Trigger discipline', at: 'moved', who: 'enemy', only: ['skill-bows', 'skill-throwing'], reaction: true, perFight: 1, effect: { strike: { only: ['skill-bows', 'skill-throwing'] } }, text: 'shoots as it moves' }] },
   // Fast batter: its opportunity attacks need no asking and have no limit (the rules' own is off for it)
-  { name: 'fast-batter', text: 'an opportunity attack on every enemy that steps out of the square in front of it, every time, without asking',
-    on: [{ name: 'Opportunity attack', at: 'moved', who: 'enemy', only: ['melee'], reaction: true, ask: false, if: 'min({DIST_BEFORE} <= 1, {DIST} > 1, {HELD_MELEE} > 0)', effect: { strike: { only: ['melee'] } }, text: 'strikes as it leaves' }] },
+  { name: 'fast-batter', text: 'an opportunity attack on every enemy that steps out of reach, every time, without asking',
+    on: [{ name: 'Opportunity attack', at: 'moved', who: 'enemy', only: ['melee'], reaction: true, ask: false, if: 'min({DIST_BEFORE} <= {REACH}, {DIST} > {REACH}, {HELD_MELEE} > 0)', effect: { strike: { only: ['melee'] } }, text: 'strikes as it leaves' }] },
   // Lenny, NO! (Bunny lover's next step): a melee attack of its that a held item blocks (a shield) destroys that item
   { name: 'lenny-no', text: 'a melee attack of its that a shield (or another held item) blocks destroys that item', wrecks: ['melee'] },
   // It was so fluffy…: its attacks cost no Fatigue (Bunny lover's 8 too); with melee-die 1 on the trait
@@ -318,13 +319,20 @@ export const CORE_EFFECTS = [
   { name: 'must-fight', text: 'moves only toward its nearest enemy (of two as near, either), up to it: never away from it or past it', mustClose: 'War god refuses your desire, you must fight' },
   { name: 'insanity', text: '25% of its turns are lost to madness (a d6 table), and its non-holy spells roll twice (the best counts) and have one more damage die',
     only: ['spell'], except: ['skill-holy-magic'], mods: { dice: '1', damage_dice: '1' },
-    on: [{ name: 'Madness', at: 'turnStart', who: 'self', effect: { chance: '25', loseTurn: true, table: { name: 'the madness table', dice: '1d6', rows: {
+    on: [{ name: 'Madness', at: 'turnStart', who: 'self', if: '{FX_BOOOM} < 1', effect: { chance: '25', loseTurn: true, table: { name: 'the madness table', dice: '1d6', rows: {
       1: { strike: { target: 'self' } },
       2: { strike: { target: 'ally' } },
       3: { act: 'flee' },
       4: [{ if: '{HELD_ARMED} > 0', drop: 'self' }, { if: '{HELD_ARMED} < 1', strike: { target: 'self' } }],
       5: { condition: 'Lost to madness', conditionOn: 'self' },
       6: { chance: '1', act: 'surrender' },
+    } } } }] },
+  // BOOOM! (Madness Incarnate Lv10): supersedes Insanity's 25% 1d6 madness table with 30% 1d3 (1: random spell on self, 2: random spell on ally, 3: does nothing)
+  { name: 'booom', text: "replaces Insanity's madness table with 1d3 at 30% chance (1: cast a random spell on self, 2: cast a random spell on an ally, 3: does nothing); allows switching spells outside of combat",
+    on: [{ name: 'BOOOM! Madness', at: 'turnStart', who: 'self', effect: { chance: '30', loseTurn: true, table: { name: 'the BOOOM! madness table', dice: '1d3', rows: {
+      1: { castRandomSpell: { target: 'self' } },
+      2: { castRandomSpell: { target: 'ally' } },
+      3: { condition: 'Lost to madness', conditionOn: 'self' },
     } } } }] },
   // ── third batch (CORE-RULES-2.md): spells and the creatures they bring ──
   { name: 'resurrect', params: ['share'], defaults: { share: '0.25' }, ui: { fields: { share: 'number' } }, text: 'a body that can still be raised (fresh or decayed: not burned, eaten or shattered) lives again with {share} of its Health; if its roll fails, that one is Beyond Return: it can never come back to life',
@@ -488,6 +496,13 @@ export const CORE_EFFECTS = [
     conditions: [C.transformationHalted],
     on: [{ name: 'Deny-transformation', at: 'cast', who: 'enemy', only: ['bat-form', 'monstrous-vampire-form', 'crow-form', 'bear-form', 'shade-form', 'living-lightning', 'clone-target'], reaction: true, effect: { cancel: true, condition: 'Transformation Halted', conditionOn: 'other' }, text: 'denies the transformation' }] },
   { name: 'sunlight-weakness', text: 'dies instantly in direct sunlight (dormant — only active when NPC Book - Travel is installed)' },
+  // ── 2D / Flight & Ground Hazards ──
+  { name: 'passes-solid', text: 'passes over solid obstacles and ground hazards', passesSolid: true },
+  { name: 'flight', text: 'airborne (Flying): immune to melee attacks and ground hazards, passes over solid obstacles; cannot use melee attacks while flying (ranged, spells, and breath still work)', condition: 'Flying', conditions: [C.flying] },
+  { name: 'ground', text: 'a ground hazard (flying creatures and those passing over obstacles are immune to it)', ground: true },
+  // ── Chimera & Slime effects ──
+  { name: 'chimera-snake', text: 'uses Chimera snake tail; disabled if snake tail is crippled or severed', tailLimb: 'snake tail' },
+  { name: 'devour', text: 'engulfs the target (resisted with Vigor): Devoured for 3 turns (Vigor check each turn to break free; after 3 turns dissolved — dead, unrecoverable; ends if the slime dies)', condition: 'Devoured', conditions: [C.devoured], sustain: true },
 ];
 // effects that help whoever they land on: an ability that picks one first aims at an ally (ui.aim)
 const ALLY_AIMED = ['heal', 'rest', 'revive', 'cure', 'regeneration', 'resist', 'immune', 'no-condition', 'shield', 'haste', 'armor-buff', 'invisible', 'first-aid', 'temporary'];

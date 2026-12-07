@@ -38,7 +38,7 @@ import { pool, isReady, countsUp, poolText } from './lookup.js';
 import { signed } from '../core/text.js';
 import { startCountdown, summon, endFight } from './scenario.js';
 import { knockedDown } from './wounds.js';
-import { dist, distTo, moveAway, moveToward, nearestOpponent } from './geometry.js';
+import { dist, distTo, inReach, minDistOnPath, moveAway, moveToward, nearestOpponent } from './geometry.js';
 import { emit, collect } from './hooks.js';
 import { handsMode } from './held.js';
 import { norm } from '../core/text.js';
@@ -323,6 +323,7 @@ function ready(st, stage, ctx, x, t, allowed) {
     // the weapons its `only` names)
     if (stage === 'moved' && ctx.from !== undefined && ctx.from !== null && x !== ctx.subject) {
         vars.DIST_BEFORE = distTo(x, ctx.from);
+        vars.DIST_MIN = minDistOnPath(ctx.from, ctx.subject.pos, x);
         vars.REACH = Math.max(0, ...reachWeapons(st, x, t.only).map(w => Math.max(1, Number(w.reach) || 1)));
     }
     if (t.if && !num(t.if, vars, 0)) return null;
@@ -456,6 +457,31 @@ function applyEffect(st, x, other, E, ctx, vars) {
     if (E.drop) { const d = E.drop === 'other' ? other : x; const w = d && ['ok', 'down'].includes(d.status) ? disarm(d) : null; if (w) log(st, `${d.id} drops ${w.name}`); }
     // act: the owner takes this action now, at no cost ('flee', 'surrender', 'disarm_self'…: a forced action)
     if (E.act && x.status === 'ok') enqueueNow(st, [{ t: 'step', step: { actor: x.id, action: String(E.act), ...(E.actTarget === 'other' && other ? { target: other.id } : {}) }, source: 'chain' }]);
+    // castRandomSpell: { target: 'self' | 'ally' } — picks a random known spell and forces a cast on self or a random living ally (BOOOM!)
+    if (E.castRandomSpell && x.status === 'ok') {
+        const spec = typeof E.castRandomSpell === 'object' ? E.castRandomSpell : {};
+        const spells = (x.weapons || []).filter(w => w.ability && String(w.ability).toLowerCase() === 'spell');
+        if (!spells.length) {
+            log(st, `${x.id}: no spells to cast in madness`);
+        } else {
+            const spell = spells[rollDie(spells.length) - 1];
+            let targetObj = null;
+            if (spec.target === 'self') {
+                targetObj = x;
+            } else if (spec.target === 'ally') {
+                const allies = st.combatants.filter(o => o !== x && o.side === x.side && o.status === 'ok');
+                targetObj = allies.length ? allies[rollDie(allies.length) - 1] : null;
+                if (!targetObj) log(st, `${x.id}: no ally to cast ${spell.name} on`);
+            } else {
+                targetObj = other || x;
+            }
+            if (targetObj) {
+                const actId = (st.rules?.actions || []).find(a => a.effect === 'ability' && (!a.kinds?.length || a.kinds.includes('spell')) && !(a.notKinds || []).includes('spell'))?.id || 'cast';
+                log(st, `${x.id} loses control and casts ${spell.name} on ${targetObj === x ? 'itself' : targetObj.id}!`);
+                enqueueNow(st, [{ t: 'step', step: { actor: x.id, action: actId, weapon: spell.name, target: targetObj.id, forceTarget: true }, source: 'chain' }]);
+            }
+        }
+    }
     if (E.mod) {
         const m = roll(E.mod);
         // at 'damage' a + / − goes on the damage itself, so the next trigger reads it in {DAMAGE}
@@ -473,8 +499,8 @@ function applyEffect(st, x, other, E, ctx, vars) {
     if (E.pierce) ctx.pierce = (Number(ctx.pierce) || 0) + Math.max(0, roll(E.pierce));
     if (E.defendWith?.stat) ctx.defendWith = { stat: E.defendWith.stat, mod: roll(E.defendWith.mod), by: x };
     if (E.strike) {
-        // strike.target 'next': at another enemy of the owner (not the one in this event), the nearest
-        const next = E.strike?.target === 'next' ? st.combatants.filter(o => o.side !== x.side && o !== other && o.status === 'ok').sort((p, q) => dist(p, x) - dist(q, x))[0] : null;
+        // strike.target 'next': at another enemy of the owner (not the one in this event), the nearest in reach
+        const next = E.strike?.target === 'next' ? st.combatants.filter(o => o.side !== x.side && o !== other && o.status === 'ok' && (!ctx.w || ctx.w.ranged || inReach(x, ctx.w, o))).sort((p, q) => dist(p, x) - dist(q, x))[0] : null;
         // strike.target 'self': a blow on itself (no roll) · 'ally': at its nearest ally still standing
         const ally = E.strike?.target === 'ally' ? st.combatants.filter(o => o !== x && o.side === x.side && o.status === 'ok').sort((p, q) => dist(p, x) - dist(q, x))[0] : null;
         if (E.strike?.target === 'next') { if (next) strikeAt(st, x, next, E.strike, vars); else log(st, `${x.id}: no one else to strike`); }

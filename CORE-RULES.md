@@ -41,6 +41,10 @@ They only apply to non-spells.
 ## resurrection / permanent-wounds/conditions
 Wounds and ressurection is a bit hard to come-by. It exist but isn't a gurantee stay-off death (failed resurrection attempt such as spell failure will NOT ALLOW YOU TO RESSURECT EVER!), some effects may cause your body to simply be irrecoverable (shattered to pieces, exploded, etc). Do not go into a battle thinking you have a way to be saved simply because you have a priest with you.
 
+## Flight
+Some monsters or forms unlock flight. In flight can not be hit by melee, and immune to ground effects.
 
 ## Monsters
-Core set comes with a complete set of monsters (goblins, bandits, trolls, etc) and some nasty boss encounters (Lvl 20 dragons). A lv4 party generally has no chance at many of the higher-tier monsters and is meant for raids (8+ combatants) keep this in mind (Or don't, worst that happens is death).
+The core set comes with a complete set of monsters(such as goblins, bandits) and some (nasty) boss encounters (like an lv25 dragon). As a general rule monsters and players work the same way. lvs are defined much the same (skill points, traits, etc) often with a monster having a unique trait (like Dragon) that grants additional effects/immunities over what normally is available. But as a general rule, monsters and players operate on the same-field.
+
+See the MONSTERS.md document for a list of the core bestiary (it also include details on the unique traits).

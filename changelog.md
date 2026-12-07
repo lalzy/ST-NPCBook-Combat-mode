@@ -9,7 +9,7 @@
 - Better file structure.
 - Changed consumable/item use, and general combat UI.
 - Fixed Reaction to be parallel to User's selection
-
+- Added new beasts.
 
 # 0.8.5
 - Bug fixing of mechanics.

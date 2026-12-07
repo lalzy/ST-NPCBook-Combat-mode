@@ -170,6 +170,20 @@ export const CORE_RULES = {
         leg('left leg'), leg('right leg'),
       ],
     },
+    // Chimera: lion body (head, torso, four legs) plus a severable living snake tail (independent 3-yd reach attacker)
+    chimera: {
+      random: '',
+      default: 'torso',
+      armor: 'total',
+      uncovered: 'all',
+      list: [
+        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
+        head(),
+        leg('left foreleg'), leg('right foreleg'),
+        leg('left hind leg'), leg('right hind leg'),
+        tail('snake tail'),
+      ],
+    },
   },
   stun: { defense: 0, recover: { stat: '', mod: '' } },
   // sustained effects (summons, an ability with the sustained effect) end when the one keeping them up dies
@@ -232,7 +246,7 @@ export const CORE_RULES = {
   // an opportunity attack (CORE-RULES-2.md): an enemy steps out of the square in front of it (from 1 yard to more) while it
   // holds a melee weapon: it may strike at it, once a round. Fast batter's own (its effect) strikes every time, unasked
   reactions: { stages: ['hit', 'cast', 'moved'], ask: true, perEvent: 1, value: DEFENSE_CURVE,
-    list: [{ name: 'Opportunity attack', at: 'moved', who: 'enemy', only: ['melee'], perTurn: 1, if: 'min({DIST_BEFORE} <= 1, {DIST} > 1, {HELD_MELEE} > 0, {FX_FAST_BATTER} < 1)', effect: { strike: { only: ['melee'] } }, text: 'strikes as it leaves' }] },
+    list: [{ name: 'Opportunity attack', at: 'moved', who: 'enemy', only: ['melee'], perTurn: 1, if: 'min({DIST_BEFORE} <= {REACH}, {DIST} > {REACH}, {HELD_MELEE} > 0, {FX_FAST_BATTER} < 1)', effect: { strike: { only: ['melee'] } }, text: 'strikes as it leaves' }] },
   actionForms: {
     attack: { fields: ['target', 'weapon'], optional: ['location', 'mod'], labels: { weapon: 'Weapon' } },
     ability: { fields: ['target', 'weapon'], optional: ['location', 'mod'], labels: { weapon: 'Ability' } },

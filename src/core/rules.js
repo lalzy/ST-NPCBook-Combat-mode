@@ -173,6 +173,7 @@ function conditionOf(x) {
         text: String(x.text || '').trim(),
         mods,
         noActions: x.noActions === true, noDefense: x.noDefense === true, stuck: x.stuck === true,
+        flying: x.flying === true, passesSolid: x.passesSolid === true,
         turns: Math.max(0, Math.floor(numOr(x.turns, 1))),
         stacks: x.stacks === true,
         recover: R ? rollDef(R) : null,

@@ -761,6 +761,86 @@ test('Constantine (Vampire Slayer): immune to Vampire Bite, and Deny-transformat
     assert.ok(by(st, 'druid').conditions.some(c => c.name === 'Transformation Halted'), 'Mage receives Transformation Halted');
 });
 
+test('BOOOM! (Madness Incarnate): supersedes Insanity table at 30% with 1d3 (1: random spell on self, 2: random spell on ally, 3: does nothing)', async () => {
+    const { runTriggers } = await import('../../src/engine/triggers.js');
+    const { runQueue } = await import('../../src/engine/resolve.js');
+    const { startTape, stopTape } = await import('../../src/engine/dice.js');
+
+    const ins = CORE_EFFECTS.find(e => e.name === 'insanity');
+    const booom = CORE_EFFECTS.find(e => e.name === 'booom');
+    assert.ok(ins && booom, 'Both insanity and booom effects must exist');
+    assert.equal(ins.on[0].if, '{FX_BOOOM} < 1', 'Insanity Madness trigger must defer when BOOOM! is present');
+    assert.equal(booom.on[0].effect.chance, '30', 'BOOOM! Madness chance must be 30%');
+    assert.equal(booom.on[0].effect.table.dice, '1d3', 'BOOOM! Madness table must be 1d3');
+
+    const makeFight = () => {
+        let mage = plain('MadMage', [], { hp: 50, maxHp: 50, fp: 20, maxFp: 20, macros: [{ name: 'insanity' }, { name: 'booom' }] });
+        mage = ability(mage, 'Firebolt', [['damage', ['2d6', 'fire']]], { kind: 'spell', aim: 'enemy', hits: 'auto', range: 20, cost: 1, resource: 'Fatigue' });
+        const ally = plain('Buddy', [], { hp: 50, maxHp: 50 });
+        const foe = plain('Goblin', [], { hp: 30, maxHp: 30 });
+        const st = setup([[mage, 'player', 0], [ally, 'player', 2], [foe, 'enemy', 5]]);
+        for (const c of st.combatants) { c.hp = c.maxHp; c.conditions = []; }
+        st.turnLog = [];
+        return st;
+    };
+
+    const withRolls = (rolls, fn) => {
+        startTape(rolls);
+        try { return fn(); } finally { stopTape(); }
+    };
+
+    // Case 1: d100 = 15 (<= 30% triggers BOOOM!), 1d3 = 1 (cast random spell on self), spell pick = 1, damage = 4, 4, 4
+    {
+        const st = makeFight();
+        withRolls([15, 1, 1, 4, 4, 4], () => {
+            runTriggers(st, 'turnStart', { subject: by(st, 'madmage') });
+            runQueue(st);
+        });
+        assert.ok(by(st, 'madmage').hp < 50, 'Roll 1 on 1d3 must cast random spell on self and deal damage');
+        assert.equal(by(st, 'buddy').hp, 50, 'Ally must be untouched on roll 1');
+        assert.ok(st.turnLog.some(l => /BOOOM! madness table/i.test(l)), 'Must roll on BOOOM! madness table, not d6');
+    }
+
+    // Case 2: d100 = 28 (<= 30% triggers BOOOM!), 1d3 = 2 (cast random spell on ally), spell pick = 1, ally pick = 1, damage = 4, 4, 4
+    {
+        const st = makeFight();
+        withRolls([28, 2, 1, 1, 4, 4, 4], () => {
+            runTriggers(st, 'turnStart', { subject: by(st, 'madmage') });
+            runQueue(st);
+        });
+        assert.ok(by(st, 'buddy').hp < 50, 'Roll 2 on 1d3 must cast random spell on ally and deal damage');
+        assert.equal(by(st, 'madmage').hp, 50, 'Caster must be untouched on roll 2');
+    }
+
+    // Case 3: d100 = 10 (<= 30% triggers BOOOM!), 1d3 = 3 (does nothing / Lost to madness)
+    {
+        const st = makeFight();
+        withRolls([10, 3], () => {
+            runTriggers(st, 'turnStart', { subject: by(st, 'madmage') });
+            runQueue(st);
+        });
+        assert.equal(by(st, 'madmage').hp, 50, 'Roll 3 on 1d3 must deal no self damage');
+        assert.equal(by(st, 'buddy').hp, 50, 'Roll 3 on 1d3 must deal no ally damage');
+        assert.ok(by(st, 'madmage').conditions.some(c => c.name === 'Lost to madness'), 'Roll 3 applies Lost to madness');
+    }
+
+    // Case 4: d100 = 31 (> 30%): neither BOOOM! nor base Insanity d6 triggers
+    {
+        const st = makeFight();
+        st.turnLog = [];
+        const hpBefore = by(st, 'madmage').hp;
+        const allyBefore = by(st, 'buddy').hp;
+        withRolls([31], () => {
+            runTriggers(st, 'turnStart', { subject: by(st, 'madmage') });
+            runQueue(st);
+        });
+        assert.equal(by(st, 'madmage').hp, hpBefore);
+        assert.equal(by(st, 'buddy').hp, allyBefore);
+        assert.ok(!st.turnLog.some(l => /madness table/i.test(l)), 'No madness table should fire above 30%');
+    }
+});
+
+
 
 
 
