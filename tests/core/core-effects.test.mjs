@@ -115,7 +115,7 @@ test('protection: Arcane Shield (Shielded) stops the next hit and is gone, the s
 
 test('control: afraid only gets away, charmed won\'t harm the charmer, taunted goes for the taunter, confused picks at random', () => {
     let st = duel(plain('ash'), plain('bo'));
-    forceDice(99); putCondition(st, by(st, 'bo'), by(st, 'ash'), 'Frightened'); clearForcedDice(); // the Personality roll fails
+    forceDice(99); putCondition(st, by(st, 'bo'), by(st, 'ash'), 'Frightened'); clearForcedDice(); // the Guile roll fails
     assert.match(hit(st, 30, 1), /Frightened of bo: can only get away/);
     assert.equal(by(st, 'bo').hp, 10);
     st = duel(plain('ash'), plain('bo'));

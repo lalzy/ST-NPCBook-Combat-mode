@@ -33,7 +33,7 @@ function fight(list) {
 const by = (st, id) => st.combatants.find(c => c.id === id);
 const act = (st, step, ...dice) => { st.turnLog = []; forceDice(...dice); playerAction(st, { actor: 'ash', ...step }); clearForcedDice(); return st.turnLog.join('\n'); };
 const headOf = (st, c) => locationList(st, c).find(l => l.name === 'head');
-const cut = { name: 'Axe', dmgType: 'cut', hitLoc: 'head' };
+const cut = { name: 'Axe', damage: { type: 'cut' }, hitLoc: 'head' };
 /** One hit to the head: twice its Limb Health (a decapitation), or less. */
 const chop = (st, c, injury, crit = null) => { st.turnLog = []; locationWound(st, c, headOf(st, c), injury, cut, injury, crit, by(st, 'bo')); return st.turnLog.join('\n'); };
 

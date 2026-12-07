@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { setRules, compute, combatActions, totalDR, armorList, role, currentEntry, setCurrent, normalizeSheet } from '../../../NPC-Book-character-sheet/src/engine/index.js';
 import { spentBack } from '../../src/ui/heldBack.js';
 import { GENERIC_RULES as SHEET_GENERIC } from '../../../NPC-Book-character-sheet/tests/fixtures/generic-rules.mjs';
+import { seedCoreLibraries } from '../../../NPC-Book-character-sheet/src/library/store.js';
+import { resetLibraries } from '../../../NPC-Book-character-sheet/tests/setup-st.mjs';
 import { rollablesFor } from '../../../NPC-Book-character-sheet/src/integrations/rollDice/rollables.js';
 import { normalizePack } from '../../../RollDice/src/system/packs.js';
 import { GENERIC } from '../../../RollDice/tests/fixtures/packs.mjs';
@@ -22,7 +24,10 @@ import { canAfford, pool } from '../../src/engine/lookup.js';
 import { buildSummary } from '../../src/ui/summary.js';
 import { locationArmor, findLocation } from '../../src/engine/locations.js';
 
+// the Sheet's generic rules, their libraries seeded (the wand's Ability block names the abilities library's Firebolt)
 setRules(SHEET_GENERIC);
+resetLibraries();
+seedCoreLibraries();
 const PACK = normalizePack(structuredClone(GENERIC));
 const byId = (st, id) => st.combatants.find(c => c.id === id);
 
@@ -49,7 +54,7 @@ const archer = () => ({
         ] },
         { name: 'Arrows', qty: 2, category: 'ammo', blocks: [] },
         { name: 'Magic wand', qty: 1, category: 'wand', blocks: [
-            { type: 'ability', name: 'Firebolt', kind: 'spell', roll: 'fixed', level: '12', use: 'ranged', range: 30, damage: '2d fire', cost: 1, resource: 'charges:Charges' },
+            { type: 'ability', name: 'Firebolt', cost: 1, resource: 'charges:Charges' },
             { type: 'charges', name: 'Charges', left: 1, max: 10 },
         ] },
         { name: 'Rage blade', qty: 1, category: 'weapon', blocks: [

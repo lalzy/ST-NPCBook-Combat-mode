@@ -34,7 +34,7 @@ function setup(list) {
 const by = (st, id) => st.combatants.find(c => c.id === id);
 const act = (st, step, ...dice) => { st.turnLog = []; forceDice(...dice); playerAction(st, { actor: 'ash', ...step }); clearForcedDice(); return st.turnLog.join('\n'); };
 const zombie = { ...plain('Zombie'), name: 'Zombie', race: 'Zombie' };
-const caster = () => ability(plain('ash', [ritual]), 'All Life Must End', [['burst-others', ['30']], ['end-life'], ['unsparing']], { target: 90, hits: 'roll', resist: 'Mind' });
+const caster = () => ability(plain('ash', [ritual]), 'All Life Must End', [['burst-others', ['30']], ['end-life'], ['unsparing']], { target: 90, hits: 'roll', resist: 'Acuity' });
 const foes = (n, extra = []) => Array.from({ length: n }, (_, i) => [plain(`f${i}`, extra), 'enemy', 2 + i]);
 
 function withHooks(fn) {
@@ -79,14 +79,14 @@ test('The Ritual: 9 kills, or 10 kills where some are not living (undead, constr
     assert.ok(CORE_RULES.nonLiving.includes('undead'));
 }));
 
-test('Divinity: summoning a Celestial patron, a made Persuasion roll sends the signal "divinity" (once a fight); a patron of another race, or a failed roll, sends nothing', () => withHooks((off) => {
+test('Blessed Virgin\'s calling: summoning a Celestial patron, a made Persuasion roll sends the signal "celestial-calling" (once a fight); a patron of another race, or a failed roll, sends nothing', () => withHooks((off) => {
     const got = [];
     off.push(on('signal', (st, s) => { got.push(s.name); return { conditions: ['Ascension'] }; }));
     const seraph = { ...plain('Seraph'), name: 'Seraph', race: 'Celestial' };
     const imp = { ...plain('Imp'), name: 'Imp', race: 'Demon' };
     hooks.summon = (name) => structuredClone(name === 'Seraph' ? seraph : name === 'Imp' ? imp : null);
-    const divinity = { name: 'divinity', args: [], from: 'Blessed Virgin', row: 'trait', hidden: true };
-    const summoner = (who) => ability({ ...plain('ash', [divinity]), skills: [{ name: 'Persuasion', value: 60 }] }, 'Summon Patron', [['summon', [who, '1', '5']]], { hits: 'auto' });
+    const calling = { name: 'celestial-calling', args: [], from: 'Blessed Virgin', row: 'trait', hidden: true };
+    const summoner = (who) => ability({ ...plain('ash', [calling]), skills: [{ name: 'Persuasion', value: 60 }] }, 'Summon Patron', [['summon', [who, '1', '5']]], { hits: 'auto' });
     const st = setup([[summoner('Imp'), 'player', 0], [plain('bo'), 'enemy', 20]]);
     act(st, { action: 'cast', target: 'ash', weapon: 'Summon Patron' }, 5, 5);
     assert.equal(got.length, 0, 'not a celestial: the hidden clause');
@@ -95,7 +95,7 @@ test('Divinity: summoning a Celestial patron, a made Persuasion roll sends the s
     assert.equal(got.length, 0, `a failed roll\n${log}`);
     const st3 = setup([[summoner('Seraph'), 'player', 0], [plain('bo'), 'enemy', 20]]);
     log = act(st3, { action: 'cast', target: 'ash', weapon: 'Summon Patron' }, 5, 5);
-    assert.deepEqual(got, ['divinity'], log);
+    assert.deepEqual(got, ['celestial-calling'], log);
     assert.equal(by(st3, 'ash').shape?.race, 'Celestial', log);
     assert.doesNotMatch(log, /Blessed Virgin|Divinity|Persuasion/, 'hidden: the roll is not logged');
 }));
@@ -103,48 +103,100 @@ test('Divinity: summoning a Celestial patron, a made Persuasion roll sends the s
 const lvl = (ch, level, race = '') => ({ ...ch, level, race });
 const trial = { name: 'war-gods-trial', args: [], from: "War God's Trial", row: 'trait', hidden: true };
 
-test("War God's Trial: dying against a foe of level 30 or more (or alone against 3 times its level) sends the signal; Incarnation raises it fully refreshed", () => withHooks((off) => {
+test("War God's Trial: its holder's killing blow on an awesome beast sends the signal (hidden); a party member's kill, or a plain foe, doesn't", () => withHooks((off) => {
     const got = [];
-    off.push(on('signal', (st, s) => { got.push({ name: s.name, vars: s.vars }); return { conditions: ['War-god incarnation'] }; }));
+    off.push(on('signal', (st, s) => { got.push(s.name); return { conditions: ['War-god incarnation'] }; }));
     hooks.form = (c, race) => ({ ...plain(c.name), name: c.name, race, level: 10 });
-    const st = setup([[lvl(plain('ash', [trial]), 10), 'player', 0], [lvl(plain('pal'), 10), 'player', 1], [lvl(plain('wyrm'), 35, 'Dragon'), 'enemy', 2]]);
+    const beast = { name: 'awesome-beast', args: [], from: 'Awesome Beast', row: 'trait' };
+    // the foe is down and all but dead: the next blow kills it
+    const fight = (foe) => {
+        const st = setup([[lvl(plain('ash', [trial]), 10), 'player', 0], [lvl(plain('pal'), 10), 'player', 0], [foe, 'enemy', 1]]);
+        const t = st.combatants.find(c => c.side === 'enemy');
+        t.status = 'down'; t.hp = -9;
+        return st;
+    };
+    const blow = (st, actor) => { st.turnLog = []; forceDice(5, 6, 6); playerAction(st, { actor, action: 'attack', target: 'wyrm', weapon: 'Sword Attack' }); clearForcedDice(); return st.turnLog.join('\n'); };
+    // a party member deals the killing blow: nothing
+    let st = fight(plain('wyrm', [beast]));
+    let log = blow(st, 'pal');
+    assert.equal(by(st, 'wyrm').status, 'dead', log);
+    assert.equal(got.length, 0, log);
+    // its holder kills a foe that is no awesome beast: nothing
+    st = fight(plain('wyrm'));
+    log = blow(st, 'ash');
+    assert.equal(by(st, 'wyrm').status, 'dead', log);
+    assert.equal(got.length, 0, log);
+    // its holder's own killing blow on an awesome beast: the war god incarnate, fully refreshed
+    st = fight(plain('wyrm', [beast]));
     const ash = by(st, 'ash');
-    st.turnLog = [];
-    ash.hp = 1;
-    killNow(st, ash, 'slain');
-    const log = st.turnLog.join('\n');
-    assert.equal(got.length, 1, log);
-    assert.equal(got[0].vars.FOE_LEVEL_MAX, 35);
-    assert.equal(got[0].vars.FOE_DRAGON_LEVEL, 35);
-    assert.equal(ash.status, 'ok', log);
-    assert.equal(ash.hp, ash.maxHp, log);
+    ash.hp = 3;
+    log = blow(st, 'ash');
+    assert.deepEqual(got, ['war-gods-trial'], log);
     assert.equal(ash.shape?.race, 'War God Incarnate', log);
-    assert.doesNotMatch(log, /Trial/, log);
-    // alone against odds: 3 level-10 foes for a level-10, its ally down; not enough odds with the ally standing
-    got.length = 0;
-    const odds = () => setup([[lvl(plain('ash', [trial]), 10), 'player', 0], [lvl(plain('pal'), 10), 'player', 1], ...[0, 1, 2].map(i => [lvl(plain(`g${i}`), 10), 'enemy', 3 + i])]);
-    const st2 = odds();
-    killNow(st2, by(st2, 'ash'), 'slain');
-    assert.equal(got.length, 0, 'not alone');
-    const st3 = odds();
-    by(st3, 'pal').status = 'dead';
-    killNow(st3, by(st3, 'ash'), 'slain');
-    assert.equal(got.length, 1, 'alone against lethal odds');
+    assert.equal(ash.hp, ash.maxHp, log);
+    assert.doesNotMatch(log, /Trial/, 'hidden: never logged');
 }));
 
-test('Mail order bride!: getting away from a level 30+ dragon without losing Health sends the signal; hurt once, it doesn\'t', () => withHooks((off) => {
+test('Deathless (rise-again): once a fight, dead, it rises at full Health, every condition gone, crippled limbs whole; a lost limb stays lost', () => {
+    const deathless = [{ name: 'deathless', args: [], from: 'Deathless', row: 'trait' }, { name: 'rise-again', args: [], from: 'Deathless', row: 'trait' }];
+    const st = setup([[plain('ash'), 'player', 0], [plain('bo', deathless), 'enemy', 1]]);
+    const bo = by(st, 'bo');
+    putCondition(st, null, bo, 'Frightened');
+    bo.wounds = { 'left arm': { state: 'severed' }, 'right leg': { state: 'crippled' } };
+    st.turnLog = [];
+    killNow(st, bo, 'slain');
+    let log = st.turnLog.join('\n');
+    assert.equal(bo.status, 'ok', log);
+    assert.equal(bo.hp, bo.maxHp, log);
+    assert.equal(conditions(bo).length, 0, log);
+    assert.equal(bo.wounds['left arm']?.state, 'severed', 'a lost limb stays lost');
+    assert.equal(bo.wounds['right leg'], undefined, 'its wounds closed: the crippled leg is whole');
+    // once a fight
+    st.turnLog = [];
+    killNow(st, bo, 'slain again');
+    log = st.turnLog.join('\n');
+    assert.equal(bo.status, 'dead', log);
+    // beyond return (its head gone): no rising
+    const st2 = setup([[plain('ash'), 'player', 0], [plain('bo', deathless), 'enemy', 1]]);
+    const headless = by(st2, 'bo');
+    headless.noReturn = true;
+    st2.turnLog = [];
+    killNow(st2, headless, 'beheaded');
+    assert.equal(headless.status, 'dead', st2.turnLog.join('\n'));
+    assert.doesNotMatch(st2.turnLog.join('\n'), /rises|up again/);
+});
+
+test('Burned to a crisp: a hit with the corpse field destroyed that kills leaves a destroyed body before the death triggers; Deathless does not rise from it', () => {
+    const deathless = [{ name: 'deathless', args: [], from: 'Deathless', row: 'trait' }, { name: 'rise-again', args: [], from: 'Deathless', row: 'trait' }];
+    const run = (crisp) => {
+        const st = setup([[plain('ash', crisp ? [{ name: 'corpse', args: ['destroyed'], from: 'Sword Attack', row: 'ability' }] : []), 'player', 0], [plain('bo', deathless), 'enemy', 1]]);
+        const bo = by(st, 'bo');
+        bo.status = 'down'; bo.hp = -9;
+        const log = act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack' }, 5, 6, 6);
+        return { bo, log };
+    };
+    let { bo, log } = run(false);
+    assert.equal(bo.status, 'ok', log);
+    ({ bo, log } = run(true));
+    assert.equal(bo.status, 'dead', log);
+    assert.equal(bo.corpse, 'destroyed', log);
+    assert.doesNotMatch(log, /rises|up again/, log);
+});
+
+test('Mail order bride!: fleeing alone, leaving a party of 4 or more (players or allies) in the fight, sends the signal; with 3 it doesn\'t', () => withHooks((off) => {
     const got = [];
     off.push(on('signal', (st, s) => { got.push(s.name); return null; }));
     const ship = { name: 'express-shipping', args: [], from: 'Mail order bride!', row: 'trait', hidden: true };
-    const run = (hurt) => {
-        const st = setup([[lvl({ ...plain('ash', [ship]), move: 99 }, 10), 'player', 0], [lvl(plain('wyrm'), 35, 'Dragon'), 'enemy', 2]]);
-        if (hurt) by(st, 'ash').harmed = true;
+    const run = (party) => {
+        // its party: other players and the AI's allies, on its side
+        const allies = Array.from({ length: party }, (_, i) => [plain(`pal${i}`), 'player', 1]);
+        const st = setup([[lvl({ ...plain('ash', [ship]), move: 99 }, 10), 'player', 0], ...allies, [plain('bo'), 'enemy', 2]]);
         return act(st, { action: 'flee' });
     };
-    let log = run(true);
-    assert.match(log, /escapes/, log);
+    let log = run(3);
+    assert.match(log, /ash/, log);
     assert.equal(got.length, 0, log);
-    log = run(false);
+    log = run(4);
     assert.deepEqual(got, ['express-shipping'], log);
 }));
 

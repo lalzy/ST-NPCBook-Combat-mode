@@ -73,6 +73,15 @@ export function handsOf(st, t) {
     return { total, lost, free: Math.max(0, total - lost) };
 }
 
+const effectDef = (st, name) => (st.rules.macros || []).find(m => m.name === name || (m.aliases || []).includes(name)) || null;
+/**
+ * The conditions a crippled / severed location's effect brings: its `condition` names, then those of its `effects`
+ * (effects library entries, by name or alias: each one's `condition`, severed-bleed's Severed limb).
+ */
+export function woundConditions(st, e) {
+    return [...(e?.condition || []), ...(e?.effects || []).flatMap(n => effectDef(st, n)?.attack?.condition || [])];
+}
+
 /** A crippled / severed location's effect (onCripple / onSever). */
 function woundEffect(st, t, loc, e, what, injury) {
     if (!e) return;
@@ -97,7 +106,8 @@ function woundEffect(st, t, loc, e, what, injury) {
         addCondition(st, t, { name: why, kind: 'state', stat: '', mod: 0, mods, permanent: true, source: 'wound', turns: 1 });
         log(st, `${t.id} ${why}: ${Object.entries(mods).map(([k, v]) => `${signed(v)} ${k}`).join(', ')} for the rest of the fight`);
     }
-    for (const name of e.condition || []) putCondition(st, null, t, name, { injury, source: `wound:${loc.name}` });
+    for (const name of e.effects || []) if (!effectDef(st, name)) log(st, `no effect "${name}" in the effects library · nothing happens`);
+    for (const name of woundConditions(st, e)) putCondition(st, null, t, name, { injury, source: `wound:${loc.name}` });
     // a trait for good (onSever.trait: Missing Arm): written to the sheet when the fight ends (heldBack.js spentBack)
     if (e.trait) (t.lastingTraits ||= []).push({ trait: e.trait, loc: loc.name });
     if (e.stun) stunTarget(st, t, e.stun, why);
@@ -147,12 +157,16 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
     const vars = { ...formulaVars(t), INJURY: injury };
     const at = (f) => (f ? num(f, vars, Infinity) : Infinity);
     // severOnCrit: a critical hit aimed at this location severs it, whatever the injury
-    const critSever = loc.severOnCrit && crit === 'success' && w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase();
+    // (only by the damage types severTypes names, like any severing)
+    const critSever = loc.severOnCrit && crit === 'success' && w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase() && typeOk(w, loc.severTypes);
     const severAmount = (loc.severTrack || loc.track) === 'total' ? s.injury : raw;
     const sf = severFactor(a, w);
     const plainSever = loc.sever && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever);
     const easier = !plainSever && loc.sever && sf.from.length && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever) * sf.mult;
-    if (critSever || plainSever || easier) {
+    // noSever (an awesome beast): what would sever it cripples it instead
+    const unsevered = (critSever || plainSever || easier) && formOf(t).noSever;
+    if (unsevered) log(st, `${t.id}'s ${loc.name} can't be severed`);
+    else if (critSever || plainSever || easier) {
         const was = s.state;
         s.state = 'severed';
         s.round = Number(st.round) || 0; // when (a fresh limb can go back on soon after: attack field reattach)
@@ -162,7 +176,7 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
         trimHeld(st, t);
         return;
     }
-    if (!s.state && loc.cripple && amount >= at(loc.cripple)) {
+    if (!s.state && loc.cripple && (unsevered || amount >= at(loc.cripple))) {
         s.state = 'crippled';
         log(st, `${t.id}'s ${loc.name} is crippled`);
         woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
@@ -259,6 +273,7 @@ export function severOne(st, t, names, w = null) {
     const want = names.map(n => String(n).toLowerCase());
     const loc = want.map(n => list.find(l => (l.name.toLowerCase() === n || (l.groups || []).includes(n)) && t.wounds?.[l.name]?.state !== 'severed')).find(Boolean);
     if (!loc) { log(st, `${t.id} has no ${want.join(' or ')} left to give up`); return null; }
+    if (formOf(t).noSever) { log(st, `${t.id}'s ${loc.name} can't be severed`); return null; }
     t.wounds ||= {};
     const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
     const was = s.state;

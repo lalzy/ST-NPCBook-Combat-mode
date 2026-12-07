@@ -83,7 +83,7 @@ test('Rotting Flesh: in 3 turns the target dies and rises as the caster\'s skele
     hooks.summon = (name) => (name === 'Skeleton' ? { ...plain('Skeleton'), name: 'Skeleton' } : null);
     try {
         const st = setup([[plain('ash'), 'player', 0], [plain('bo'), 'enemy', 5], [plain('cy'), 'enemy', 6]]);
-        forceDice(99, 99, 99); // bo fails its Body roll
+        forceDice(99, 99, 99); // bo fails its Vigor roll
         putCondition(st, by(st, 'ash'), by(st, 'bo'), 'Rotting flesh');
         clearForcedDice();
         assert.ok(conditions(by(st, 'bo')).some(x => x.name === 'Rotting flesh'));

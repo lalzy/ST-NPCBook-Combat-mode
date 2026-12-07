@@ -5,7 +5,8 @@
 //   - an "Enemies" section and an enemy example in NPC Book's tracking prompt (transformInstructions, entryKeys):
 //     every new character must say "enemy": true or false; without it, a guess from race / role fills in.
 import { settings } from '../core/settings.js';
-import { bestiary, getCard, putCard, seedTemplateBestiary } from './store.js';
+import { bestiary, getCard, putCard } from './store.js';
+import { seedCoreCreatures, BESTIARY_LIBRARY_EVENT } from './library.js';
 import { isEnemyEntry, addEnemyRules, nameNewEnemy, kindCandidates } from './claim.js';
 import { ctx } from '../core/context.js';
 import { openBestiary, refreshBestiary } from './modal.js';
@@ -64,11 +65,11 @@ function register(api) {
 /** Register now if NPC Book is loaded, otherwise when it announces itself. */
 export function initBestiary() {
     watchPrune(() => refreshBestiary());
-    // the rules template's own creatures (Core: summons, walls, the risen dead): now, when the sheet is ready, on a template change
-    const seed = () => { if (seedTemplateBestiary()) refreshBestiary(); };
-    seed();
-    document.addEventListener('npcbooksheet:ready', seed);
-    document.addEventListener('combatmode:bestiary', seed);
+    // the rules template's own creatures (Core: summons, walls, the risen dead) go in its bestiary library once each; the
+    // Bestiary shows the library's creatures live, so it is redrawn when the library, the sheet or the template changes
+    seedCoreCreatures();
+    document.addEventListener('combatmode:bestiary', () => { seedCoreCreatures(); refreshBestiary(); });
+    for (const ev of ['npcbooksheet:ready', 'npcbooksheet:library', BESTIARY_LIBRARY_EVENT]) document.addEventListener(ev, () => refreshBestiary());
     if (window.NPCBook?.registerExtension) register(window.NPCBook);
     else document.addEventListener('npcbook:ready', (e) => register(e.detail || window.NPCBook), { once: true });
 }

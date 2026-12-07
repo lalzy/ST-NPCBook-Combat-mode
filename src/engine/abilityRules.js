@@ -35,7 +35,10 @@ export function blockedBy(st, w, actor = null) {
     // the user's own effects' blocks (a pacifist's damage types, a mage-phobe's magic items)
     // (and what its summoner passed down to it: passDown, a pacifist's wolf)
     const own = [...(actor?.homebrew?.blocks || []), ...(actor?.passedBlocks || [])].find(k => attackKeywords(w).includes(` ${k} `));
-    return own ? `${own}: not for ${actor.id}` : '';
+    if (own) return `${own}: not for ${actor.id}`;
+    // what it hasn't got the effect for (an effect's `needs`: a scroll without a reader's trait)
+    const lock = (actor?.homebrew?.locked || []).find(x => attackKeywords(w).includes(` ${x.name} `));
+    return lock ? `${lock.name}: ${actor.id} needs ${lock.needs.join(' or ')}` : '';
 }
 
 /** The most steps of extra energy ability `w` can take ({LEVEL} = its level). 0 when it has no scale. */

@@ -147,7 +147,7 @@ export const DEFAULT_SETTINGS = {
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
     bestiaryBy: {},            // { [rules template id]: { [id]: enemy card } }: each template has its own Bestiary
-    bestiarySeenBy: {},        // { [rules template id]: [creature ids] }: the template's own creatures already put in (seedTemplateBestiary)
+    bestiaryLibraryBy: {},     // { [rules template id]: { creatures: [entry], coreSeen: [ids] } }: each template's bestiary library (src/bestiary/library.js)
     sideMemory: {},            // { [character key or name]: 'party'|'ally'|'enemy'|'neutral' } sides you fixed in the fight setup
     effectsBy: {},             // { [rules template id]: { effects: [definition], coreSeen: [names] } }: each template's effects library (src/effects/library.js)
     debug: false,              // show LLM debug panels (request, raw reply, errors, parse) in the combat screen

@@ -20,7 +20,7 @@ const mage = (name) => ({ ...plain(name, {}, [{ name: 'bear-form', args: [], fro
     combat: [...soldier(name).combat, { group: 'Abilities', kind: 'roll', name: 'Bear Form', target: 70, ability: 'spell', attack: true, use: 'ranged', aim: 'self', range: 0, hits: 'auto', cost: 2, resource: 'Fatigue' }] });
 // the sheet's answer: the mage as a bear (20 HP, 30 Fatigue, claws, no sword, no spells)
 const bear = (name) => ({
-    key: `npcbook:${name}`, name, hp: 20, fp: 30, move: 7, speed: 10, ac: 0, dr: 0, attrs: { Body: 8, Mind: 3, Personality: 5 },
+    key: `npcbook:${name}`, name, hp: 20, fp: 30, move: 7, speed: 10, ac: 0, dr: 0, attrs: { Vigor: 8, Acuity: 3, Guile: 5 },
     resources: [{ name: 'Fatigue', max: 30 }], rollables: [{ group: 'Skills & spells', name: 'Brawling', target: 55 }],
     combat: [{ group: 'Abilities', kind: 'roll', name: 'Claws', target: 55, ability: 'innate', attack: true, use: 'melee', aim: 'enemy', reach: 1, hits: 'roll' },
         { group: 'Damage', kind: 'damage', name: 'Claws Damage', n: 1, sides: 8, add: 0, type: 'cut', mult: 1, ability: 'innate' }],

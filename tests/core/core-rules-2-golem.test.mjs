@@ -1,4 +1,4 @@
-// CORE-RULES-2.md (the pacifist's path) in a fight: the Peacekeeper's hold (peacekeeper: breaking free takes a Body roll
+// CORE-RULES-2.md (the pacifist's path) in a fight: the Peacekeeper's hold (peacekeeper: breaking free takes a Vigor roll
 // at minus half its Brawling), the turns a hold has lasted ({HOLDING_PINNED_GOLEM}) and lasted once gone
 // ({LOST_PINNED_GOLEM}), its hidden trial (stone-vow: held 10 turns, golemhood; broken at 5 to 9, part-golem) and the
 // Part-golem's club hands (no-hold). Every name here is made up.
@@ -24,7 +24,7 @@ const CLUB = [...PEACE, trait('no-hold', 'Clubbish hands')];
 const plain = (name, macros = [], o = {}) => ({ ...soldier(name), macros, ...o });
 const keeper = (macros) => ({ ...plain('ash', macros), held: { set: true, primary: '', off: '' },
     rollables: [{ group: 'Skills & spells', name: 'Brawling', target: 80 }], skills: [{ name: 'Brawling', value: 80 }] });
-const golem = () => plain('stone', [], { race: 'Golem', attrs: { Body: 15, Mind: 2, Personality: 2 } });
+const golem = () => plain('stone', [], { race: 'Golem', attrs: { Vigor: 15, Acuity: 2, Guile: 2 } });
 
 function setup(list) {
     const rules = normalizeRules({ ...CORE_RULES, initiative: { ...CORE_RULES.initiative, mode: 'side' }, reactions: { ...CORE_RULES.reactions, ask: false }, macros: CORE_EFFECTS });
@@ -69,11 +69,11 @@ test('a hold counts the turns the held one has ended in it ({HOLDING_PINNED_GOLE
     assert.equal(formulaVars(stone).HOLDING_PINNED || 0, 0);
 });
 
-test('Peacekeeper: breaking out of its pin takes a Body roll at minus half its Brawling (a plain pin needs none)', () => {
+test('Peacekeeper: breaking out of its pin takes a Vigor roll at minus half its Brawling (a plain pin needs none)', () => {
     let st = setup([[keeper(PEACE), 'player', 0], [golem(), 'enemy', 1]]);
     putCondition(st, by(st, 'ash'), by(st, 'stone'), 'Pinned');
     let log = round(st, [{ actor: 'stone', action: 'break_free' }], 99);
-    assert.match(log, /tries to break free of Pinned: Body -40/, log);
+    assert.match(log, /tries to break free of Pinned: Vigor -40/, log);
     assert.ok(conditions(by(st, 'stone')).some(x => x.name === 'Pinned'), `failed: still pinned\n${log}`);
     st = setup([[keeper([]), 'player', 0], [golem(), 'enemy', 1]]);
     putCondition(st, by(st, 'ash'), by(st, 'stone'), 'Pinned');

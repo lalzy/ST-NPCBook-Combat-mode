@@ -90,7 +90,7 @@ test('the Maw: one location (the maw); Tongue pulls from 6 yards right up to it 
     ash.hp = 31;
     assert.equal(putCondition(st, bo, ash, 'Frozen'), null, 'an old maw: nothing kills it outright');
     ash.hp = 30;
-    forceDice(100); // its Body resist fails: only the immunity could stop it
+    forceDice(100); // its Vigor resist fails: only the immunity could stop it
     assert.notEqual(putCondition(st, bo, ash, 'Frozen'), null, 'at 30: no more');
     clearForcedDice();
 });

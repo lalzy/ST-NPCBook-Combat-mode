@@ -1,9 +1,9 @@
 // The "Core rules" built-in: the default Combat rules (for anyone not making their own system), and the core effects
 // that come with it in the effects library. Plays with Roll Dice's "Core d100" pack and the character sheet's
-// "Core rules" (Body / Mind / Personality, Health, Limb Health, Fatigue).
+// "Core rules" (Vigor / Acuity / Guile, Health, Limb Health, Fatigue).
 //
 // A turn: one primary and one minor action (a primary can be spent as a second minor). A minor moves 5 yards.
-// Turn order: each combatant rolls 1d6 + its Initiative (the sheet's Body + Mind) and acts in that order; the LLM plans
+// Turn order: each combatant rolls 1d6 + its Initiative (the sheet's Vigor + Acuity) and acts in that order; the LLM plans
 // its characters' turns in one call and the engine plays them out in the order rolled.
 // An attack rolls d100 at or under its skill minus the target's Defense (from armor: 0, 10, 15, 20).
 // 01: critical (double damage; on an aimed limb it is severed). 100: fumble (no minor action next turn).
@@ -18,7 +18,7 @@
 // the last of a side got away.
 // Reactions (core effects, asked in a pop-up): block (a shield in hand, Shield roll), parry (the Duelist trait, a melee
 // weapon in hand), dodge (Athletics), counter-spell. One reaction per hit or cast. A critical can't be stopped. A
-// reaction rolls at most 88% (reactions.value: skill 5 stays 5, 99 becomes 88), fatigue after that.
+// reaction rolls at most 88% (reactions.value: skill 5 stays 5, 99 becomes 88), its modifiers (fatigue…) under that cap.
 // Armor hinders spells: the heaviest piece worn takes 10 (light), 20 (medium) or 40 (heavy) off a spell's roll.
 // Reloading: a weapon with the reload effect has one shot, then reloads at its cost (bow: minor, crossbow: primary).
 
@@ -48,8 +48,8 @@ const leg = (name) => ({
 });
 // a modifier on every roll (attacks, skills, resists, reactions), not on the Defense number (armor, not a roll)
 const rolls = (n) => ({ attack: n, skill: n, resist: n, reaction: n });
-// a reaction's roll from its skill: 5 stays 5, every level still counts, 99 reaches 88% (never a sure defense)
-const DEFENSE_CURVE = 'min(88, round(5 + ({SKILL} - 5) * 83 / 94))';
+// block/parry/dodge: d100 ≤ 0.9 × skill × (1 + bonus / 100) + penalty (bonus: the positive modifiers, penalty: the negative ones)
+const DEFENSE_CURVE = '0.9 * {SKILL} * (1 + {BONUS} / 100) + {PENALTY}';
 // the heaviest armor worn: light -10, medium -20, heavy -40 to spells (no stacking); Armored caster takes 10 less
 // what the dead raised by necromancy roll at, at least (the casting level, a little under a summon's: Caretaker and
 // Necromancer add the rest)
@@ -58,8 +58,8 @@ const ARMOR_SPELL = 'min(0, 10 * {FX_ARMORED_CASTER} - max(40 * min(1, {WORN_HEA
 const bleeding = (n) => ({ name: `Bleeding ${n}`, turns: 0, stacks: true, perTurn: { hp: `-${n}` }, text: `loses ${n} Health a turn until First Aid stops it` });
 
 // Improvised weapons (free-form "I throw a rock at it"): the object's size decides what it takes and what it deals. A small
-// object needs Body over 2, a medium one over 6, a large one over 12 ({ST} is Body). The attack rolls Body (no skill, no
-// size penalty); Body adds no damage: small 1d3, medium 1d6, large 1d6+4. Damage types are the Core ones.
+// object needs Vigor over 2, a medium one over 6, a large one over 12 ({ST} is Vigor). The attack rolls Vigor (no skill, no
+// size penalty); Vigor adds no damage: small 1d3, medium 1d6, large 1d6+4. Damage types are the Core ones.
 const IMPROVISED = {
   ...NARRATIVE.improvised,
   sizes: {
@@ -289,13 +289,13 @@ const C = {
   blessed: { name: 'Blessed', turns: 3, mods: { all: '10' }, text: '+10 to all rolls for 3 turns' },
   cursed: { name: 'Cursed', turns: 3, mods: { all: '-10' }, text: '-10 to all rolls for 3 turns' },
   inspired: { name: 'Inspired', turns: 1, mods: { all: '5' }, text: '+5 to all rolls while near the aura' },
-  frightened: { name: 'Frightened', turns: 2, fixed: true, fixedOn: 'source', behavior: 'flee', resist: { stat: 'Personality' }, text: "only gets away from the one it fears: no attacking, no going toward anyone (resisted with Personality)" },
-  charmed: { name: 'Charmed', turns: 3, fixed: true, fixedOn: 'source', behavior: 'spare', resist: { stat: 'Personality' }, text: "won't attack or harm the charmer (resisted with Personality)" },
-  taunted: { name: 'Taunted', turns: 2, fixed: true, fixedOn: 'source', resist: { stat: 'Mind' }, text: 'must attack or move toward the taunter (resisted with Mind)' },
-  asleep: { name: 'Asleep', turns: 3, noActions: true, noDefense: true, endOnDamage: true, resist: { stat: 'Mind' }, text: "can't act or defend until hurt, at most 3 turns (resisted with Mind)" },
-  paralyzed: { name: 'Paralyzed', turns: 1, noActions: true, noDefense: true, stuck: true, resist: { stat: 'Body' }, text: "can't act, defend or move for 1 turn (resisted with Body)" },
-  grappled: { name: 'Grappled', turns: 2, stuck: true, mods: { attack: '-20' }, resist: { stat: 'Body' }, text: "held: can't move, -20 to attacks for 2 turns (resisted with Body)" },
-  confused: { name: 'Confused', turns: 2, confused: true, resist: { stat: 'Mind' }, text: 'attacks anyone at random for 2 turns (resisted with Mind)' },
+  frightened: { name: 'Frightened', turns: 2, fixed: true, fixedOn: 'source', behavior: 'flee', resist: { stat: 'Guile' }, text: "only gets away from the one it fears: no attacking, no going toward anyone (resisted with Guile)" },
+  charmed: { name: 'Charmed', turns: 3, fixed: true, fixedOn: 'source', behavior: 'spare', resist: { stat: 'Guile' }, text: "won't attack or harm the charmer (resisted with Guile)" },
+  taunted: { name: 'Taunted', turns: 2, fixed: true, fixedOn: 'source', resist: { stat: 'Acuity' }, text: 'must attack or move toward the taunter (resisted with Acuity)' },
+  asleep: { name: 'Asleep', turns: 3, noActions: true, noDefense: true, endOnDamage: true, resist: { stat: 'Acuity' }, text: "can't act or defend until hurt, at most 3 turns (resisted with Acuity)" },
+  paralyzed: { name: 'Paralyzed', turns: 1, noActions: true, noDefense: true, stuck: true, resist: { stat: 'Vigor' }, text: "can't act, defend or move for 1 turn (resisted with Vigor)" },
+  grappled: { name: 'Grappled', turns: 2, stuck: true, mods: { attack: '-20' }, resist: { stat: 'Vigor' }, text: "held: can't move, -20 to attacks for 2 turns (resisted with Vigor)" },
+  confused: { name: 'Confused', turns: 2, confused: true, resist: { stat: 'Acuity' }, text: 'attacks anyone at random for 2 turns (resisted with Acuity)' },
   // unseen: whoever it attacks can't defend or react to it unless that one has Sees invisible (or Reveal ends it)
   invisible: { name: 'Invisible', turns: 3, mods: { attacked: '-40' }, unseen: { seenWith: ['Sees invisible'] }, text: '-40 to attacks against it for 3 turns; whoever it attacks can\'t defend or react unless it sees the invisible' },
   seesInvisible: { name: 'Sees invisible', turns: 3, text: 'sees the invisible for 3 turns: it can defend against them and attack them as it would anyone' },
@@ -326,7 +326,7 @@ const C = {
   seared: { name: 'Seared', turns: 1, text: 'seared: its regeneration stops until the end of its next turn' },
   // ── conditions of the audit additions (CORE-RULES-2.md) ──
   wraithForm: { name: 'Wraith form', turns: 5, race: 'Wraith', text: 'a wraith (the Wraith race) for 5 turns' },
-  shieldHooked: { name: 'Shield hooked', turns: 2, noReactions: ['block'], resist: { stat: 'Shield', fallback: 'Body' }, text: "its shield is hooked aside: it can't block for 2 turns (resisted with Shield)" },
+  shieldHooked: { name: 'Shield hooked', turns: 2, noReactions: ['block'], resist: { stat: 'Shield', fallback: 'Vigor' }, text: "its shield is hooked aside: it can't block for 2 turns (resisted with Shield)" },
   pinned: { name: 'Pinned', turns: 0, stuck: true, mods: { attack: '-20', skill: '-20', move: '-{MOVE}' }, breakFree: true, text: "pinned down: can't move, -20 to attacks and skills until it breaks free (Break free: its primary action)" },
   // unseen: whoever it attacks rolls Perception to spot it; missed, it can't defend or react to that attack
   hidden: { name: 'Hidden', turns: 2, mods: { attacked: '-40' }, unseen: { spot: { stat: 'Perception' } }, text: 'hidden: -40 to attacks against it until it attacks (2 turns); whoever it attacks must make a Perception roll to defend or react',
@@ -334,13 +334,13 @@ const C = {
   prayed: { name: 'Prayer', turns: 0, uses: 1, only: ['skill-holy-magic'], mods: { damage_dice: '1' }, text: 'a prayer answered: its next holy spell has one more die' },
   granted: { name: 'Granted success', turns: 1, uses: 1, only: ['skill-necrotic-magic'], mods: { cast_time: '-9' }, text: 'its next necrotic spell is cast at once (this turn)' },
   commanded: { name: 'Commanded', turns: 1, mods: { actions_minor: '1' }, text: 'an extra minor action on its next turn' },
-  distracted: { name: 'Distracted', turns: 1, mods: { actions_primary: '-1', actions_minor: '-1' }, resist: { stat: 'Mind' }, text: 'distracted: loses its next turn (resisted with Mind)' },
+  distracted: { name: 'Distracted', turns: 1, mods: { actions_primary: '-1', actions_minor: '-1' }, resist: { stat: 'Acuity' }, text: 'distracted: loses its next turn (resisted with Acuity)' },
   fed: { name: 'Fed', turns: 0, absorb: '2d6', text: 'a meal of flesh: temporary health' },
   stitched: { name: 'Stitched', turns: 0, absorb: '2d6', text: 'patched up in the field: temporary health' },
-  charmedAnimal: { name: 'Charmed animal', turns: 0, turncoat: true, resist: { stat: 'Mind' }, text: 'charmed: fights for the charmer for the rest of the fight (resisted with Mind)' },
+  charmedAnimal: { name: 'Charmed animal', turns: 0, turncoat: true, resist: { stat: 'Acuity' }, text: 'charmed: fights for the charmer for the rest of the fight (resisted with Acuity)' },
   // ── conditions of the third batch (CORE-RULES-2.md) ──
-  rottingFlesh: { name: 'Rotting flesh', turns: 3, resist: { stat: 'Body' }, onExpire: { die: 'decayed', rise: 'Skeleton', skills: RAISED_SKILLS },
-    text: 'its flesh rots away: in 3 turns it dies and rises as a skeleton for the one who cursed it (resisted with Body; Cleanse cures it)' },
+  rottingFlesh: { name: 'Rotting flesh', turns: 3, resist: { stat: 'Vigor' }, onExpire: { die: 'decayed', rise: 'Skeleton', skills: RAISED_SKILLS },
+    text: 'its flesh rots away: in 3 turns it dies and rises as a skeleton for the one who cursed it (resisted with Vigor; Cleanse cures it)' },
   // slain outright (instant: it runs its course the moment it lands): a fresh corpse that rises as a zombie
   lifeEnded: { name: 'Life ended', turns: 0, instant: true, onExpire: { die: 'fresh', rise: 'Zombie', skills: RAISED_SKILLS },
     text: 'its life ends at once: it dies and rises as a zombie for the one who cast it' },
@@ -353,8 +353,8 @@ const C = {
   // the War God's Trial passed (it died for it: refresh raises it again) and Mail order bride! delivered
   // its wounds stay: a severed limb stays severed even though it rose from its own death
   incarnation: { name: 'War-god incarnation', turns: 0, race: 'War God Incarnate', irreversible: true, keepOwn: true, refresh: true, keepWounds: true,
-    text: 'risen from its own death as the war god incarnate (the War God Incarnate race) for good: it keeps its own traits, abilities and items, fully refreshed' },
-  nested: { name: 'Nested', turns: 0, mods: { defense: '10' }, text: 'a smaller doll from the shattered shell: +10 Defense for the rest of the fight' },
+    text: 'judged worthy by the war god: the war god incarnate (the War God Incarnate race) for good: it keeps its own traits, abilities and items, fully refreshed' },
+  nested: { name: 'Nested', turns: 0, mods: { defense: '10' }, text: 'a smaller doll from the split shell: +10 Defense for the rest of the fight' },
   dollhood: { name: 'Dollhood', turns: 0, race: 'Russian Doll', irreversible: true, keepOwn: true, refresh: true,
     text: 'a Russian doll (the Russian Doll race) for good: it keeps its own traits, abilities and items, fully refreshed' },
   // the Peacekeeper's trial (CORE-RULES-2.md): a golem when the hold lasts 10 turns, part golem when it breaks after 5
@@ -367,7 +367,7 @@ const C = {
     text: 'a greater lightning elemental (the Greater Lightning Elemental race) for good: it never changes back' },
   // ── conditions of the second batch (CORE-RULES-2.md) ──
   tended: { name: 'Tended', turns: 0, mods: { damage: '4' }, text: "a caretaker's risen dead: +4 damage" },
-  frozen: { name: 'Frozen', turns: 1, noActions: true, noDefense: true, stuck: true, resist: { stat: 'Body' }, text: "frozen solid: can't act, defend or move for 1 turn (resisted with Body); a blunt blow of more than 10 shatters it",
+  frozen: { name: 'Frozen', turns: 1, noActions: true, noDefense: true, stuck: true, resist: { stat: 'Vigor' }, text: "frozen solid: can't act, defend or move for 1 turn (resisted with Vigor); a blunt blow of more than 10 shatters it",
     on: [{ name: 'Shatter', at: 'damaged', who: 'self', only: ['blunt'], if: 'min({INJURY} > 10, {FX_DEATHLESS} < 1)', effect: { die: 'shattered' }, text: 'shatters into pieces' }] },
   impaled: { name: 'Impaled', turns: 0, stuck: true, mods: { move: '-{MOVE}' }, breakFree: true, text: "impaled: can't move until it breaks free (Break free: its primary action)" },
   ignited: { name: 'Ignited weapon', turns: 3, weapon: { deals: [{ dice: '1d3', type: 'fire' }], condition: ['Burning'] }, text: 'the weapon in hand burns for 3 turns: +1d3 fire and Burning on its hits' },
@@ -397,14 +397,14 @@ export const CORE_EFFECTS = [
   // ── reactions ──
   // a shield's block: uses a round and Fatigue each are its params (a buckler: block 2 1; a tower shield: block 4 2)
   { name: 'block', params: ['uses', 'fatigue'], defaults: { uses: '3', fatigue: '2' }, ui: { fields: { uses: 'number', fatigue: 'number' } },
-    text: 'shield: block a melee or ranged hit with a Shield roll (untrained: Body), only while the shield is in hand (reaction, {fatigue} Fatigue, {uses} a round)',
-    on: [{ name: 'Block', at: 'hit', who: 'self', only: ['melee', 'ranged'], if: NOT_CRIT, reaction: true, held: true, pay: { Fatigue: '{fatigue}' }, perTurn: '{uses}', roll: { stat: 'Shield', fallback: 'Body' }, effect: { cancel: true }, text: 'blocks with the shield' }] },
+    text: 'shield: block a melee or ranged hit with a Shield roll (untrained: Vigor), only while the shield is in hand (reaction, {fatigue} Fatigue, {uses} a round)',
+    on: [{ name: 'Block', at: 'hit', who: 'self', only: ['melee', 'ranged'], if: NOT_CRIT, reaction: true, held: true, pay: { Fatigue: '{fatigue}' }, perTurn: '{uses}', roll: { stat: 'Shield', fallback: 'Vigor' }, effect: { cancel: true }, text: 'blocks with the shield' }] },
   // parry: the melee weapon skills grant it (Blades, Axes and Maces, Polearms); only with a melee weapon in hand
   { name: 'parry', text: 'parry a melee hit with a roll of the melee weapon in hand (reaction, 1 Fatigue, once a round)',
     on: [{ name: 'Parry', at: 'hit', who: 'self', only: ['melee'], if: NOT_CRIT, reaction: true, pay: { Fatigue: '1' }, perTurn: 1, roll: { stat: 'weapon' }, effect: { cancel: true }, text: 'parries' }] },
   // dodge: the Athletics skill grants it
   { name: 'dodge', text: 'dodge a hit with an Athletics roll (reaction, 1 Fatigue, once a round)',
-    on: [{ name: 'Dodge', at: 'hit', who: 'self', if: NOT_CRIT, reaction: true, pay: { Fatigue: '1' }, perTurn: 1, roll: { stat: 'Athletics', fallback: 'Body' }, effect: { cancel: true }, text: 'dodges' }] },
+    on: [{ name: 'Dodge', at: 'hit', who: 'self', if: NOT_CRIT, reaction: true, pay: { Fatigue: '1' }, perTurn: 1, roll: { stat: 'Athletics', fallback: 'Vigor' }, effect: { cancel: true }, text: 'dodges' }] },
   // counter-spell: a spell cast in reply, so it needs an action the caster left unused on its own turn (and spends it)
   { name: 'counter-spell', text: "cancel an enemy's spell with this spell's own roll (reaction: an action left unused from its own turn, 3 Fatigue, once a round)",
     on: [{ name: 'Counter-spell', at: 'cast', who: 'enemy', only: ['spell'], reaction: true, cost: 'minor', pay: { Fatigue: '3' }, perTurn: 1, roll: { stat: 'row' }, effect: { cancel: true }, text: 'counters the spell' }] },
@@ -431,9 +431,9 @@ export const CORE_EFFECTS = [
   { name: 'cleave', text: 'taking an enemy down carries on into the next enemy (a free attack, once a turn)',
     on: [{ name: 'Cleave', at: 'down', who: 'other', perTurn: 1, effect: { strike: { target: 'next' } }, text: 'cleaves on' }] },
   { name: 'reach', params: ['yd'], defaults: { yd: '1' }, ui: { fields: { yd: 'number' } }, text: 'reaches {yd} yards farther in melee', reachBonus: '{YD}' },
-  // the one hit rolls the weapon in its hand (no weapon skill: Body) to keep hold of it; Iron Grip (no-condition Disarmed) always keeps it
-  { name: 'disarm', text: 'the one hit drops the weapon in its primary hand, unless it makes a roll with that weapon (untrained: Body)',
-    disarm: { stat: 'weapon', fallback: 'Body', immune: 'Disarmed' } },
+  // the one hit rolls the weapon in its hand (no weapon skill: Vigor) to keep hold of it; Iron Grip (no-condition Disarmed) always keeps it
+  { name: 'disarm', text: 'the one hit drops the weapon in its primary hand, unless it makes a roll with that weapon (untrained: Vigor)',
+    disarm: { stat: 'weapon', fallback: 'Vigor', immune: 'Disarmed' } },
   { name: 'bleed', params: ['n'], defaults: { n: '1' }, ui: { fields: { n: 'number' } }, text: 'the one hit is Bleeding {n}', condition: 'Bleeding {n}' },
   { name: 'bind', aliases: ['root'], text: 'the one hit is Rooted for 2 rounds', condition: 'Rooted' },
   { name: 'stun', text: 'the one hit loses its next primary action', condition: 'Stunned' },
@@ -582,7 +582,7 @@ export const CORE_EFFECTS = [
     on: [{ name: 'Smith stun', at: 'damaged', who: 'other', only: ['blunt'], if: '{INJURY} >= floor({T_A_LIMBHEALTH} * 0.75)', effect: { condition: 'Stunned', conditionOn: 'other' }, text: 'stuns with the blow' }] },
   { name: 'iron-fist', params: ['bonus'], defaults: { bonus: '4' }, ui: { fields: { bonus: 'number' } }, text: '+{bonus} damage unarmed, and it can parry with empty hands (Brawling)',
     only: ['unarmed'], mods: { damage: '{BONUS}' },
-    on: [{ name: 'Parry', at: 'hit', who: 'self', only: ['melee'], if: `min(${NOT_CRIT}, {HELD_ARMED} < 1)`, reaction: true, pay: { Fatigue: '1' }, perTurn: 1, roll: { stat: 'Brawling', fallback: 'Body' }, effect: { cancel: true }, text: 'parries bare-handed' }] },
+    on: [{ name: 'Parry', at: 'hit', who: 'self', only: ['melee'], if: `min(${NOT_CRIT}, {HELD_ARMED} < 1)`, reaction: true, pay: { Fatigue: '1' }, perTurn: 1, roll: { stat: 'Brawling', fallback: 'Vigor' }, effect: { cancel: true }, text: 'parries bare-handed' }] },
   { name: 'pin', text: 'pins the one hit (one at a time, empty hands only): Pinned until it breaks free', condition: 'Pinned', conditions: [C.pinned], noDamage: true,
     on: [{ name: 'Pin needs hands', at: 'declare', who: 'self', only: ['pin'], if: '{HELD_ARMED} > 0', effect: { cancel: true }, text: 'needs empty hands to pin' },
       { name: 'One pin at a time', at: 'cast', who: 'self', only: ['pin'], effect: { endCondition: 'Pinned', endConditionOn: 'others' } }] },
@@ -598,13 +598,15 @@ export const CORE_EFFECTS = [
   // Fast batter: its opportunity attacks need no asking and have no limit (the rules' own is off for it)
   { name: 'fast-batter', text: 'an opportunity attack on every enemy that steps out of the square in front of it, every time, without asking',
     on: [{ name: 'Opportunity attack', at: 'moved', who: 'enemy', only: ['melee'], reaction: true, ask: false, if: 'min({DIST_BEFORE} <= 1, {DIST} > 1, {HELD_MELEE} > 0)', effect: { strike: { only: ['melee'] } }, text: 'strikes as it leaves' }] },
+  // Lenny, NO! (Bunny lover's next step): a melee attack of its that a held item blocks (a shield) destroys that item
+  { name: 'lenny-no', text: 'a melee attack of its that a shield (or another held item) blocks destroys that item', wrecks: ['melee'] },
   // It was so fluffy…: its attacks cost no Fatigue (Bunny lover's 8 too); with melee-die 1 on the trait
   { name: 'so-fluffy', text: 'its attacks cost no Fatigue', attackCost: '0' },
   { name: 'shield-bash', text: 'only with a shield in hand', on: [{ name: 'Bash needs a shield', at: 'declare', who: 'self', only: ['shield-bash'], if: '{HELD_BLOCK} < 1', effect: { cancel: true }, text: 'needs a shield in hand' }] },
   { name: 'shield-hold', params: ['bonus'], defaults: { bonus: '10' }, ui: { fields: { bonus: 'number' } }, text: '+{bonus} to resist a hooked shield or a disarm', only: ['hook-shield', 'disarm'], mods: { resist: '{BONUS}' } },
   { name: 'hook-shield', text: "hooks the target's shield aside: it can't block for 2 turns (a weapon roll against its Defense; resisted with Shield)", withWeapon: true, noDamage: true, condition: 'Shield hooked', conditions: [C.shieldHooked] },
   { name: 'disarm-strike', text: 'a disarming strike with the weapon in hand: no damage, the target drops its weapon unless it makes a roll with it', withWeapon: true, noDamage: true,
-    disarm: { stat: 'weapon', fallback: 'Body', immune: 'Disarmed' } },
+    disarm: { stat: 'weapon', fallback: 'Vigor', immune: 'Disarmed' } },
   { name: 'no-defense-reactions', text: "can't block, parry or dodge", noReactions: ['block', 'parry', 'dodge'] },
   { name: 'melee-die', params: ['n'], defaults: { n: '1' }, ui: { fields: { n: 'number' } }, text: '+{n} damage die on its melee attacks', only: ['melee'], except: ['spell'], mods: { damage_dice: '{N}' } },
   { name: 'feral', text: 'its natural bites and claws go through armor', only: ['beast-weapon'], armorPierce: '100' },
@@ -627,11 +629,11 @@ export const CORE_EFFECTS = [
   { name: 'hide', text: 'hides: -40 to attacks against it until it attacks (an assassin hits for sure from hiding)', condition: 'Hidden', conditions: [C.hidden] },
   { name: 'grant-success', text: 'its next necrotic spell is cast at once (2 uses a fight)', condition: 'Granted success', conditions: [C.granted], perFight: 2 },
   { name: 'command', text: 'an ally gets an extra minor action on its next turn (once a turn)', condition: 'Commanded', conditions: [C.commanded], perTurn: 1 },
-  { name: 'distract', text: 'the target loses its next turn (resisted with Mind)', condition: 'Distracted', conditions: [C.distracted] },
+  { name: 'distract', text: 'the target loses its next turn (resisted with Acuity)', condition: 'Distracted', conditions: [C.distracted] },
   { name: 'eat-corpse', text: 'eats from a fresh corpse: 2d6 temporary health (the corpse is eaten)', onCorpse: ['fresh'], corpse: 'eaten', selfCondition: ['Fed'], conditions: [C.fed] },
   { name: 'venom-chance', params: ['pct'], defaults: { pct: '25' }, ui: { fields: { pct: 'number' } }, text: '{pct}% chance its hit Poisons', conditions: [C.poisoned],
     on: [{ name: 'Venom', at: 'damaged', who: 'other', only: ['venom-chance'], if: '{INJURY} > 0', effect: { chance: '{PCT}', condition: 'Poisoned', conditionOn: 'other' }, text: 'the bite festers' }] },
-  { name: 'charm-animal', text: 'an animal fights for the user for the rest of the fight (resisted with Mind); the fight ends when only charmed creatures are left against it',
+  { name: 'charm-animal', text: 'an animal fights for the user for the rest of the fight (resisted with Acuity); the fight ends when only charmed creatures are left against it',
     condition: 'Charmed animal', conditions: [C.charmedAnimal],
     on: [{ name: 'Only animals', at: 'declare', who: 'self', only: ['charm-animal'], if: '{T_FX_ANIMAL} < 1', effect: { cancel: true }, text: 'only works on an animal' }] },
   { name: 'siphon', text: 'the user gets back Fatigue equal to the injury it does (on itself too: Health for Fatigue)', drain: { Fatigue: '{INJURY}' } },
@@ -646,6 +648,11 @@ export const CORE_EFFECTS = [
     text: 'the dead it raises ({what}) have +{hp} Health and +4 damage', conditions: [C.tended], summonBonus: { hp: '{HP}', condition: ['Tended'], only: ['{what}'] } },
   { name: 'necromancer', text: 'raising the dead is cast at once (1 turn less) and takes the minor action', only: ['animate-corpse'], mods: { cast_time: '-1' }, actionCost: 'minor' },
   { name: 'deathless', text: "nothing kills it outright: it can't be frozen solid, shattered, rotted away or otherwise slain in one stroke", immuneConditions: ['Frozen', 'Rotting flesh', 'Life ended'] },
+  // rise-again (Deathless, the War God Incarnate): once a fight, when it dies the war god gives it its life back: alive
+  // at full Health, every condition gone, its wounds closed (crippled limbs whole, mend); a lost limb stays lost (no
+  // regrow). A revival: a body burned to a crisp (destroyed) or beyond return (no head) stays dead
+  { name: 'rise-again', text: 'once a fight, when it dies it rises again at full Health: every condition gone, its wounds closed, a lost limb stays lost',
+    on: [{ name: 'Deathless', at: 'down', who: 'self', perFight: 1, if: '{DEAD} > 0', effect: { clearConditions: true, rise: '{HPMAX}', mend: true, revive: true }, text: 'rises from death' }] },
   { name: 'undead', text: 'one of the undead (what turns the dead reads); a death spell has no life to end in it', immuneConditions: ['Life ended'] },
   { name: 'construct', text: 'a construct: made, not born (not a living being); a death spell has no life to end in it', immuneConditions: ['Life ended'] },
   // the Celestial race: no necrotic death spell kills it (a direct counter to All Life Must End and Rotting Flesh)
@@ -738,7 +745,7 @@ export const CORE_EFFECTS = [
   // a wall spell's shape: on the line {thick} yard wide; in a space with walls (a grid), {thick} yard thick and {span} yards long
   { name: 'wall-line', params: ['thick', 'span'], defaults: { thick: '1', span: '10' }, ui: { fields: { thick: 'number', span: 'number' } },
     text: 'a wall: {thick} yd wide on the line; elsewhere {thick} yd thick and {span} yd long', wallLine: { thick: '{THICK}', span: '{SPAN}' } },
-  { name: 'rotting-flesh', text: 'its flesh rots: in 3 turns it dies and rises as a skeleton for the caster (resisted with Body; Cleanse cures it)', condition: 'Rotting flesh', conditions: [C.rottingFlesh] },
+  { name: 'rotting-flesh', text: 'its flesh rots: in 3 turns it dies and rises as a skeleton for the caster (resisted with Vigor; Cleanse cures it)', condition: 'Rotting flesh', conditions: [C.rottingFlesh] },
   // ground zero (the user's own spot) is no part of it: stepping off it, or pushed off, is stepping in
   { name: 'hellscape', params: ['yd', 'turns', 'dice'], defaults: { yd: '10', turns: '6', dice: '1d6' }, ui: { fields: { yd: 'number', turns: 'number', dice: 'dice' } },
     text: '{yd} yards around its user, both ways, burn for {turns} rounds: its damage now and {dice} at the end of every round to whoever is in it; the user\'s own spot (ground zero) is spared',
@@ -749,29 +756,29 @@ export const CORE_EFFECTS = [
   // "the-ritual" (Progression's milestone answers it: the cutscene, the lich). Hidden: never shown, logged or told the AI
   { name: 'the-ritual', hidden: true, text: '', conditions: [C.lichdom],
     on: [{ name: 'The Ritual', at: 'resolved', who: 'self', only: ['end-life'], if: '{KILLS_LIVING} >= 10', perFight: 1, hidden: true, effect: { signal: 'the-ritual' } }] },
-  // batch 14: Blessed Virgin's calling (a hidden trait; it was Divinity's), The Ritual's sibling: summoning a Celestial patron, the summoner tries to win it
-  // over (a Persuasion roll; Personality without the skill); made, the signal "divinity" (Progression: the cutscene, the
-  // celestial). Once a fight. Hidden: the clause (a celestial patron) and the roll are never shown, logged or told the AI
-  { name: 'divinity', hidden: true, text: '', conditions: [C.ascension],
-    on: [{ name: 'Blessed Virgin', at: 'summoned', who: 'self', only: ['Celestial'], perFight: 1, hidden: true, roll: { stat: 'Persuasion', fallback: 'Personality' }, effect: { signal: 'divinity' } }] },
-  // batch 14: War God's Trial (hidden): dying against an ancient boss (a foe of level 30 or more), or alone against lethal
-  // odds (its foes' levels together at least 3 times its own) sends "war-gods-trial" (Progression: the War God Incarnate,
-  // who rises from that death). Once a fight
+  // batch 14: Blessed Virgin's calling (the hidden trial; the trait has no power of its own), The Ritual's sibling: summoning a Celestial patron, the summoner tries to win it
+  // over (a Persuasion roll; Guile without the skill); made, the signal "celestial-calling" (Progression: the
+  // cutscene, the celestial). Once a fight. Hidden: the clause (a celestial patron) and the roll are never shown, logged or told the AI
+  { name: 'celestial-calling', hidden: true, text: '', conditions: [C.ascension],
+    on: [{ name: 'Blessed Virgin', at: 'summoned', who: 'self', only: ['Celestial'], perFight: 1, hidden: true, roll: { stat: 'Persuasion', fallback: 'Guile' }, effect: { signal: 'celestial-calling' } }] },
+  // War God's Trial (hidden): its holder deals the killing blow to an awesome beast (it is the one the dead one was last
+  // hit by; being in the party that kills one is not enough) and sends "war-gods-trial" (Progression: the War God
+  // Incarnate). Once a fight. Hidden: the trigger is never shown, logged or told the AI
   { name: 'war-gods-trial', hidden: true, text: '', conditions: [C.incarnation],
-    on: [{ name: "War God's Trial", at: 'down', who: 'self', perFight: 1, hidden: true,
-      if: 'min({DEAD} > 0, max({FOE_LEVEL_MAX} >= 30, min({ALLIES_UP} < 1, {FOE_LEVEL_SUM} >= 3 * max(1, {SELF_LEVEL}))))', effect: { signal: 'war-gods-trial' } }] },
-  // Mail order bride! (hidden): getting away from an ancient dragon (a Dragon foe of level 30 or more) without losing any
-  // Health this fight sends "express-shipping" (Progression: the Russian Doll)
+    on: [{ name: "War God's Trial", at: 'down', who: 'other', perFight: 1, hidden: true,
+      if: 'min({DEAD} > 0, {T_FX_AWESOME_BEAST} + {T_LATCH_ANCIENT_MAW} > 0)', effect: { signal: 'war-gods-trial' } }] },
+  // Mail order bride! (hidden): fleeing alone, leaving a party of at least 4 (players or allies, still standing) behind in
+  // the fight, sends "express-shipping" (Progression: the Russian Doll)
   { name: 'express-shipping', hidden: true, text: '', conditions: [C.dollhood],
-    on: [{ name: 'Mail order bride!', at: 'fled', who: 'self', perFight: 1, hidden: true, if: 'min({FOE_DRAGON_LEVEL} >= 30, {HARMED} < 1)', effect: { signal: 'express-shipping' } }] },
-  // the Russian Doll's Matryoshka: the first time it drops (0 HP: down or dead), once a fight, the shell shatters and a
+    on: [{ name: 'Mail order bride!', at: 'fled', who: 'self', perFight: 1, hidden: true, if: '{ALLIES_UP} >= 4', effect: { signal: 'express-shipping' } }] },
+  // the Russian Doll's Matryoshka: the first time it drops (0 HP: down or dead), once a fight, the silicone shell splits open and a
   // smaller doll pops out at half Health, +10 Defense (Nested), every condition gone
   // the shell lost (Nested) the outer body's wounds go with it: the doll inside is whole
-  { name: 'nesting-shell', text: 'once a fight, at 0 HP the outer shell shatters: a smaller doll pops out at half Health, +10 Defense, whole (its lost and crippled limbs back), every condition gone', conditions: [C.nested],
-    on: [{ name: 'Matryoshka', at: 'down', who: 'self', perFight: 1, if: '{COND_NESTED} == 0', effect: { clearConditions: true, regrow: true, rise: 'floor({HPMAX} / 2)', condition: 'Nested' }, text: 'its porcelain shell shatters: a smaller doll pops out' }] },
-  // shedding the shell by choice (Shed Shell): the same as when it shatters, once its shell is still on (not Nested)
+  { name: 'nesting-shell', text: 'once a fight, at 0 HP the outer silicone shell splits open: a smaller doll pops out at half Health, +10 Defense, whole (its lost and crippled limbs back), every condition gone', conditions: [C.nested],
+    on: [{ name: 'Matryoshka', at: 'down', who: 'self', perFight: 1, if: '{COND_NESTED} == 0', effect: { clearConditions: true, regrow: true, rise: 'floor({HPMAX} / 2)', condition: 'Nested' }, text: 'its silicone shell splits open: a smaller doll pops out' }] },
+  // shedding the shell by choice (Shed Shell): the same as when it splits open, once its shell is still on (not Nested)
   { name: 'shed-shell', text: 'sheds its outer shell: a smaller doll steps out at half Health, +10 Defense, whole (its lost and crippled limbs back), every condition gone; only while it still has its shell', conditions: [C.nested],
-    on: [{ name: 'Shed Shell', at: 'cast', who: 'self', if: '{COND_NESTED} == 0', effect: { clearConditions: true, regrow: true, setHp: 'floor({HPMAX} / 2)', condition: 'Nested' }, text: 'it sheds its porcelain shell: a smaller doll steps out' }] },
+    on: [{ name: 'Shed Shell', at: 'cast', who: 'self', if: '{COND_NESTED} == 0', effect: { clearConditions: true, regrow: true, setHp: 'floor({HPMAX} / 2)', condition: 'Nested' }, text: 'it sheds its silicone shell: a smaller doll steps out' }] },
   // the ghoul's path (CORE-RULES-2.md): Endless Hunger (no healing, no temporary health), Devoured (the Maw's nature
   // after The Last Supper: a corpse it eats gives it the corpse's max health, uncapped, kept between fights), and the
   // Maw's tongue and deathless age
@@ -783,7 +790,7 @@ export const CORE_EFFECTS = [
     gainWhen: '{HP} >= {GAIN}', while: '{HP} > {LOSE}', immuneConditions: ['Frozen', 'Rotting flesh', 'Life ended'] },
   // the pacifist's path (CORE-RULES-2.md): the hold (Unbroken's, the Golem's nature), the Peacekeeper's hidden trial (a
   // Golem kept pinned, alive), and the Part-golem's club hands
-  { name: 'peacekeeper', text: "its hold is gentle and unbreakable: what it pins breaks free only with a Body roll at minus half its Brawling", holdFast: { stat: 'Body', mod: '-floor({T_SKILL_BRAWLING} / 2)' } },
+  { name: 'peacekeeper', text: "its hold is gentle and unbreakable: what it pins breaks free only with a Vigor roll at minus half its Brawling", holdFast: { stat: 'Vigor', mod: '-floor({T_SKILL_BRAWLING} / 2)' } },
   // the trial, checked on the hold itself: a Golem it has kept pinned 10 of the Golem's turns sends "golemhood" (Progression:
   // the Golem); the hold broken (the Golem broke free, died, or the pin ended) after 5 turns or more but before 10 sends
   // "part-golem" (the Part-golem for good, the ascension gone), at its turn start or end (one name: once a fight). Under 5
@@ -802,6 +809,7 @@ export const CORE_EFFECTS = [
   { name: 'regrow', text: 'severed and crippled limbs grow back whole (a lost limb is no longer missing)', regrow: true },
   { name: 'once-a-fight', text: 'once a fight', perFight: 1 },
   { name: 'once-a-week', text: 'once a week (no extension keeps time yet: until one does, it counts as once a fight)', perFight: 1 },
+  { name: 'once-a-day', text: 'once a day (no extension keeps time yet: until one does, it counts as once a fight)', perFight: 1 },
   { name: 'stop-time', text: 'one more turn right after this one (once a round)', extraTurn: true, perRound: 1 },
   { name: 'heads', params: ['n'], defaults: { n: '3' }, ui: { fields: { n: 'number' } }, text: '{n} heads (the hydra body): one bite each a turn, and it dies only when every head is cut off',
     body: 'hydra', locationCopies: { head: '{N}' }, lifeLocations: 'head', while: '1', mods: { actions_primary: '{LOCS_HEAD} - 1' } },
@@ -829,35 +837,35 @@ const heads = (n) => [{ name: 'Many Heads', effects: `heads ${n}`, effect: `A hy
 const CORE_CREATURES = [
   // ── outlaws and soldiers (Human and the other folk) ──
   creature('bandit_thug', 'Bandit Thug', 'Human', 1, 'A roadside robber with a club and a mean streak. Comes in gangs.',
-    { attrs: { Body: 6 }, skills: { 'Axes and Maces': 25, Brawling: 15, Intimidation: 15 }, items: ['Club', 'Knife', 'Leather jerkin'], held: { primary: 'Club' } }),
+    { attrs: { Vigor: 6 }, skills: { 'Axes and Maces': 25, Brawling: 15, Intimidation: 15 }, items: ['Club', 'Knife', 'Leather jerkin'], held: { primary: 'Club' } }),
   creature('bandit_archer', 'Bandit Archer', 'Human', 2, 'Shoots from the treeline while the thugs close in.',
-    { attrs: { Body: 6 }, skills: { Bows: 35, Stealth: 20, Blades: 15 }, items: ['Shortbow', { name: 'Arrows', qty: 20 }, 'Knife', 'Leather cap', 'Leather jerkin'], held: { primary: 'Shortbow' } }),
+    { attrs: { Vigor: 6 }, skills: { Bows: 35, Stealth: 20, Blades: 15 }, items: ['Shortbow', { name: 'Arrows', qty: 20 }, 'Knife', 'Leather cap', 'Leather jerkin'], held: { primary: 'Shortbow' } }),
   creature('bandit_cutthroat', 'Bandit Cutthroat', 'Human', 3, 'A knife in the dark: quick, sneaky, and gone before the guards come.',
-    { attrs: { Body: 7 }, skills: { Blades: 35, Stealth: 50 }, traits: ['Sneakily'], items: [{ name: 'Dagger', qty: 2 }, 'Leather jerkin', 'Leather boots'], held: { primary: 'Dagger', off: 'Dagger' } }),
+    { attrs: { Vigor: 7 }, skills: { Blades: 35, Stealth: 50 }, traits: ['Sneakily'], items: [{ name: 'Dagger', qty: 2 }, 'Leather jerkin', 'Leather boots'], held: { primary: 'Dagger', off: 'Dagger' } }),
   creature('bandit_leader', 'Bandit Leader', 'Human', 5, 'Runs the gang by fear and the sword; rallies the others with a roar.',
-    { attrs: { Body: 7, Personality: 7 }, skills: { Blades: 55, Shield: 40, Intimidation: 40, Persuasion: 20 }, traits: ['Tough', 'Battle Cry'], items: ['Arming sword', 'Round shield', 'Brigandine', 'Kettle helm', 'Leather boots'], held: { primary: 'Arming sword', off: 'Round shield' } }),
+    { attrs: { Vigor: 7, Guile: 7 }, skills: { Blades: 55, Shield: 40, Intimidation: 40, Persuasion: 20 }, traits: ['Tough', 'Battle Cry'], items: ['Arming sword', 'Round shield', 'Brigandine', 'Kettle helm', 'Leather boots'], held: { primary: 'Arming sword', off: 'Round shield' } }),
   creature('bandit_captain', 'Bandit Captain', 'Human', 7, 'The outlaw lord of the region: a veteran swordsman in stolen mail, with a price on his head.',
-    { attrs: { Body: 8, Personality: 7 }, skills: { Blades: 70, Shield: 50, Intimidation: 45, Persuasion: 25, Perception: 20 }, traits: ['Tough', 'Duelist', 'Battle Cry'], items: ['Arming sword', 'Heater shield', ...MAIL, 'Minor healing potion'], held: { primary: 'Arming sword', off: 'Heater shield' } }),
+    { attrs: { Vigor: 8, Guile: 7 }, skills: { Blades: 70, Shield: 50, Intimidation: 45, Persuasion: 25, Perception: 20 }, traits: ['Tough', 'Duelist', 'Battle Cry'], items: ['Arming sword', 'Heater shield', ...MAIL, 'Minor healing potion'], held: { primary: 'Arming sword', off: 'Heater shield' } }),
   creature('hedge_mage', 'Hedge Mage', 'Human', 4, 'A renegade fire-mage who sells spells to whoever pays.',
-    { attrs: { Mind: 7 }, skills: { 'Fire Magic': 45, Lore: 20, Blades: 10 }, traits: ['Magic Capacity'], abilities: ['Firebolt', 'Kindle'], items: ['Quarterstaff', 'Mage robes'], held: { primary: 'Quarterstaff' } }),
+    { attrs: { Acuity: 7 }, skills: { 'Fire Magic': 45, Lore: 20, Blades: 10 }, traits: ['Magic Capacity'], abilities: ['Firebolt', 'Kindle'], items: ['Quarterstaff', 'Mage robes'], held: { primary: 'Quarterstaff' } }),
   creature('cultist', 'Cultist', 'Human', 2, 'A robed follower of a dark god: a dagger and a little death magic.',
-    { attrs: { Personality: 6 }, skills: { 'Necrotic Magic': 30, Blades: 15 }, traits: ['Magic Capacity'], abilities: ['Grave Touch'], items: ['Dagger', 'Mage robes'], held: { primary: 'Dagger' } }),
+    { attrs: { Guile: 6 }, skills: { 'Necrotic Magic': 30, Blades: 15 }, traits: ['Magic Capacity'], abilities: ['Grave Touch'], items: ['Dagger', 'Mage robes'], held: { primary: 'Dagger' } }),
   creature('cult_priest', 'Cult Priest', 'Human', 6, 'Leads the dark rites; raises the fallen to fight again.',
-    { attrs: { Mind: 6, Personality: 8 }, skills: { 'Necrotic Magic': 60, Lore: 30, Intimidation: 25 }, traits: ['Magic Capacity', 'Focused Caster (Necrotic)'], abilities: ['Grave Touch', 'Wither', 'Dread', 'Raise Dead'], items: ['Dagger', 'Mage robes'], held: { primary: 'Dagger' } }),
+    { attrs: { Acuity: 6, Guile: 8 }, skills: { 'Necrotic Magic': 60, Lore: 30, Intimidation: 25 }, traits: ['Magic Capacity', 'Focused Caster (Necrotic)'], abilities: ['Grave Touch', 'Wither', 'Dread', 'Raise Dead'], items: ['Dagger', 'Mage robes'], held: { primary: 'Dagger' } }),
   creature('town_guard', 'Town Guard', 'Human', 2, 'A spear, a shield and a long shift at the gate.',
-    { attrs: { Body: 6 }, skills: { Polearms: 30, Shield: 20, Perception: 15 }, items: ['Spear', 'Round shield', 'Padded gambeson', 'Kettle helm'], held: { primary: 'Spear', off: 'Round shield' } }),
+    { attrs: { Vigor: 6 }, skills: { Polearms: 30, Shield: 20, Perception: 15 }, items: ['Spear', 'Round shield', 'Padded gambeson', 'Kettle helm'], held: { primary: 'Spear', off: 'Round shield' } }),
   creature('knight', 'Knight', 'Human', 6, 'A sworn knight in plate: hard to hurt and harder to move.',
-    { attrs: { Body: 8 }, skills: { Blades: 60, Shield: 50, Athletics: 25, Persuasion: 15 }, traits: ['Tough', 'Armored Veteran', 'Guardian'], items: ['Arming sword', 'Heater shield', ...PLATE], held: { primary: 'Arming sword', off: 'Heater shield' } }),
+    { attrs: { Vigor: 8 }, skills: { Blades: 60, Shield: 50, Athletics: 25, Persuasion: 15 }, traits: ['Tough', 'Armored Veteran', 'Guardian'], items: ['Arming sword', 'Heater shield', ...PLATE], held: { primary: 'Arming sword', off: 'Heater shield' } }),
   creature('elf_ranger', 'Elf Ranger', 'Elf', 4, 'A forest warden who shoots twice before you see her.',
-    { attrs: { Body: 6, Mind: 6 }, skills: { Bows: 50, Stealth: 30, Survival: 25, Perception: 20 }, traits: ['Deadeye'], items: ['Longbow', { name: 'Arrows', qty: 20 }, 'Knife', 'Leather jerkin', 'Leather boots'], held: { primary: 'Longbow' } }),
+    { attrs: { Vigor: 6, Acuity: 6 }, skills: { Bows: 50, Stealth: 30, Survival: 25, Perception: 20 }, traits: ['Deadeye'], items: ['Longbow', { name: 'Arrows', qty: 20 }, 'Knife', 'Leather jerkin', 'Leather boots'], held: { primary: 'Longbow' } }),
   creature('dwarf_warrior', 'Dwarf Warrior', 'Dwarf', 4, 'Axe, mail and a grudge.',
-    { attrs: { Body: 7 }, skills: { 'Axes and Maces': 45, Shield: 30, Athletics: 15 }, traits: ['Tough'], items: ['Battle axe', 'Round shield', 'Mail coif', 'Mail hauberk'], held: { primary: 'Battle axe', off: 'Round shield' } }),
+    { attrs: { Vigor: 7 }, skills: { 'Axes and Maces': 45, Shield: 30, Athletics: 15 }, traits: ['Tough'], items: ['Battle axe', 'Round shield', 'Mail coif', 'Mail hauberk'], held: { primary: 'Battle axe', off: 'Round shield' } }),
   creature('orc_raider', 'Orc Raider', 'Orc', 2, 'A screaming raider with a hand axe and no fear.',
     { skills: { 'Axes and Maces': 30, Intimidation: 25, Athletics: 10 }, items: ['Hand axe', 'Leather jerkin'], held: { primary: 'Hand axe' } }),
   creature('orc_warchief', 'Orc Warchief', 'Orc', 7, 'Leads the warband from the front with a greataxe; every swing can take a limb.',
-    { attrs: { Body: 8, Personality: 8 }, skills: { 'Axes and Maces': 70, Intimidation: 55, Athletics: 30 }, traits: ['Tough', 'Battle Cry', 'Hardy'], items: ['Greataxe', 'Brigandine', 'Kettle helm'], held: { primary: 'Greataxe' } }),
+    { attrs: { Vigor: 8, Guile: 8 }, skills: { 'Axes and Maces': 70, Intimidation: 55, Athletics: 30 }, traits: ['Tough', 'Battle Cry', 'Hardy'], items: ['Greataxe', 'Brigandine', 'Kettle helm'], held: { primary: 'Greataxe' } }),
   creature('wolfkin_raider', 'Wolfkin Raider', 'Beastkin (Wolf)', 3, 'A beastkin hunter: spear in hand, fangs ready.',
-    { attrs: { Body: 6 }, skills: { Polearms: 35, Brawling: 30, Survival: 20, Perception: 20 }, items: ['Spear', 'Leather jerkin'], held: { primary: 'Spear' } }),
+    { attrs: { Vigor: 6 }, skills: { Polearms: 35, Brawling: 30, Survival: 20, Perception: 20 }, items: ['Spear', 'Leather jerkin'], held: { primary: 'Spear' } }),
 
   // ── goblins ──
   creature('goblin_sneak', 'Goblin Sneak', 'Goblin', 1, 'A small, nasty goblin with a knife and a sling. Never alone.',
@@ -865,68 +873,68 @@ const CORE_CREATURES = [
   creature('goblin_archer', 'Goblin Archer', 'Goblin', 1, 'Shoots from cover and runs when you get close.',
     { skills: { Bows: 25, Stealth: 20 }, items: ['Shortbow', { name: 'Arrows', qty: 15 }, 'Knife'], held: { primary: 'Shortbow' } }),
   creature('goblin_spearman', 'Goblin Spearman', 'Goblin', 2, 'A goblin in scraps of leather, hiding behind a spear.',
-    { attrs: { Body: 6 }, skills: { Polearms: 30, Shield: 15, Stealth: 15 }, items: ['Spear', 'Buckler', 'Leather cap', 'Leather jerkin'], held: { primary: 'Spear', off: 'Buckler' } }),
+    { attrs: { Vigor: 6 }, skills: { Polearms: 30, Shield: 15, Stealth: 15 }, items: ['Spear', 'Buckler', 'Leather cap', 'Leather jerkin'], held: { primary: 'Spear', off: 'Buckler' } }),
   creature('goblin_shaman', 'Goblin Shaman', 'Goblin', 3, 'A bone-rattling witch doctor: poison darts and filthy remedies.',
-    { attrs: { Mind: 7 }, skills: { 'Primal Magic': 40, Lore: 15, Stealth: 15 }, traits: ['Magic Capacity'], abilities: ['Toxic Dart', 'Purge'], items: ['Quarterstaff'], held: { primary: 'Quarterstaff' } }),
+    { attrs: { Acuity: 7 }, skills: { 'Primal Magic': 40, Lore: 15, Stealth: 15 }, traits: ['Magic Capacity'], abilities: ['Toxic Dart', 'Purge'], items: ['Quarterstaff'], held: { primary: 'Quarterstaff' } }),
   creature('goblin_trapper', 'Goblin Trapper', 'Goblin', 3, 'Nets, caltrops and bolas: it catches you, the others stab you.',
-    { attrs: { Body: 6 }, skills: { Throwing: 40, Stealth: 35, Survival: 20 }, items: ['Net', 'Bola', 'Caltrops', 'Knife'], held: { primary: 'Net' } }),
+    { attrs: { Vigor: 6 }, skills: { Throwing: 40, Stealth: 35, Survival: 20 }, items: ['Net', 'Bola', 'Caltrops', 'Knife'], held: { primary: 'Net' } }),
   creature('goblin_boss', 'Goblin Boss', 'Goblin', 5, 'The biggest goblin in the warren, and the meanest.',
-    { attrs: { Body: 8, Personality: 6 }, skills: { 'Axes and Maces': 50, Shield: 35, Intimidation: 35, Stealth: 20 }, traits: ['Tough'], items: ['Mace', 'Round shield', 'Leather cap', 'Brigandine'], held: { primary: 'Mace', off: 'Round shield' } }),
+    { attrs: { Vigor: 8, Guile: 6 }, skills: { 'Axes and Maces': 50, Shield: 35, Intimidation: 35, Stealth: 20 }, traits: ['Tough'], items: ['Mace', 'Round shield', 'Leather cap', 'Brigandine'], held: { primary: 'Mace', off: 'Round shield' } }),
   creature('goblin_king', 'Goblin King', 'Goblin', 8, 'Crowned in scrap and bones; a cunning brute that fights dirty and never fights alone.',
-    { attrs: { Body: 9, Mind: 7, Personality: 7 }, skills: { 'Axes and Maces': 70, Shield: 50, Intimidation: 55, Deception: 40, Stealth: 30 }, traits: ['Tough', 'Battle Cry', 'Combat Reflexes'], items: ['Warhammer', 'Heater shield', 'Kettle helm', 'Brigandine', 'Healing potion'], held: { primary: 'Warhammer', off: 'Heater shield' } }),
+    { attrs: { Vigor: 9, Acuity: 7, Guile: 7 }, skills: { 'Axes and Maces': 70, Shield: 50, Intimidation: 55, Deception: 40, Stealth: 30 }, traits: ['Tough', 'Battle Cry', 'Combat Reflexes'], items: ['Warhammer', 'Heater shield', 'Kettle helm', 'Brigandine', 'Healing potion'], held: { primary: 'Warhammer', off: 'Heater shield' } }),
 
   // ── beasts ──
   creature('giant_rat', 'Giant Rat', 'Rat', 1, 'A dog-sized sewer rat with a filthy bite.', { skills: { Brawling: 25, Stealth: 25 } }),
   creature('viper', 'Viper', 'Snake', 1, 'A venomous snake in the grass.', { skills: { Brawling: 30, Stealth: 30 } }),
-  creature('wild_boar', 'Wild Boar', 'Boar', 2, 'Charges, gores and charges again.', { attrs: { Body: 6 }, skills: { Brawling: 35, Survival: 20 } }),
-  creature('dire_wolf', 'Dire Wolf', 'Wolf', 3, 'A wolf the size of a pony.', { attrs: { Body: 7 }, skills: { Brawling: 40, Survival: 25, Perception: 25 } }),
-  creature('alpha_wolf', 'Alpha Wolf', 'Wolf', 5, 'Leads the pack; the others follow its howl.', { attrs: { Body: 8, Mind: 6 }, skills: { Brawling: 55, Survival: 35, Perception: 35, Intimidation: 20 }, traits: ['Tough'] }),
-  creature('cave_bear', 'Cave Bear', 'Bear', 5, 'A huge bear that doesn\'t like visitors.', { attrs: { Body: 7 }, skills: { Brawling: 55, Survival: 25 }, traits: ['Tough'] }),
-  creature('spider_broodmother', 'Spider Broodmother', 'Spider', 6, 'A giant spider queen, bloated with venom; her webs fill the cave.', { attrs: { Body: 8 }, skills: { Brawling: 55, Athletics: 50, Stealth: 45 }, traits: ['Tough', 'Thick-skinned'] }),
+  creature('wild_boar', 'Wild Boar', 'Boar', 2, 'Charges, gores and charges again.', { attrs: { Vigor: 6 }, skills: { Brawling: 35, Survival: 20 } }),
+  creature('dire_wolf', 'Dire Wolf', 'Wolf', 3, 'A wolf the size of a pony.', { attrs: { Vigor: 7 }, skills: { Brawling: 40, Survival: 25, Perception: 25 } }),
+  creature('alpha_wolf', 'Alpha Wolf', 'Wolf', 5, 'Leads the pack; the others follow its howl.', { attrs: { Vigor: 8, Acuity: 6 }, skills: { Brawling: 55, Survival: 35, Perception: 35, Intimidation: 20 }, traits: ['Tough'] }),
+  creature('cave_bear', 'Cave Bear', 'Bear', 5, 'A huge bear that doesn\'t like visitors.', { attrs: { Vigor: 7 }, skills: { Brawling: 55, Survival: 25 }, traits: ['Tough'] }),
+  creature('spider_broodmother', 'Spider Broodmother', 'Spider', 6, 'A giant spider queen, bloated with venom; her webs fill the cave.', { attrs: { Vigor: 8 }, skills: { Brawling: 55, Athletics: 50, Stealth: 45 }, traits: ['Tough', 'Thick-skinned'] }),
 
   // ── monsters ──
   creature('ogre', 'Ogre', 'Ogre', 4, 'A hungry brute with a tree-trunk club.', { skills: { 'Axes and Maces': 40, Brawling: 35, Intimidation: 25 }, traits: ['Tough'], items: ['Club'], held: { primary: 'Club' } }),
-  creature('troll', 'Troll', 'Troll', 6, 'It heals as fast as you cut it. Bring fire.', { attrs: { Body: 7 }, skills: { Brawling: 60, Intimidation: 40, Perception: 20 }, traits: ['Tough'] }),
-  creature('hill_giant', 'Hill Giant', 'Giant', 8, 'As tall as a house; throws boulders and people.', { attrs: { Body: 8 }, skills: { Brawling: 65, Throwing: 50, Intimidation: 45 }, traits: ['Tough', 'Thick-skinned', 'Hardy'] }),
-  creature('skeleton_warrior', 'Skeleton Warrior', 'Skeleton', 3, 'Old bones in old armor, still holding the line.', { attrs: { Body: 6 }, skills: { Blades: 40, Shield: 30 }, items: ['Shortsword', 'Round shield', 'Mail coif', 'Mail hauberk'], held: { primary: 'Shortsword', off: 'Round shield' } }),
-  creature('ghoul', 'Ghoul', 'Zombie', 3, 'A hungry corpse that learned to run.', { attrs: { Body: 7 }, skills: { Brawling: 45, Stealth: 20 } }),
-  creature('ghost', 'Ghost', 'Ghost', 3, 'A restless spirit: cold hands and a wail that freezes the heart.', { attrs: { Personality: 7 }, skills: { Brawling: 30, Intimidation: 40, Stealth: 30 } }),
-  creature('wraith', 'Wraith', 'Wraith', 6, 'A shade of pure hate that drains the life from the land.', { attrs: { Personality: 8 }, skills: { Brawling: 45, Intimidation: 50, Stealth: 40, 'Necrotic Magic': 55 } }),
-  creature('imp', 'Imp', 'Demon', 2, 'A small fiend that burns and lies.', { attrs: { Body: 4 }, skills: { Brawling: 30, Deception: 30, Stealth: 20 } }),
-  creature('demon_brute', 'Demon Brute', 'Demon', 6, 'A horned fiend of the pit; its claws set you alight.', { attrs: { Body: 8 }, skills: { Brawling: 60, Intimidation: 50, Deception: 20 }, traits: ['Tough', 'Thick-skinned'] }),
+  creature('troll', 'Troll', 'Troll', 6, 'It heals as fast as you cut it. Bring fire.', { attrs: { Vigor: 7 }, skills: { Brawling: 60, Intimidation: 40, Perception: 20 }, traits: ['Tough'] }),
+  creature('hill_giant', 'Hill Giant', 'Giant', 8, 'As tall as a house; throws boulders and people.', { attrs: { Vigor: 8 }, skills: { Brawling: 65, Throwing: 50, Intimidation: 45 }, traits: ['Tough', 'Thick-skinned', 'Hardy'] }),
+  creature('skeleton_warrior', 'Skeleton Warrior', 'Skeleton', 3, 'Old bones in old armor, still holding the line.', { attrs: { Vigor: 6 }, skills: { Blades: 40, Shield: 30 }, items: ['Shortsword', 'Round shield', 'Mail coif', 'Mail hauberk'], held: { primary: 'Shortsword', off: 'Round shield' } }),
+  creature('ghoul', 'Ghoul', 'Zombie', 3, 'A hungry corpse that learned to run.', { attrs: { Vigor: 7 }, skills: { Brawling: 45, Stealth: 20 } }),
+  creature('ghost', 'Ghost', 'Ghost', 3, 'A restless spirit: cold hands and a wail that freezes the heart.', { attrs: { Guile: 7 }, skills: { Brawling: 30, Intimidation: 40, Stealth: 30 } }),
+  creature('wraith', 'Wraith', 'Wraith', 6, 'A shade of pure hate that drains the life from the land.', { attrs: { Guile: 8 }, skills: { Brawling: 45, Intimidation: 50, Stealth: 40, 'Necrotic Magic': 55 } }),
+  creature('imp', 'Imp', 'Demon', 2, 'A small fiend that burns and lies.', { attrs: { Vigor: 4 }, skills: { Brawling: 30, Deception: 30, Stealth: 20 } }),
+  creature('demon_brute', 'Demon Brute', 'Demon', 6, 'A horned fiend of the pit; its claws set you alight.', { attrs: { Vigor: 8 }, skills: { Brawling: 60, Intimidation: 50, Deception: 20 }, traits: ['Tough', 'Thick-skinned'] }),
   creature('harpy', 'Harpy', 'Harpy', 4, 'Shrieks from above, then dives with her talons.', { skills: { Brawling: 40, Perception: 30, Intimidation: 30, 'Shock Magic': 25 }, abilities: ['Spark'] }),
-  creature('lamia', 'Lamia', 'Lamia', 6, 'A snake-woman sorceress: she charms, she coils, she bites.', { attrs: { Mind: 7 }, skills: { 'Arcane Magic': 50, Persuasion: 45, Deception: 40, Stealth: 30, Brawling: 30 }, abilities: ['Arcane Missile', 'Invisibility'] }),
+  creature('lamia', 'Lamia', 'Lamia', 6, 'A snake-woman sorceress: she charms, she coils, she bites.', { attrs: { Acuity: 7 }, skills: { 'Arcane Magic': 50, Persuasion: 45, Deception: 40, Stealth: 30, Brawling: 30 }, abilities: ['Arcane Missile', 'Invisibility'] }),
   creature('pixie', 'Pixie', 'Fairy', 2, 'A mischievous fairy: mushrooms, sleep and laughter.', { skills: { 'Primal Magic': 35, Perception: 15, Stealth: 20 } }),
 
   // ── arachne: high-level, strong, deep reserves of magic ──
   creature('arachne_weaver', 'Arachne Weaver', 'Arachne', 10, 'A spider-bodied sorceress who weaves webs and spells alike; her reserves of magic run deep.',
-    { attrs: { Body: 8, Mind: 10 }, skills: { 'Arcane Magic': 75, 'Primal Magic': 60, Athletics: 45, Stealth: 45, Brawling: 35 }, traits: ['Signature School (Arcane)', 'Tireless', 'Double-spells'], abilities: ['Arcane Missile', 'Arcane Shield', 'Sleep Mist', 'Arcane Wave'] }),
+    { attrs: { Vigor: 8, Acuity: 10 }, skills: { 'Arcane Magic': 99, 'Primal Magic': 60, Athletics: 45, Stealth: 45, Brawling: 35 }, traits: ['Signature School (Arcane)', 'Tireless', 'Double-spells'], abilities: ['Arcane Missile', 'Arcane Shield', 'Sleep Mist', 'Arcane Wave'] }),
   creature('arachne_sentinel', 'Arachne Sentinel', 'Arachne', 12, 'A temple guard of the spider-folk: halberd, lightning and eight legs that never tire.',
-    { attrs: { Body: 11, Mind: 10 }, skills: { Polearms: 80, 'Shock Magic': 80, Athletics: 55, Brawling: 45 }, traits: ['Tough', 'Tireless', 'Armored Caster', 'Combat Reflexes'], abilities: ['Lightning Bolt', 'Storm Shield', 'Haste', 'Chain Lightning'], items: ['Halberd', 'Brigandine', 'Kettle helm'], held: { primary: 'Halberd' } }),
+    { attrs: { Vigor: 11, Acuity: 10 }, skills: { Polearms: 80, 'Shock Magic': 80, Athletics: 55, Brawling: 45 }, traits: ['Tough', 'Tireless', 'Armored Caster', 'Combat Reflexes'], abilities: ['Lightning Bolt', 'Storm Shield', 'Haste', 'Chain Lightning'], items: ['Halberd', 'Brigandine', 'Kettle helm'], held: { primary: 'Halberd' } }),
   creature('arachne_matriarch', 'Arachne Matriarch', 'Arachne', 22, 'Boss. Queen of the spider-folk: a vast well of magic, venom and webs. A raid, not a fight.',
-    { attrs: { Body: 13, Mind: 17, Personality: 11 }, sec: { Health: 120 }, skills: { 'Arcane Magic': 99, 'Primal Magic': 99, 'Necrotic Magic': 80, Athletics: 70, Stealth: 60, Brawling: 70, Intimidation: 60 },
+    { attrs: { Vigor: 13, Acuity: 17, Guile: 11 }, sec: { Health: 120 }, skills: { 'Arcane Magic': 99, 'Primal Magic': 99, 'Necrotic Magic': 80, Athletics: 70, Stealth: 60, Brawling: 70, Intimidation: 60 },
       traits: [legendary(2), 'Big brain', 'Tireless', 'Double-spells', 'Iron Will', 'Magic Synergy', 'Tough', 'Healthy boy', 'Combat Reflexes'],
       abilities: ['Arcane Missile', 'Arcane Shield', 'Counter-spell', 'Dispel Magic', 'Arcane Storm', 'Teleport', 'Sleep Mist', 'Venom Cloud', 'Paralyzing Toxin', 'Summon Spider', 'Hex', 'Blight'] }, boss),
 
   // ── hydras (bosses): more heads, more Health as they grow ──
   creature('hydra_youngling', 'Hydra Youngling', 'Hydra', 12, 'Boss. A young hydra of three heads; every head bites. A party of four will bleed for it.',
-    { attrs: { Body: 12 }, sec: { Health: 60 }, skills: { Brawling: 85, Perception: 45, Intimidation: 35 }, traits: ['Tough', 'Thick-skinned', 'Hardy', 'Relentless'] }, boss),
+    { attrs: { Vigor: 12 }, sec: { Health: 60 }, skills: { Brawling: 85, Perception: 45, Intimidation: 35 }, traits: ['Tough', 'Thick-skinned', 'Hardy', 'Relentless'] }, boss),
   creature('hydra_adult', 'Adult Hydra', 'Hydra', 20, 'Boss. A grown hydra of five heads, thick-scaled and regrowing. Bring a raid and fire.',
-    { attrs: { Body: 14 }, sec: { Health: 30 }, skills: { Brawling: 90, Perception: 60, Intimidation: 55, Survival: 40 }, traits: [...heads(5), 'Tough', 'Thick-skinned', 'Hardy', 'Healthy boy'] }, boss),
+    { attrs: { Vigor: 14 }, sec: { Health: 30 }, skills: { Brawling: 90, Perception: 60, Intimidation: 55, Survival: 40 }, traits: [...heads(5), 'Tough', 'Thick-skinned', 'Hardy', 'Healthy boy'] }, boss),
   creature('hydra_ancient', 'Ancient Hydra', 'Hydra', 30, 'Boss. A swamp-titan of seven heads; each bite could fell an ox. A raid of eight, and not all come home.',
-    { attrs: { Body: 20 }, sec: { Health: 22 }, skills: { Brawling: 99, Perception: 75, Intimidation: 80, Survival: 60 }, traits: [...heads(7), 'Tough', 'Thick-skinned', 'Hardy', 'Combat Reflexes'] }, boss),
+    { attrs: { Vigor: 20 }, sec: { Health: 22 }, skills: { Brawling: 99, Perception: 75, Intimidation: 80, Survival: 60 }, traits: [...heads(7), 'Tough', 'Thick-skinned', 'Hardy', 'Combat Reflexes'] }, boss),
 
   // ── dragons (bosses): the race is the template; age is level, Health and a bigger breath ──
   creature('dragon_wyrmling', 'Dragon Wyrmling', 'Dragon', 12, 'Boss. A young dragon the size of a horse. A hard fight for a party of four.',
-    { attrs: { Body: 8, Mind: 7, Personality: 7 }, sec: { Health: 50 }, skills: { Brawling: 75, Intimidation: 55, Perception: 50, Lore: 30 }, traits: ['Tough', 'Combat Reflexes'] }, boss),
+    { attrs: { Vigor: 8, Acuity: 7, Guile: 7 }, sec: { Health: 50 }, skills: { Brawling: 75, Intimidation: 55, Perception: 50, Lore: 30 }, traits: ['Tough', 'Combat Reflexes'] }, boss),
   creature('dragon_young', 'Young Dragon', 'Dragon', 18, 'Boss. A dragon in its first century: fast, proud and hungry. Too much for four.',
-    { attrs: { Body: 12, Mind: 9, Personality: 9 }, sec: { Health: 90 }, skills: { Brawling: 90, Intimidation: 70, Perception: 60, Lore: 45, 'Fire Magic': 60 },
+    { attrs: { Vigor: 12, Acuity: 9, Guile: 9 }, sec: { Health: 90 }, skills: { Brawling: 90, Intimidation: 70, Perception: 60, Lore: 45, 'Fire Magic': 60 },
       traits: [legendary(1), 'Tough', 'Combat Reflexes', 'Thick-skinned', 'Magic Capacity'], abilities: ['Firebolt', 'Fireball', breath('Young Dragon')] }, boss),
   creature('dragon_adult', 'Adult Dragon', 'Dragon', 25, 'Boss. A dragon in its prime, lord of a mountain and its hoard. A raid.',
-    { attrs: { Body: 18, Mind: 12, Personality: 12 }, sec: { Health: 150 }, skills: { Brawling: 99, Intimidation: 85, Perception: 70, Lore: 65, 'Fire Magic': 80 },
+    { attrs: { Vigor: 18, Acuity: 12, Guile: 12 }, sec: { Health: 150 }, skills: { Brawling: 99, Intimidation: 85, Perception: 70, Lore: 65, 'Fire Magic': 80 },
       traits: ['Tough', 'Combat Reflexes', 'Thick-skinned', 'Relentless', 'Iron Will', 'Healthy boy', 'Magic Capacity'], abilities: ['Fire Ward', 'Fireball', 'Inferno', breath('Adult Dragon')] }, boss),
   creature('dragon_ancient', 'Ancient Dragon', 'Dragon', 35, 'Boss. A dragon older than kingdoms: its breath melts castles, its will bends kings. A raid of eight at least, and expect to bury some.',
-    { attrs: { Body: 24, Mind: 16, Personality: 16 }, sec: { Health: 200 }, skills: { Brawling: 99, Intimidation: 99, Perception: 90, Lore: 99, 'Fire Magic': 99, Persuasion: 70 },
+    { attrs: { Vigor: 24, Acuity: 16, Guile: 16 }, sec: { Health: 200 }, skills: { Brawling: 99, Intimidation: 99, Perception: 90, Lore: 99, 'Fire Magic': 99, Persuasion: 70 },
       traits: ['Tough', 'Combat Reflexes', 'Thick-skinned', 'Relentless', 'Iron Will', 'Healthy boy', 'Big brain', 'Magic Capacity', 'Focused Caster (Fire)', 'Spellwarded'],
       abilities: ['Fire Ward', 'Fireball', 'Inferno', 'Meteors', 'Wall of Fire', breath('Ancient Dragon')] }, boss),
 ];

@@ -34,14 +34,18 @@ const by = (st, id) => st.combatants.find(c => c.id === id);
 const logOf = (st) => st.turnLog.join('\n');
 const act = (st, step, ...dice) => { st.turnLog = []; forceDice(...dice); playerAction(st, { actor: 'ash', ...step }); clearForcedDice(); return logOf(st); };
 
-test('Core: initiative is 1d6 + Speed, the reaction curve tops out at 88, off-hand damage is halved', () => {
+test('Core: initiative is 1d6 + Speed, the reaction value is 0.9 × skill × (1 + bonus / 100) + penalty, off-hand damage is halved', () => {
     const r = normalizeRules(CORE_RULES);
     assert.equal(r.initiative.dice, '1d6');
     assert.equal(r.initiative.mode, 'roll');
     const curve = CORE_RULES.reactions.value;
-    assert.equal(evalFormula(curve, { SKILL: 99 }), 88);
-    assert.equal(evalFormula(curve, { SKILL: 5 }), 5);
-    assert.equal(evalFormula(curve, { SKILL: 50 }), 45);
+    // d100 ≤ 0.9 × skill × (1 + bonus / 100) + penalty
+    const at = (SKILL, BONUS = 0, PENALTY = 0) => evalFormula(curve, { SKILL, BONUS, PENALTY });
+    assert.equal(at(50), 45);
+    assert.equal(at(60), 54);
+    assert.equal(at(50, 20), 54);
+    assert.equal(at(50, 0, -30), 15);
+    assert.equal(at(50, 20, -30), 24);
     assert.equal(CORE_RULES.held.offHandDamage, '0.5');
 });
 

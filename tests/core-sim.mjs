@@ -8,7 +8,7 @@ import { CORE_D100, normalizePack } from '../../RollDice/src/system/packs.js';
 
 export const soldier = (name, { ac = 10, shield = false, skill = 50 } = {}) => ({
     key: `npcbook:${name}`, name, hp: 10, fp: 15, move: 5, speed: 10, ac, dr: 0,
-    attrs: { Body: 5, Mind: 5, Personality: 5 },
+    attrs: { Vigor: 5, Acuity: 5, Guile: 5 },
     resources: [{ name: 'Fatigue', max: 15 }],
     rollables: [{ group: 'Skills & spells', name: 'Athletics', target: 40 }, { group: 'Skills & spells', name: 'Sword', target: skill }],
     combat: [

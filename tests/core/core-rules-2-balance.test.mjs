@@ -177,7 +177,7 @@ test('Russian Doll: the shell breaks and the doll inside is whole again; sheddin
     const was = ash.hp; ash.hp = -1; ash.status = 'down';
     afterHpChange(st, ash, was);
     assert.notEqual(ash.status, 'ok');
-    // at 0 HP with the shell still on: it shatters, whole again
+    // at 0 HP with the shell still on: it splits open, whole again
     const st2 = fight([[doll(), 'player', 0], [plain('bo'), 'enemy', 1]]);
     const a2 = by(st2, 'ash');
     a2.wounds = { 'right leg': { state: 'crippled' } };

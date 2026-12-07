@@ -77,6 +77,12 @@ export function spentBack(st) {
         // limbs grown back (attack field regrow) that were missing from the start: that trait comes off
         const back = (c.regrownTraits || []).filter(x => !lost.includes(x));
         if (back.length && api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { traits: { remove: back } })?.ok, 'regrown limbs');
+        // items destroyed in the fight (wrecks: a shield smashed): one fewer, the row gone at none
+        for (const name of c.wreckedNames || []) {
+            const e = api.getSheet?.(c.npcId)?.equipment?.find(x => String(x?.name || '').trim().toLowerCase() === String(name).trim().toLowerCase());
+            if (e && Number(e.qty) > 1 && api.setItemQty) tryWrite(() => api.setItemQty(c.npcId, e.name, Number(e.qty) - 1), 'destroyed items');
+            else if (api.applyChanges) tryWrite(() => api.applyChanges(c.npcId, { items: { remove: [name] } })?.ok, 'destroyed items');
+        }
         if (api.setCurrent) {
             const values = {};
             if (c.hpName) values[c.hpName] = c.hp;

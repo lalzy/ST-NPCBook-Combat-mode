@@ -82,6 +82,26 @@ export function randomLocation(st, t = null) {
     return { loc: findLocation(st, H.default, t), roll: null };
 }
 
+/**
+ * Where a hit of `w` on `t` is sure to land before its damage is rolled: the location aimed at, else the table's default
+ * when the table rolls none. null when it is left to a roll (or `t` has no hit locations).
+ */
+export function landingLocation(st, t, w) {
+    if (!locationsOn(st, t)) return null;
+    if (w?.hitLoc) return findLocation(st, w.hitLoc, t);
+    return /^\d+d\d+$/i.test(String(bodyOf(st, t).random || '').replace(/\s+/g, '')) ? null : findLocation(st, bodyOf(st, t).default, t);
+}
+/** Formula variables for where a hit lands: {LOC_<name>} 1 there, 0 at the target's other locations ({LOC_TORSO}). */
+export function landingVars(st, t, w) {
+    const key = (n) => `LOC_${String(n).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '')}`;
+    const out = {};
+    if (!locationsOn(st, t)) return out;
+    for (const l of locationList(st, t)) out[key(l.name)] = 0;
+    const at = landingLocation(st, t, w);
+    if (at) out[key(at.name)] = 1;
+    return out;
+}
+
 /** Does armor item `a` cover location `loc`? (its covers list names the location or one of its groups) */
 const covers = (a, loc) => a.covers.includes(loc.name.toLowerCase()) || (loc.groups || []).some(g => a.covers.includes(g));
 
@@ -98,6 +118,13 @@ export function locationArmor(st, t, loc, totalDr, extraDr) {
 }
 
 /** The damage multiplier at a location for a damage type (null = the usual one). */
+/** The extra multiplier a critical hit of this damage type gets at a location (its critMult; 1 when none). */
+export function locationCritMult(loc, type) {
+    const m = loc?.critMult;
+    const t = String(type || '').toLowerCase();
+    return m && Object.prototype.hasOwnProperty.call(m, t) ? Number(m[t]) : 1;
+}
+
 export function locationMult(loc, type) {
     if (!loc) return null;
     const t = String(type || '').toLowerCase();

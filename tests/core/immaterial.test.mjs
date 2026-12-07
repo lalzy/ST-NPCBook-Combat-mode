@@ -11,7 +11,7 @@ import { applyDamage, immune } from '../../src/engine/resolve.js';
 import { CORE_EFFECTS } from '../../src/core/core.js';
 
 const PACK = normalizePack(structuredClone(FIXTURE_PACKS.find(p => p.id === 'generic-default')));
-const mk = (key, combat, macros) => ({ key: `npc-book-sheet:${key}`, sourceId: 'npc-book-sheet', name: key, hp: 30, move: 6, speed: 6, dr: 0, attrs: { Body: 5 }, combat, macros });
+const mk = (key, combat, macros) => ({ key: `npc-book-sheet:${key}`, sourceId: 'npc-book-sheet', name: key, hp: 30, move: 6, speed: 6, dr: 0, attrs: { Vigor: 5 }, combat, macros });
 const trait = (name, ...args) => ({ name, args, from: 'Trait', row: 'trait' });
 // Sword of cold: the sheet's own damage 1d8 cut, plus an effect damage 3 cold
 const KNIGHT = [{ group: 'Attack', name: 'Swing', target: 15, item: 'Sword of cold' }, { group: 'Damage', kind: 'damage', name: 'Swing Damage', n: 1, sides: 8, add: 0, type: 'cut', item: 'Sword of cold' }];

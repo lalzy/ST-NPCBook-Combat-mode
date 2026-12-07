@@ -7,17 +7,17 @@ import { endFight, summon } from './scenario.js';
 import { signed, norm } from '../core/text.js';
 import { pickAmmo, ammoChoice, ammoLeft, loadAmmo } from './ammo.js';
 import { rollDice, rollDie, sum } from './dice.js';
-import { check, describeRoll, packOf, defenseActions, statMod, rollVars, lastRollOf } from './system.js';
+import { check, describeRoll, packOf, defenseActions, statMod, rollVars, lastRollOf, critSuccessFaces, critFace, plainRoll } from './system.js';
 import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } from './state.js';
 import { dist, distTo, posText, opponents, nearestOpponent, moveToward, moveAway, moveTo, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
 import { space } from './space.js';
 import { emit, collect, firstOf } from './hooks.js';
 import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
-import { locationsOn, findLocation, randomLocation, locationMult, locationCap, locationArmor, lifeLeft, locationList } from './locations.js';
+import { locationsOn, findLocation, randomLocation, locationMult, locationCritMult, locationCap, locationArmor, lifeLeft, locationList, landingVars } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf } from './abilityRules.js';
 import { endSustained } from './sustain.js';
-import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown, severOne } from './wounds.js';
+import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown, severOne, woundConditions } from './wounds.js';
 import { areaAttack, hasArea, groundHazard, wallOf } from './area.js';
 import { chargesOf, chargeTargets } from './multi.js';
 import { findPosture, postureCost, postureEntry, postureText } from './posture.js';
@@ -83,6 +83,11 @@ function setCorpse(st, t, state, w) {
   log(st, `${t.id}'s corpse: ${state} (${w.name})`);
 }
 
+/** `t` just died: the corpse the killing hit leaves (its corpse field), set before the death triggers run. */
+function killCorpse(st, t) {
+  if (t.killedBy && t.status === 'dead') setCorpse(st, t, t.killedBy.state, t.killedBy.w);
+}
+
 /** The creature `w` (an animate ability) raises from `c`'s corpse, or '' when its corpse can't be raised. */
 export function animateAs(st, c, w) {
   const state = corpseOf(st, c);
@@ -138,7 +143,7 @@ function lastChance(st, a, t, w) {
 
 /**
  * Regrow (attack field `regrow`): every severed or crippled location of `t` is whole again, and the conditions those
- * wounds bring (the locations' onCripple / onSever conditions) end once no wound left needs them. A limb missing from
+ * wounds bring (the locations' onCripple / onSever conditions, their effects' too) end once no wound left needs them. A limb missing from
  * the start (wounds[].from: a sheet trait such as Missing Arm) is noted in t.regrownTraits: that trait comes off the
  * sheet after the fight (ui/heldBack.js).
  */
@@ -150,11 +155,17 @@ export function regrow(st, t, w) {
   wholeAgain(st, t, back.map(([loc]) => loc), w.name);
 }
 
+/** Mend (trigger effect `mend`): `t`'s crippled locations are whole again; a severed one stays lost (no regrow needed). */
+export function mend(st, t, why) {
+  const back = Object.entries(t.wounds || {}).filter(([, s]) => s?.state === 'crippled').map(([loc]) => loc);
+  if (back.length) wholeAgain(st, t, back, why);
+}
+
 /** Locations `locs` of `t` are whole again: their wounds go, and the conditions they brought end unless a wound left brings them too. */
 function wholeAgain(st, t, locs, why) {
   for (const loc of locs) delete t.wounds[loc];
   const defs = locationList(st, t);
-  const condsOf = (name) => { const l = defs.find(x => x.name === name) || defs.find(x => (x.groups || []).includes(String(name).toLowerCase())); return l ? [...(l.onCripple?.condition || []), ...(l.onSever?.condition || [])] : []; };
+  const condsOf = (name) => { const l = defs.find(x => x.name === name) || defs.find(x => (x.groups || []).includes(String(name).toLowerCase())); return l ? [...woundConditions(st, l.onCripple), ...woundConditions(st, l.onSever)] : []; };
   const still = new Set(Object.keys(t.wounds || {}).flatMap(condsOf).map(n => n.toLowerCase()));
   const gone = [...new Set(locs.flatMap(condsOf))].filter(n => !still.has(n.toLowerCase()));
   if (gone.length) endConditions(st, t, gone, { why });
@@ -1722,15 +1733,35 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
 }
 
 /**
- * Triggers 'roll': an attack roll is made ({ROLL}, {MARGIN}, {SUCCESS}, the pack's {S_…} symbols). mod: added to the
- * roll (a spent luck point, a bless); cancel: it fails. A critical stays what it was. The roll as it now stands.
+ * Triggers 'roll': an attack roll is made ({ROLL}, {MARGIN}, {SUCCESS}, {CRIT}, {RANGED}, {AIMED}, where it lands {LOC_<name>},
+ * the pack's {S_…} symbols). mod: added to the roll (a spent luck point, a bless); cancel: it fails; crit / critDice: see
+ * below. A critical otherwise stays what it was. The roll as it now stands.
  */
 function rollStage(st, a, t, w, r) {
-  const x = runTriggers(st, 'roll', { subject: a, other: t, w, vars: { ROLL: Number(r.total) || 0, NATURAL: Number(r.natural ?? r.total) || 0, MARGIN: Number(r.margin) || 0, SUCCESS: r.success ? 1 : 0, AIMED: w.hitLoc ? 1 : 0, UNSEEN: w.unseen ? 1 : 0 } });
+  // critRange (the attacker's effects): a critical success on that many more totals next to the pack's own
+  const widen = Math.max(0, Math.floor(Number(a?.homebrew?.critRange) || 0));
+  if (widen && !r.crit && critSuccessFaces(st, r.value, widen)?.has(critFace(st, r))) {
+    log(st, `${a.id} ${w.name}: critical success (its critical range is ${widen} wider)`);
+    r = { ...r, success: true, crit: 'success' };
+  }
+  const x = runTriggers(st, 'roll', { subject: a, other: t, w, vars: { ROLL: Number(r.total) || 0, NATURAL: Number(r.natural ?? r.total) || 0, MARGIN: Number(r.margin) || 0, SUCCESS: r.success ? 1 : 0, CRIT: r.crit === 'success' ? 1 : 0, RANGED: attackKeywords(w).includes(' ranged ') ? 1 : 0, AIMED: w.hitLoc ? 1 : 0, UNSEEN: w.unseen ? 1 : 0, ...landingVars(st, t, w) } });
   if (x.cancel) { log(st, `${a.id} ${w.name}: the roll fails`); return { ...r, success: false, crit: r.crit === 'success' ? null : r.crit }; }
   // effect crit 'failure': it becomes a critical failure (Jinxed) · sure: it succeeds whatever was rolled (Assassin)
   if (x.crit === 'failure' && r.crit !== 'failure') { log(st, `${a.id} ${w.name}: critical failure (${x.critBy || 'jinxed'})`); return { ...r, success: false, crit: 'failure' }; }
   if (x.sure && !r.success) { log(st, `${a.id} ${w.name}: hits anyway (${x.sureBy || 'sure hit'})`); r = { ...r, success: true, crit: null, margin: Math.max(0, Number(r.margin) || 0) }; }
+  // effect crit 'success': a success becomes a critical success
+  if (x.crit === 'success' && r.success && !r.crit) { log(st, `${a.id} ${w.name}: critical success (${x.critBy})`); r = { ...r, crit: 'success' }; }
+  // critDice: a success that isn't critical rolls the pack's dice that many more times; any of them a critical success
+  // (the attacker's own critical range, critRange too) and the roll is one
+  if (x.critDice > 0 && r.success && !r.crit) {
+    const faces = critSuccessFaces(st, r.value, widen);
+    if (faces?.size) {
+      const rolls = Array.from({ length: x.critDice }, () => critFace(st, plainRoll(st, r.value)));
+      const hit = rolls.some(f => faces.has(f));
+      log(st, `${a.id} ${w.name}: a chance at a critical, ${rolls.length} more ${rolls.length === 1 ? 'roll' : 'rolls'}: ${rolls.join(', ')} → ${hit ? 'critical success' : 'no critical'}`);
+      if (hit) r = { ...r, crit: 'success' };
+    }
+  }
   // noCrit (an effect of the attacker): a critical success counts as a plain success
   if (r.crit === 'success' && a?.homebrew?.noCrit) { log(st, `${a.id} can't score a critical: a plain success`); r = { ...r, crit: null }; }
   if (!x.mod) return r;
@@ -1746,11 +1777,33 @@ function rollStage(st, a, t, w, r) {
  * attack (the margin goes down by it: below 0 it misses); cancel: it misses. The margin left, or null for a miss.
  */
 function hitStage(st, a, t, w, r, opposed = false) {
-  const x = runTriggers(st, 'hit', { subject: t, other: a, w, unseen: !!w.unseen, vars: { ROLL: Number(r.total) || 0, MARGIN: Number(r.margin) || 0, UNSEEN: w.unseen ? 1 : 0 } });
-  if (x.cancel) { log(st, `${a.id} ${w.name} misses ${t.id}`); return null; }
+  const x = runTriggers(st, 'hit', { subject: t, other: a, w, unseen: !!w.unseen, vars: { ROLL: Number(r.total) || 0, MARGIN: Number(r.margin) || 0, CRIT: r.crit === 'success' ? 1 : 0, UNSEEN: w.unseen ? 1 : 0 } });
+  if (x.cancel) {
+    log(st, `${a.id} ${w.name} misses ${t.id}`);
+    // wrecks (Lenny, NO!): the held item that blocked this attack is destroyed
+    if (x.blockedWith && a.homebrew?.wrecks?.length && onlyMatches(a.homebrew.wrecks, w)) wreckItem(st, x.blockedWith.by, x.blockedWith.item, `${a.id}'s ${w.name}`);
+    return null;
+  }
   const margin = (Number(r.margin) || 0) - (x.mod || 0);
   if (x.mod && margin < 0 && !opposed && r.crit !== 'success') { log(st, `${a.id} ${w.name} misses ${t.id} now (${signed(-x.mod)})`); return null; }
   return margin;
+}
+
+/**
+ * Item `name` of `c` is destroyed (wrecks): out of its hands, its attacks and defenses and its reactions gone for the
+ * rest of the fight, and the sheet loses it after the fight (spentBack: c.wrecked).
+ */
+export function wreckItem(st, c, name, why) {
+  const n = norm(name);
+  if (!n || (c.wrecked || []).includes(n)) return;
+  (c.wrecked ||= []).push(n);
+  (c.wreckedNames ||= []).push(name);
+  if (c.inHand) { if (norm(c.inHand.primary) === n) c.inHand.primary = ''; if (norm(c.inHand.off) === n) c.inHand.off = ''; }
+  c.held = (c.held || []).filter(h => norm(h) !== n);
+  if (c.itemNames) delete c.itemNames[n];
+  c.weapons = (c.weapons || []).filter(w => norm(w.item) !== n);
+  c.defenses = (c.defenses || []).filter(d => norm(d.item) !== n);
+  log(st, `${c.id}'s ${name} is destroyed (${why})`);
 }
 
 /** Several hits from one attack (rapid fire): each does its own damage (and lands at its own random location). */
@@ -2015,6 +2068,14 @@ function trackDamage(st, a, t, w, pl, d) {
  * Returns { injury, loc } (injury 0 when nothing got through).
  */
 export function applyDamage(st, a, t, w, opts = {}) {
+  // damage that kills leaves the hit's corpse state (burned to a crisp) before anything reacts to the death: nothing
+  // revives from it (rise-again: Deathless)
+  if (!w.hb?.corpse || t.killedBy) return damageOf(st, a, t, w, opts);
+  t.killedBy = { state: w.hb.corpse, w };
+  try { return damageOf(st, a, t, w, opts); } finally { delete t.killedBy; }
+}
+
+function damageOf(st, a, t, w, opts) {
   const parts = damageParts(w);
   if (!parts.length) return applyDamageOnce(st, a, t, w, opts);
   // damage effects (deals): each part is its own damage roll with its own type, so an immunity, resistance or weakness
@@ -2101,7 +2162,9 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   const tKey = String(type || '').toLowerCase();
   const own = Object.prototype.hasOwnProperty.call(tw, tKey) ? tw[tKey] : null; // the target's own multiplier for this type (injury tolerance)
   const lm = locationMult(loc, type);
-  const useMult = own !== null && (tf.woundMultAt === 'all' || lm === null) ? own : lm !== null ? lm : mult;
+  // a critical hit of a type the location's critMult names: that much more (a pierce through the torso's organs)
+  const cm = crit === 'success' ? locationCritMult(loc, type) : 1;
+  const useMult = (own !== null && (tf.woundMultAt === 'all' || lm === null) ? own : lm !== null ? lm : mult) * cm;
   // a second damage track (macro attack field track): armor only counts on it when rules.armorTracks names it
   const track = damageTrack(st, t, w);
   const armored = !track || (st.rules.armorTracks || []).includes(String(track.name).toLowerCase());
@@ -2149,7 +2212,7 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   t.hp -= injuryLeft;
   t.lastHitBy = a && a !== t ? a.id : '';
   const math = (dice.length ? `${dice.join(' + ')}${add ? ` ${add > 0 ? '+' : '-'} ${Math.abs(add)}` : ''} = ${full}` : `${full}`) + (half ? ` (saved: half) = ${halved}` : '') + (factor !== 1 ? ` × ${Math.round(factor * 100) / 100} = ${total}` : '');
-  const critTxt = critEffect === 'double' ? ' (critical: dice doubled)' : critEffect === 'max' ? ' (critical: maximum damage)' : '';
+  const critTxt = (critEffect === 'double' ? ' (critical: dice doubled)' : critEffect === 'max' ? ' (critical: maximum damage)' : '') + (cm !== 1 ? ` (critical ${String(type || '').toLowerCase()} at the ${loc.name}: ×${cm})` : '');
   const capTxt = cap !== null && raw > cap ? ` (at most ${cap}${loc && cap === locationCap(loc, t) ? ` at the ${loc.name}` : ''})` : '';
   const hbTxt = hb.mult !== 1 && pen > 0 ? ` × ${hb.mult} (${hb.why})` : '';
   const after = soak ? ` − DR ${dr} = ${pen}${useMult !== 1 && pen > 0 ? ` × ${useMult}` : ''}${hbTxt} → ${injury} injury${capTxt}` : `${useMult !== 1 && pen > 0 ? ` × ${useMult}` : ''}${hbTxt} → ${injury} damage${capTxt}`;
@@ -2243,6 +2306,7 @@ export function afterHpChange(st, t, before) {
     t.status = 'dead';
     log(st, `${t.id} is dead (no ${t.homebrew.lifeLocations} left)`);
     if (was === 'ok') fireAllyDown(st, t);
+    killCorpse(st, t);
     runTriggers(st, 'down', { subject: t, other: downedBy(st, t), vars: { HP: t.hp, DEAD: 1 } });
     return;
   }
@@ -2252,6 +2316,7 @@ export function afterHpChange(st, t, before) {
     t.status = 'dead';
     log(st, `${t.id} is dead (HP ${t.hp}, dies at ${dies} or less)`);
     if (was === 'ok') fireAllyDown(st, t);
+    killCorpse(st, t);
     runTriggers(st, 'down', { subject: t, other: downedBy(st, t), vars: { HP: t.hp, DEAD: 1 } });
   } else if (t.status === 'ok' && t.hp <= downThreshold(st.rules, t)) {
     releaseHolds(st, t);

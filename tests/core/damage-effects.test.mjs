@@ -19,7 +19,7 @@ const RULES = { macros: CORE_EFFECTS };
 // the sword of cold: attack Swing with two damage effects and no damage of its own
 const knight = (macros) => ({
     key: 'npc-book-sheet:knight', sourceId: 'npc-book-sheet', name: 'Knight', hp: 20, move: 6, speed: 6,
-    attrs: { Body: 5 },
+    attrs: { Vigor: 5 },
     combat: [{ group: 'Attack', name: 'Sword of cold Swing', target: 15, item: 'Sword of cold' }],
     macros,
 });
@@ -28,7 +28,7 @@ const SWORD = [
     { name: 'damage', args: ['3', 'damage-cold'], from: 'Sword of cold Swing', row: 'attack' },
 ];
 const foe = (traits) => ({
-    key: 'npc-book-sheet:foe', sourceId: 'npc-book-sheet', name: 'Foe', hp: 40, move: 6, speed: 5, dr: 0, attrs: { Body: 5 },
+    key: 'npc-book-sheet:foe', sourceId: 'npc-book-sheet', name: 'Foe', hp: 40, move: 6, speed: 5, dr: 0, attrs: { Vigor: 5 },
     combat: [{ group: 'Attack', name: 'Claw Attack', target: 4 }, { group: 'Damage', kind: 'damage', name: 'Claw Damage', n: 0, sides: 6, add: 1, type: 'cut' }],
     macros: traits.map(([name, ...args]) => ({ name, args, from: 'Trait', row: 'trait' })),
 });
@@ -98,7 +98,7 @@ test('effect ui: fields per param and the ability fields it uses; damage-type ki
 test('an ability that does nothing by itself (fx none) but has a damage effect does that damage on a hit', async () => {
     const { attack } = await import('../../src/engine/resolve.js');
     const r = normalizeRules(RULES);
-    const mage = { key: 'npc-book-sheet:mage', sourceId: 'npc-book-sheet', name: 'Mage', hp: 20, move: 6, speed: 6, attrs: { Mind: 5 },
+    const mage = { key: 'npc-book-sheet:mage', sourceId: 'npc-book-sheet', name: 'Mage', hp: 20, move: 6, speed: 6, attrs: { Acuity: 5 },
         combat: [{ group: 'Abilities', name: 'Frost Shard', target: 15, ability: 'spell', use: 'ranged', hits: 'roll' }],
         macros: [{ name: 'damage', args: ['4', 'damage-cold'], from: 'Frost Shard', row: 'ability' }] };
     const entries = assignIds([

@@ -1,5 +1,5 @@
 // The Core rules built-in (src/core/core.js) with Roll Dice's Core d100 pack: Defense off the skill, 01 / 100,
-// reactions from the core effects, aimed limbs, side start by the best Body + Mind, waking up.
+// reactions from the core effects, aimed limbs, side start by the best Vigor + Acuity, waking up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../../src/core/rules.js';
@@ -64,10 +64,31 @@ test('a parry stops a melee hit; a critical (01) is never stopped and does doubl
     assert.equal(by(st, 'bo').hp, 10 - (3 + 4 + 2));
 });
 
-test('a block (shield) rolls the Shield skill (untrained: Body), on the reaction curve; made, it stops the hit', () => {
+test('a reaction\'s bonus scales it (× (1 + bonus / 100)), a penalty counts flat', () => {
+    const lucky = (name, skill, amount) => { const s = soldier(name, { shield: true });
+        return { ...s, macros: [...s.macros.filter(m => m.name === 'block'), { name: 'luck', args: [String(amount)], from: 'Trait', row: 'trait' }],
+            rollables: [...s.rollables, { group: 'Skills & spells', name: 'Shield', target: skill }] }; };
+    // Shield 80 +20: 0.9 × 80 × 1.2 = 86.4 → 86, an 87 fails
+    let st = duel(soldier('ash'), lucky('bo', 80, 20));
+    forceDice(10, 87, 3); swing(st); clearForcedDice();
+    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Shield \+20/.test(l)), st.turnLog.join('\n'));
+    assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
+    st = duel(soldier('ash'), lucky('bo', 80, 20));
+    forceDice(10, 86); swing(st); clearForcedDice();
+    assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
+    // Shield 60 -30: 0.9 × 60 − 30 = 24
+    st = duel(soldier('ash'), lucky('bo', 60, -30));
+    forceDice(10, 25, 3); swing(st); clearForcedDice();
+    assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
+    st = duel(soldier('ash'), lucky('bo', 60, -30));
+    forceDice(10, 24); swing(st); clearForcedDice();
+    assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
+});
+
+test('a block (shield) rolls the Shield skill (untrained: Vigor), on the reaction curve; made, it stops the hit', () => {
     const withShield = (name) => { const s = soldier(name, { shield: true }); return { ...s, rollables: [...s.rollables, { group: 'Skills & spells', name: 'Shield', target: 60 }] }; };
     let st = duel(soldier('ash'), withShield('bo'));
-    // the reaction curve (rules.reactions.value): Shield 60 rolls at 54
+    // rules.reactions.value: Shield 60 rolls at 0.9 × 60 = 54
     forceDice(10, 54); swing(st); clearForcedDice();
     assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').fp, 13);
@@ -77,11 +98,11 @@ test('a block (shield) rolls the Shield skill (untrained: Body), on the reaction
     forceDice(10, 55, 3); swing(st); clearForcedDice();
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
     assert.ok(!st.turnLog.some(l => /reacts: (Parry|Dodge)/.test(l)), st.turnLog.join('\n'));
-    // no Shield skill: Body x 5 = 25, 23 on the curve (a shield is its only reaction here)
+    // no Shield skill: Vigor x 5 = 25, 23 on the curve (a shield is its only reaction here)
     const shieldOnly = (name) => { const s = soldier(name, { shield: true }); return { ...s, macros: s.macros.filter(m => m.name === 'block') }; };
     st = duel(soldier('ash'), shieldOnly('bo'));
     forceDice(10, 24, 3); swing(st); clearForcedDice();
-    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Body \(no Shield\)/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Vigor \(no Shield\)/.test(l)), st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
     st = duel(soldier('ash'), shieldOnly('bo'));
     forceDice(10, 23); swing(st); clearForcedDice();
@@ -137,7 +158,7 @@ test('a critical aimed at an arm severs it: what it held is dropped, a bleeding 
     assert.ok(st.turnLog.some(l => /bo drops/.test(l)));
 });
 
-test('the side with the highest single Body + Mind goes first', () => {
+test('the side with the highest single Vigor + Acuity goes first', () => {
     const st = duel(soldier('ash'), { ...soldier('bo'), speed: 12 });
     assert.equal(st.next, 'enemy');
     assert.ok(st.turnLog.some(l => /Their side goes first/.test(l)) || st.transcript.length >= 0);
@@ -230,7 +251,7 @@ test('traits: bloodless never bleeds; berserk fixes on whoever starts bleeding a
 });
 
 test('Limb Health: the sheet\'s own (a trait can lower it), else Health / 3', () => {
-    const st = duel(soldier('ash'), { ...soldier('bo'), attrs: { Body: 5, Mind: 5, Personality: 5, LimbHealth: 1 } });
+    const st = duel(soldier('ash'), { ...soldier('bo'), attrs: { Vigor: 5, Acuity: 5, Guile: 5, LimbHealth: 1 } });
     assert.equal(by(st, 'ash').attrs.LimbHealth, 3);
     assert.equal(by(st, 'bo').attrs.LimbHealth, 1);
     forceDice(20, 99, 99, 1); swing(st, { location: 'left arm' }); clearForcedDice(); // 1 + 2 = 3 to the arm: 3 >= 2 x 1 severs

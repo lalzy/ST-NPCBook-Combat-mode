@@ -114,7 +114,7 @@ test('creatures override their race rows: an adult hydra has five heads, the anc
     assert.match(breath('dragon_adult')[0].effects, /^damage 5d6 damage-fire; blast 5/);
     assert.match(breath('dragon_ancient')[0].effects, /^damage 6d6 damage-fire; blast 5/);
     const bare = creatureSheet({ race: 'Dragon' });
-    assert.deepEqual(bare.attrs, { Body: 5, Mind: 5, Personality: 5 }, 'a bare Dragon has nothing allocated');
+    assert.deepEqual(bare.attrs, { Vigor: 5, Acuity: 5, Guile: 5 }, 'a bare Dragon has nothing allocated');
     assert.ok(bare.traits.every(t => t.race) && bare.abilities.every(a => a.race), 'only its race rows');
 });
 

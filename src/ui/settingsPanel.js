@@ -11,6 +11,10 @@ import { bestiarySettingChanged } from '../bestiary/npcbook.js';
 import { system, diceLabel } from '../engine/system.js';
 import { ctx } from '../core/context.js';
 import { mountEffectsLauncher } from './effectsPanel.js';
+import { mountBestiaryLauncher } from './bestiaryLibraryPanel.js';
+import { flushBestiary } from '../bestiary/store.js';
+import { refreshBestiary } from '../bestiary/modal.js';
+import { restoreCoreCreatures, hasDefaultCreatures } from '../bestiary/library.js';
 
 /** Rules templates in the shared shape (settings() makes them; built-ins are never stored). */
 const templateStore = () => settings().rulesTemplates;
@@ -50,6 +54,7 @@ export function mountSettingsPanel() {
           <label class="checkbox_label"><input type="checkbox" id="gc_bestiary_on"${s.bestiaryEnabled !== false ? ' checked' : ''}> Keep enemies in the Bestiary: the LLM marks new enemies / monsters with "enemy": true, and they are stored in the Bestiary instead of NPC Book's NPC Library</label>
           <label class="checkbox_label"><input type="checkbox" id="gc_bestiary_guess"${s.bestiaryGuess !== false ? ' checked' : ''}> When the LLM leaves out "enemy", guess from the new character's race / role (goblin, orc, undead, raider, bandit, attacker…)</label>
           <small>Open it with the <i class="fa-solid fa-dragon"></i> button in the NPC Book window. Needs NPC Book.</small>
+          <div class="menu_button redWarningBG" id="gc_bestiary_flush" title="Delete every card kept in the Bestiary of the rules template in use (yours, the AI's, your edits of library creatures). The bestiary library's creatures stay, as the library has them."><i class="fa-solid fa-broom"></i> Flush current Bestiary</div>
           <hr>
           <b>Debug</b>
           <label class="checkbox_label"><input type="checkbox" id="gc_debug"${s.debug ? ' checked' : ''}> Show debug panels in the combat screen: the exact prompt sent to the LLM, the endpoint and request body, the raw server reply, errors, and how the reply was parsed</label>
@@ -60,7 +65,7 @@ export function mountSettingsPanel() {
           <label>This chat <select id="gc_pack" class="text_pole"></select></label>
           <small id="gc_pack_info"></small>
           <hr>
-          <small>Rules templates and the effects library: Extensions → <b>TTRPG Rules</b> → Combat Mode.</small>
+          <small>Rules templates, the effects library and the bestiary library: Extensions → <b>TTRPG Rules</b> → Combat Mode.</small>
           </div>
         </div>
       </div>`);
@@ -70,6 +75,15 @@ export function mountSettingsPanel() {
     $('gc_auto').addEventListener('change', (e) => { settings().autoStartCombat = e.target.checked; saveSettings(); });
     $('gc_bestiary_guess').addEventListener('change', (e) => { settings().bestiaryGuess = e.target.checked; saveSettings(); });
     $('gc_bestiary_on').addEventListener('change', (e) => { settings().bestiaryEnabled = e.target.checked; saveSettings(); bestiarySettingChanged(); });
+    $('gc_bestiary_flush').addEventListener('click', async () => {
+        const c = ctx();
+        const ok = await c.callGenericPopup('Flush the current Bestiary? Every card kept in it (yours, the AI\'s, your edits of library creatures) is deleted for good. The bestiary library\'s creatures stay, as the library has them. Chats that already met a creature keep their own copy.', c.POPUP_TYPE.CONFIRM);
+        if (!ok) return;
+        const n = flushBestiary();
+        refreshBestiary();
+        window.NPCBook?.refreshScene?.();
+        toastr.success(`Bestiary flushed: ${n} card(s) deleted.`, 'Combat Mode');
+    });
     $('gc_debug').addEventListener('change', (e) => { settings().debug = e.target.checked; saveSettings(); document.dispatchEvent(new CustomEvent('gc-debug-changed')); });
     $('gc_sys').addEventListener('change', (e) => { settings().systemPrompt = e.target.value; saveSettings(); });
 
@@ -124,5 +138,8 @@ export function mountSettingsPanel() {
         inheritedLabel: 'Every key, with the defaults filled in',
     });
     // the effects library: Combat Mode's section of the Libraries tab (Reset all to default restores it, when the template brings defaults)
-    mountEffectsLauncher(librariesSection(section, { label: 'Combat Mode: effects library', reset: () => { if (hasDefaultEffects()) restoreCoreEffects(); } }));
+    // and the bestiary library (the creatures the rules template brings, shown live in the Bestiary): one pane, one reset
+    const libs = librariesSection(section, { label: 'Combat Mode: effects and bestiary libraries', reset: () => { if (hasDefaultEffects()) restoreCoreEffects(); if (hasDefaultCreatures()) restoreCoreCreatures(); } });
+    mountEffectsLauncher(libs);
+    mountBestiaryLauncher(libs);
 }

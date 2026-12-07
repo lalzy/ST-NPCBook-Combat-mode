@@ -548,8 +548,10 @@ export function normalizeRules(r) {
         // at most this many reactions a combatant uses on one event (one hit, one cast…), asked or not; 0 = no limit
         perEvent: Math.max(0, Math.floor(Number(RX.perEvent) || 0)),
         // what a reaction's roll is made at, from what it would be ({SKILL}: the stat or skill's value before the
-        // roll's modifiers); '' = as it is. A cap and curve for defenses: "min(88, round(5 + ({SKILL} - 5) * 83 / 94))"
-        value: formulaOr(RX.value, '', true, ['SKILL']) };
+        // roll's modifiers; {MOD}: those modifiers, {BONUS}: the positive ones, {PENALTY}: the negative ones; any of
+        // the three read and they are only in it, not added after); '' = as it is.
+        // e.g. "0.9 * {SKILL} * (1 + {BONUS} / 100) + {PENALTY}"
+        value: formulaOr(RX.value, '', true, ['SKILL', 'MOD', 'BONUS', 'PENALTY']) };
     // consent (an ability that needs its target to agree): with NPC Book Relationships' disposition mode on, a target
     // whose disposition toward the one asking is more than this agrees, the rest refuse (null = Relationships isn't asked)
     const CS = src.consent && typeof src.consent === 'object' ? src.consent : {};

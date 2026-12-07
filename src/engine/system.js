@@ -106,6 +106,38 @@ export function check(st, value, opts = {}) {
     return r;
 }
 
+/** "1-3, 18" → Set {1, 2, 3, 18}. */
+function totalsOf(text) {
+    const out = new Set();
+    for (const part of String(text || '').split(/[,;\s]+/).filter(Boolean)) {
+        const m = /^(-?\d+)(?:-(-?\d+))?$/.exec(part);
+        if (!m) continue;
+        const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
+        for (let x = Math.min(a, b); x <= Math.max(a, b) && out.size < 1000; x++) out.add(x);
+    }
+    return out;
+}
+
+/**
+ * What a roll with `value` must show to be a critical success: the pack's totals (or first die, crit mode natural),
+ * and `widen` more next to them (roll-under packs the ones above, roll-over packs the ones below: 01 → 01-02, 20 →
+ * 19-20). null when the pack has no such criticals (none, symbols, pools and other extended dice).
+ */
+export function critSuccessFaces(st, value, widen = 0) {
+    const p = packOf(st);
+    if (!p?.crit || p.crit.mode === 'none' || extendedDice(p)) return null;
+    const set = totalsOf(system()?.critLists?.(p, value)?.success);
+    const n = Math.max(0, Math.floor(Number(widen) || 0));
+    if (!set.size || !n) return set;
+    const edge = p.test === 'over' ? Math.min(...set) : Math.max(...set);
+    for (let i = 1; i <= n; i++) set.add(p.test === 'over' ? edge - i : edge + i);
+    return set;
+}
+/** The face a roll's critical is read on: the first die (crit mode natural) or the dice's sum. */
+export const critFace = (st, r) => (packOf(st).crit?.mode === 'natural' ? Number(r.natural) : Number(r.sum ?? r.total));
+/** One more roll of the pack's dice for `value` (no log, no roll event): what a crit chance rolls. */
+export const plainRoll = (st, value) => needSystem().test(packOf(st), value, { roll: rollDie });
+
 /** "4 + 3 + 2 = 9 vs 12 · success by 3" / "12 + 5 = 17 vs AC 14 · success by 3" */
 export function describeRoll(r) {
     const s = system();

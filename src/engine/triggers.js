@@ -29,9 +29,9 @@ import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { rollDie, rollDice, sum } from './dice.js';
 import { check, chanceOf, describeRoll, packOf, rollVars } from './system.js';
 import { log } from './state.js';
-import { attrRoll, attrName, condMod, hasStat, conditions, putCondition, endConditions, nameMatches, isStunned, diceFormula, dropOrphans, disarm } from './effects.js';
+import { attrRoll, attrName, condMod, condParts, hasStat, conditions, putCondition, endConditions, nameMatches, isStunned, diceFormula, dropOrphans, disarm } from './effects.js';
 import { onlyMatches, isRow, healBlocked } from './homebrew.js';
-import { defenseNumber, strikeAt, afterHpChange, fatigueCheck, fpDropped, enqueueNow, killNow, regrow } from './resolve.js';
+import { defenseNumber, strikeAt, afterHpChange, fatigueCheck, fpDropped, enqueueNow, killNow, regrow, mend, corpseOf } from './resolve.js';
 import { askFirst, askReaction, askSpend, autoSpend } from './choices.js';
 import { canPay, pay, costWords } from './economy.js';
 import { pool, isReady, countsUp, poolText } from './lookup.js';
@@ -75,7 +75,8 @@ export function triggersOf(st, c) {
     return [
         ...(R.hooks || []).map(t => ({ ...t, src: 'rules' })),
         ...(R.reactions?.list || []).map(t => ({ ...t, reaction: true, src: 'rules' })),
-        ...(c.homebrew?.triggers || []),
+        // an item destroyed in the fight (wrecks: a shield smashed) gives nothing any more
+        ...(c.homebrew?.triggers || []).filter(t => !(c.wrecked || []).includes(norm(t.src))),
         ...conditions(c).flatMap(x => (x.on || []).map(t => ({ ...t, src: x.name }))),
     ];
 }
@@ -255,10 +256,15 @@ function triggerCheck(st, x, t, vars) {
     const base = triggerStat(st, x, t);
     const under = packOf(st).test === 'under';
     // a reaction is a roll like any other: what changes every roll (rules `all`: fatigue, Woken, Blessed…) and `reaction` mods count
-    const sit = t.reaction ? condMod(x, 'reaction', base.w) : 0;
-    // rules.reactions.value: what the reaction's own stat or skill makes it at ({SKILL}: a cap and curve), before its modifiers
-    const at = t.reaction && st.rules?.reactions?.value ? Math.round(num(st.rules.reactions.value, { ...vars, SKILL: base.value }, base.value)) : base.value;
-    return { value: at + mod + sit + (dc !== null && under ? -dc : 0), dc: dc !== null && !under ? dc : null, name: base.name, mod: mod + sit };
+    const parts = t.reaction ? [...condParts(x, 'reaction', base.w).map(p => p.n), mod] : [mod];
+    const sit = t.reaction ? parts.slice(0, -1).reduce((n, v) => n + v, 0) : 0;
+    // rules.reactions.value: what the reaction's own stat or skill makes it at ({SKILL}). Its modifiers come after it,
+    // unless the formula reads {MOD} (all of them), {BONUS} (the positive ones) or {PENALTY} (the negative ones): then they are in it
+    const curve = t.reaction ? st.rules?.reactions?.value : '';
+    const withMods = !!curve && /\{(MOD|BONUS|PENALTY)\}/i.test(curve);
+    const BONUS = parts.filter(v => v > 0).reduce((n, v) => n + v, 0), PENALTY = parts.filter(v => v < 0).reduce((n, v) => n + v, 0);
+    const at = curve ? Math.round(num(curve, { ...vars, SKILL: base.value, MOD: mod + sit, BONUS, PENALTY }, base.value)) : base.value;
+    return { value: at + (withMods ? 0 : mod + sit) + (dc !== null && under ? -dc : 0), dc: dc !== null && !under ? dc : null, name: base.name, mod: mod + sit };
 }
 
 /** The chance (0–1) that trigger `t` of `x` works: its roll's chance, 1 without a roll. */
@@ -285,9 +291,14 @@ function inHand(st, x, t) {
     return !!n && (x.held || []).some(h => norm(h) === n);
 }
 
+/** `x` is dead for good: beyond return, or its body destroyed (burned to a crisp). */
+const cantRise = (st, x) => x.status === 'dead' && (!!x.noReturn || corpseOf(st, x) === 'destroyed');
+
 /** May trigger `t` of `x` go off now? Its checks only (nothing paid or changed): { other, vars, spend }, or null. */
 function ready(st, stage, ctx, x, t, allowed) {
     if (!answers(t, x, ctx)) return null;
+    // a revival (effect revive) never goes off for the dead that can't come back (burned to a crisp, beyond return)
+    if (t.effect?.revive && cantRise(st, x)) return null;
     if (t.only?.length && !onlyOk(st, t.only, stage, ctx, x)) return null;
     if (t.unless?.length && conditions(x).some(c => nameMatches(t.unless, c.name))) return null;
     if (!rowAllows(t, x, stage, ctx)) return null;
@@ -337,7 +348,7 @@ function triggerStat(st, x, t) {
         const w = (x.weapons || []).find(w => isRow(t.row, w));
         if (w) return { value: Number(w.skill) || 0, name: w.name, w };
     }
-    // roll.fallback: what it rolls with when `x` has no such stat or skill (untrained Shield: Body)
+    // roll.fallback: what it rolls with when `x` has no such stat or skill (untrained Shield: Vigor)
     const stat = t.roll.fallback && !hasStat(x, t.roll.stat) ? t.roll.fallback : t.roll.stat;
     return { value: attrRoll(st, x, stat), name: `${attrName(x, stat, packOf(st))}${stat !== t.roll.stat ? ` (no ${t.roll.stat})` : ''}`, w: null };
 }
@@ -387,6 +398,8 @@ function go(st, stage, ctx, x, t, { other, vars, spend }) {
     } else say(`${label}${paidTxt ? ` (${paidTxt})` : ''}${t.text ? `: ${t.text}` : ''}`);
     const was = !!ctx.cancel;
     applyEffect(st, x, other, E, ctx, vars);
+    // what stopped it: a held item's reaction (a shield's block) names that item (the attacker's wrecks reads it)
+    if (!was && ctx.cancel && t.held && t.src) ctx.blockedWith = { by: x, item: String(t.src) };
     // who stopped it: its own (a fizzle: armor spoils the spell) or someone else's (a counter)
     if (ctx.cancel && !was) ctx.cancelledBy = { own: x === ctx.subject, text: t.text || t.name || '' };
 }
@@ -403,7 +416,8 @@ function go(st, stage, ctx, x, t, { other, vars, spend }) {
  * ({ name, count, turns, sustain, skills }: skills, a formula with this event's numbers (LEVEL: the level the ability is
  * used at), is the least every roll of what comes in is made at) · text (logged) · clearConditions (true: every condition
  * on the owner ends, but a transformation for good) · setHp (formula: up or down, the owner's Health becomes that) ·
- * regrow (true: the owner's severed and crippled limbs are whole again) · rise (formula: down or dead, the owner is up at that Health) · signal (a name: other extensions
+ * regrow (true: the owner's severed and crippled limbs are whole again) · rise (formula: down or dead, the owner is up at that Health; never from beyond return) · revive (true: the rise is a revival, which a
+ * destroyed body (burned to a crisp) can't have) · mend (true: its crippled limbs are whole again, a severed one stays lost) · signal (a name: other extensions
  * are asked, through the ask "signal", what happens; their answers' conditions go on the trigger's owner. Progression's
  * milestones answer it: The Ritual's lich).
  */
@@ -487,7 +501,10 @@ function applyEffect(st, x, other, E, ctx, vars) {
     }
     // clearConditions: every condition on the owner ends (a transformation for good stays) · rise (formula): down or dead,
     // the owner is up again at that much Health (a nesting doll's next shell)
-    if (E.clearConditions) {
+    // a revive (revive: true) can't bring back the dead whose body is destroyed (burned to a crisp); nothing rises from
+    // beyond return. A revive that can't happen clears nothing either
+    const noRise = x.status === 'dead' && (x.noReturn || (E.revive && cantRise(st, x)));
+    if (E.clearConditions && !(E.revive && noRise)) {
         const gone = conditions(x).filter(y => !(y.race && y.irreversible));
         if (gone.length) { x.conditions = conditions(x).filter(y => y.race && y.irreversible); log(st, `${x.id} is no longer ${[...new Set(gone.map(y => y.name))].join(', ')}`); }
     }
@@ -499,12 +516,15 @@ function applyEffect(st, x, other, E, ctx, vars) {
     }
     // regrow: its severed and crippled limbs are whole again (the attack field's regrow, on the owner)
     if (E.regrow) regrow(st, x, { name: E.text || 'regrow' });
-    if (E.rise !== undefined && E.rise !== '' && ['down', 'dead'].includes(x.status)) {
+    if (E.rise !== undefined && E.rise !== '' && noRise) log(st, `${x.id} can't rise again: ${x.noReturn ? 'it is beyond return' : 'nothing is left of its body'}`);
+    else if (E.rise !== undefined && E.rise !== '' && ['down', 'dead'].includes(x.status)) {
         x.status = 'ok';
         delete x.corpse;
         x.hp = Math.max(1, Math.min(x.maxHp, roll(E.rise)));
         log(st, `${x.id} is up again: HP ${x.hp}/${x.maxHp}`);
     }
+    // mend: its crippled limbs are whole again; a lost one stays lost (a revival's wounds closing)
+    if (E.mend && x.status !== 'dead') mend(st, x, E.text || 'mended');
     const on = E.conditionOn === 'other' && other ? other : x;
     // fixate: the condition is fixed on one combatant: 'subject' (the one this stage is about: who is about to bleed…) or
     // 'other' (the other one in it); never on its own holder

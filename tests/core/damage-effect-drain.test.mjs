@@ -11,7 +11,7 @@ import { CORE_EFFECTS } from '../../src/core/core.js';
 const PACK = normalizePack(structuredClone(FIXTURE_PACKS.find(p => p.id === 'generic-default')));
 test('a spell whose damage is a damage effect still drains (Grave Touch)', () => {
   const r = normalizeRules({ macros: CORE_EFFECTS });
-  const mk = (key, hp, combat, macros) => ({ key: 'npc-book-sheet:'+key, sourceId: 'npc-book-sheet', name: key, hp, move: 6, speed: 6, attrs: { Body: 5 }, combat, macros });
+  const mk = (key, hp, combat, macros) => ({ key: 'npc-book-sheet:'+key, sourceId: 'npc-book-sheet', name: key, hp, move: 6, speed: 6, attrs: { Vigor: 5 }, combat, macros });
   const entries = assignIds([
     { name: 'Lich', ch: mk('lich', 20, [{ group: 'Attack', name: 'Grave Touch', target: 15 }], [
       { name: 'damage', args: ['1d6','damage-necrotic'], from: 'Grave Touch', row: 'attack' }, { name: 'drain', args: [], from: 'Grave Touch', row: 'attack' }]), side: 'player', controller: 'user', pos: 0 },

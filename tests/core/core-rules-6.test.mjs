@@ -36,10 +36,10 @@ test('Hydra: a head comes off once the hits on it add up to twice its Limb Healt
     const limb = formulaVars(bo).A_LIMBHEALTH;
     assert.ok(limb > 0);
     const hit = Math.ceil(limb * 0.75); // well short of 2× Limb Health on its own
-    locationWound(st, bo, head, hit, { types: ['cut'] }, hit);
+    locationWound(st, bo, head, hit, { damage: { type: 'cut' } }, hit);
     assert.notEqual(bo.wounds[head.name].state, 'severed', 'one hit is not enough');
-    locationWound(st, bo, head, hit, { types: ['cut'] }, hit);
-    locationWound(st, bo, head, hit, { types: ['cut'] }, hit);
+    locationWound(st, bo, head, hit, { damage: { type: 'cut' } }, hit);
+    locationWound(st, bo, head, hit, { damage: { type: 'cut' } }, hit);
     assert.equal(bo.wounds[head.name].state, 'severed', 'the hits add up');
     assert.equal(lifeLeft(st, bo), 2);
 });

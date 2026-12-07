@@ -137,6 +137,12 @@ export function normalizeMacroDef(d, bad = null) {
     noReactions: words(d.noReactions).map(x => x.toLowerCase()),
     // its rolls are never critical successes (a success instead)
     noCrit: d.noCrit === true,
+    // its own attack and ability rolls are critical successes on this many more totals next to the pack's own
+    // critical-success range (a d100's 01 becomes 01-02): a formula, added up over its effects
+    critRange: formulaOf(d.critRange, params, `${at} critRange`, bad),
+    // written on an attack or ability (an item's): only one that has one of these effects (a trait's) can use it
+    // (a scroll needs a reader). Effect names, lower case
+    needs: words(d.needs).map(x => x.toLowerCase()),
     // an ambush (fight setup) never lets it act first
     noAmbush: d.noAmbush === true,
     // no healing reaches it: heals, regeneration, drain, damage it takes as healing… (endless hunger)
@@ -151,6 +157,8 @@ export function normalizeMacroDef(d, bad = null) {
     noResurrect: d.noResurrect === true,
     // its wounds never heal back (attack field regrow does nothing to it: a war god's scars)
     noRegrow: d.noRegrow === true,
+    // wrecks (attack keywords: melee): an attack of its that a held item blocks (a shield's block) destroys that item
+    wrecks: words(d.wrecks).map(x => x.toLowerCase()),
     // hit locations (names or groups) whose severing doesn't kill or down it (an onSever dead / down): a skeleton's head
     surviveSever: words(d.surviveSever).map(x => x.toLowerCase()),
     // hit locations (names or groups) whose severing is final: nothing ever brings it back (t.noReturn), and
@@ -195,6 +203,7 @@ export function normalizeMacroDef(d, bad = null) {
     woundMultAt: d.woundMultAt === 'all' ? 'all' : 'base', // all: also replaces location multipliers
     injuryCap: formulaOf(d.injuryCap, params, `${at} injuryCap`, bad), // most injury one hit can do ({INJURY} too)
     noWounds: d.noWounds === true, // no crippling / severing at hit locations
+    noSever: d.noSever === true, // its hit locations are never severed (crippling still happens): an awesome beast
     reloadDown: formulaOf(d.reloadDown, params, `${at} reloadDown`, bad), // reloading costs this many actions less (fast reload)
     // a guardian: enemies can't get past it at the allies behind it (single-target attacks and abilities go at it instead)
     guards: d.guards === true,
@@ -544,7 +553,7 @@ function dealTypes(fields, table) {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
+const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, wrecks: [], surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, noSever: false, critRange: 0, needs: [], locked: [], pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -554,6 +563,8 @@ const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blo
 export function macroEffects(macros, table, vars = {}) {
   const fx = emptyEffects();
   fx.unknown = [];
+  // the effects it has as a whole (a trait's, not a row's): what rows' `needs` look for
+  const own = new Set();
   for (const m of Array.isArray(macros) ? macros : []) {
     const name = str(m?.name).toLowerCase();
     const def = table.get(name);
@@ -606,12 +617,16 @@ export function macroEffects(macros, table, vars = {}) {
         fx.triggers.push({ ...(once ? { once } : {}), ...x, src: str(m?.from) || def.name, ...(ROW_ONLY.includes(m?.row) && str(m?.from) ? { row: str(m.from) } : {}) });
       }
       if (ROW_ONLY.includes(m?.row)) {
+        // needs: the row can only be used by one with one of those effects (checked once all its effects are read)
+        if (def.needs.length && !fx.needs.some(x => x.name === def.name)) fx.needs.push({ name: def.name, needs: def.needs.map(k => fill(k, values).toLowerCase()).filter(Boolean) });
         if (Object.keys(mods).length || dice.length) fx.scoped.push({ only, ...scope, mods, damageDice: dice, from: def.name, self: str(m.from) });
         if (def.attack && Object.keys(def.attack).length) fx.attackFx.push({ from: str(m?.from), only, name: def.name, fields: dealTypes(substFields(def.attack, values, def), table), self: true });
         if (def.attack?.deals && !fx.dealEffects.includes(def.name)) fx.dealEffects.push(def.name);
         fx.list.push({ name: def.name, args: g, from: str(m?.from), text: def.text ? fill(def.text, values) : '', ...(def.hidden || m?.hidden ? { hidden: true } : {}) });
         continue;
       }
+      own.add(def.name);
+      for (const x of def.aliases) own.add(x);
       if (def.guards) fx.guards = true;
       if (def.wall) fx.wall = true;
       if (def.solid) fx.solid = true;
@@ -622,6 +637,7 @@ export function macroEffects(macros, table, vars = {}) {
       for (const k of def.blocks || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.blocks.includes(x)) fx.blocks.push(x); if (x && def.passDown && !fx.passDown.includes(x)) fx.passDown.push(x); }
       for (const k of def.noReactions || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.noReactions.includes(x)) fx.noReactions.push(x); }
       if (def.noCrit) fx.noCrit = true;
+      if (def.critRange) fx.critRange += Math.max(0, Math.floor(ev(def.critRange, 0)));
       if (def.noAmbush) fx.noAmbush = true;
       if (def.noHeal) fx.noHeal = true;
       if (def.noTempHp) fx.noTempHp = true;
@@ -629,6 +645,7 @@ export function macroEffects(macros, table, vars = {}) {
       if (def.gorge) fx.gorge = true;
       if (def.noResurrect) fx.noResurrect = true;
       if (def.noRegrow) fx.noRegrow = true;
+      for (const k of def.wrecks || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.wrecks.includes(x)) fx.wrecks.push(x); }
       for (const k of def.surviveSever || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.surviveSever.includes(x)) fx.surviveSever.push(x); }
       for (const k of def.finalSever || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.finalSever.includes(x)) fx.finalSever.push(x); }
       if (def.finalTrait) fx.finalTrait = fill(def.finalTrait, values);
@@ -661,6 +678,7 @@ export function macroEffects(macros, table, vars = {}) {
       if (def.woundMultAt === 'all') fx.woundMultAt = 'all';
       if (def.injuryCap) fx.injuryCaps.push(subst(def.injuryCap, values, def));
       if (def.noWounds) fx.noWounds = true;
+      if (def.noSever) fx.noSever = true;
       // fast reload: reloading its weapons costs this many actions less (primary → minor → free)
       if (def.reloadDown) fx.reloadDown += Math.max(0, Math.floor(ev(def.reloadDown, 0)));
       if (def.temporary) { const n = Math.floor(ev(def.temporary, 0)); if (n > 0 && (!fx.temporary || n < fx.temporary)) { fx.temporary = n; fx.temporaryEnd = fill(def.temporaryEnd, values).toLowerCase() === 'die' ? 'die' : 'vanish'; } }
@@ -673,6 +691,9 @@ export function macroEffects(macros, table, vars = {}) {
       fx.list.push({ name: def.name, args: g, from: str(m?.from), text: shown, ...(def.hidden || m?.hidden ? { hidden: true } : {}) });
     }
   }
+  // what its rows need and it hasn't got (none of the effects a row's `needs` names is its own): those rows are locked
+  // (abilityRules.blockedBy refuses an attack or ability with that effect's keyword)
+  for (const n of fx.needs) if (!n.needs.some(k => own.has(k))) fx.locked.push(n);
   return fx;
 }
 
@@ -725,7 +746,7 @@ export function formOf(c) {
   const out = {
     phase: H.phase || '', affects: [...(H.affects || [])], immune: [...(H.immune || [])], immuneExcept: [...(H.immuneExcept || [])], cantDeal: [...(H.cantDeal || [])],
     damageTaken: [...(H.damageTaken || [])], woundMult: { ...(H.woundMult || {}) }, woundMultAt: H.woundMultAt || 'base',
-    body: H.body || '', noWounds: !!H.noWounds, injuryCaps: [...(H.injuryCaps || [])], reach: 0,
+    body: H.body || '', noWounds: !!H.noWounds, noSever: !!H.noSever, injuryCaps: [...(H.injuryCaps || [])], reach: 0,
   };
   for (const x of Array.isArray(c?.conditions) ? c.conditions : []) {
     const f = x.form;

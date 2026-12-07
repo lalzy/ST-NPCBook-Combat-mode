@@ -7,7 +7,7 @@ const { BOB, SPEARMAN, ARCHER, makeCombat } = await import(`${G}/tests/fixtures.
 const { forceDice, clearForcedDice } = await import(`${G}/tests/setup-system.mjs`);
 
 const toasts = [];
-globalThis.toastr = { info: (...a) => toasts.push(['info', ...a]), warning: (...a) => toasts.push(['warn', ...a]), error: (...a) => toasts.push(['err', ...a]) };
+globalThis.toastr = { info: (...a) => toasts.push(['info', ...a]), warning: (...a) => toasts.push(['warn', ...a]), error: (...a) => toasts.push(['err', ...a]), success: (...a) => toasts.push(['ok', ...a]) };
 // NPC Book is required (the fight setup asks it whether a card's sheet changed since it joined the chat: API 15)
 // and its chat copies hold each goblin's reaction table, which the reactions step loads
 const TABLES = {
@@ -49,6 +49,19 @@ await import(`${G}/index.js`);
 await tick();
 ok($('#combat_mode_wand'), 'wand button mounted');
 ok($('#gc_settings'), 'settings panel mounted');
+ok($('#gc_bestiary_flush')?.textContent.includes('Flush current Bestiary'), 'Combat Mode settings: Flush current Bestiary');
+ok([...document.querySelectorAll('.lbw-launch b')].some(b => b.textContent === 'Bestiary library'), 'TTRPG Rules → Libraries: the bestiary library');
+{
+  // flush: asks, then every kept card of the template in use goes
+  const { putCard, getCard } = await import(`${G}/src/bestiary/store.js`);
+  putCard({ id: 'flush_me', name: 'Flush Me', traits: {}, ext: {} });
+  context.callGenericPopup = async () => 1;
+  const jq = globalThis.$; globalThis.$ = () => ({ is: () => false }); // the Bestiary window is closed (SillyTavern's jQuery)
+  click('#gc_bestiary_flush'); await tick();
+  globalThis.$ = jq;
+  ok(!getCard('flush_me'), 'flushed: the kept card is gone');
+  delete context.callGenericPopup;
+}
 
 // ── setup dialog: include the two goblins, start
 const { openSetup } = await import(`${G}/src/ui/setup.js`);

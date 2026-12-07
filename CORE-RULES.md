@@ -18,9 +18,29 @@ Power scaling comes primarily from a mixture of skills and Traits (and the syner
 The combat systems holds 10 damage types: Arcane, Blunt, Cold, Cut, Fire, Holy, Necrotic, Pierce, Poison and Shock.
 There are various effects including immunity to damage types (I won't list all of them here).
 
+# Combat formulas
+| action | formula | note |
+| -- | -- | -- |
+| (physical) attack  | d100 <= skill-level - armor | This is if your attack will hit. Opponent still can do an active defense reaction |
+| (spell) attack | d100 <= 2 x T  | t = tier1: (SL + 10) Tier2: (SL - 50) Tier3: (SL-99) |
+| aimed | -20 for limbs, -40 for head | head takes x2 damage |
+| block/parry/dodge |  d100 <= 0.9 × skill × (1 + bonus / 100) + penalty | It's a scaling formula, each level maters high in the early to mid, and ween of slightly later. 99-skill gives you 89 block chance, +10 grants you 98 block chance and an +20 bonus will give you 107 which gurantee blocks (with no penalties). |
+| (spell) resistance | d100 <= 50 + 10 x (caster-attribute - target-attribute) |  |
 
-## Monsters
-Core set comes with a complete set of monsters (goblins, bandits, trolls, etc) and some nasty boss encounters (Lvl 20 dragons). A lv4 party generally has no chance at many of the higher-tier monsters and is meant for raids (8+ combatants) keep this in mind (Or don't, worst that happens is death).
+## Fatigue penalties	
+They only apply to non-spells.
+| threshold | roll penalty | Example (10 fatigue max) |
+| -- | -- | -- |
+| 0% | none | 0 |
+| 50% | -15 | 5 |
+| 75% | -30 | 8 |
+| 90% | -50 | 9 |
+| > 100% | unconcious | 11+ |
+
 
 ## resurrection / permanent-wounds/conditions
 Wounds and ressurection is a bit hard to come-by. It exist but isn't a gurantee stay-off death (failed resurrection attempt such as spell failure will NOT ALLOW YOU TO RESSURECT EVER!), some effects may cause your body to simply be irrecoverable (shattered to pieces, exploded, etc). Do not go into a battle thinking you have a way to be saved simply because you have a priest with you.
+
+
+## Monsters
+Core set comes with a complete set of monsters (goblins, bandits, trolls, etc) and some nasty boss encounters (Lvl 20 dragons). A lv4 party generally has no chance at many of the higher-tier monsters and is meant for raids (8+ combatants) keep this in mind (Or don't, worst that happens is death).
