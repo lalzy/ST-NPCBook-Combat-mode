@@ -315,7 +315,14 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     if (def.keepWounds) x.keepWounds = true;
     if (def.onExpire) { x.onExpire = { ...def.onExpire, level: Number(skill) || 0 }; if (by) x.putBy = by.id; }
     if (def.instant) x.instant = true;
-    if (def.race) { x.race = def.race; syncRaceForm(st, t); if (!conditions(t).includes(x)) return null; }
+    if (def.race) {
+        if (conditions(t).some(c => c.name === 'Transformation Halted')) {
+            t.conditions = conditions(t).filter(c => c !== x);
+            log(st, `${t.id}'s transformation (${def.name}) is blocked by Transformation Halted!`);
+            return null;
+        }
+        x.race = def.race; syncRaceForm(st, t); if (!conditions(t).includes(x)) return null;
+    }
     // kept up by the one who put it on: one at a time (an older one it keeps up ends)
     if (def.concentration && by) {
         for (const o of st.combatants) for (const y of conditions(o).filter(z => z !== x && z.keptBy === by.id)) { o.conditions = conditions(o).filter(z => z !== y); log(st, `${o.id} is no longer ${y.name} (${by.id} keeps up ${def.name} now)`); }
@@ -482,7 +489,7 @@ export function endConditions(st, t, patterns, { max = 0, keep = null, why = '' 
     const P = (Array.isArray(patterns) ? patterns : [patterns]).map(p => String(p || '').trim().toLowerCase()).filter(Boolean);
     if (!P.length || !t) return [];
     const hit = (name) => P.some(p => (p.endsWith('*') ? name.startsWith(p.slice(0, -1).trim()) : name === p));
-    let gone = conditions(t).filter(x => hit(String(x.name || '').toLowerCase()) && (!keep || !keep(x)));
+    let gone = conditions(t).filter(x => String(x.name || '').toLowerCase() !== 'vampirism' && hit(String(x.name || '').toLowerCase()) && (!keep || !keep(x)));
     if (max > 0) gone = gone.slice(-max);
     if (!gone.length) return [];
     t.conditions = conditions(t).filter(x => !gone.includes(x));

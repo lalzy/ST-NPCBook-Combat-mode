@@ -201,9 +201,9 @@ export const CORE_EFFECTS = [
   // a step a trigger makes (effect step) draws no reactions: no opportunity attack on it (unlimited per turn)
   { name: 'step-back', params: ['yd'], defaults: { yd: '4' }, ui: { fields: { yd: 'number' } }, text: 'after a ranged attack, steps {yd} yards back (free, unlimited per turn; draws no opportunity attack)',
     on: [{ name: 'Step back', at: 'roll', who: 'self', only: ['ranged'], effect: { step: { yards: '{YD}', dir: 'away' } }, text: 'steps back' }] },
-  // the first each round is free, each after it 1 Fatigue; free again from its own turn ({USES_TURN})
-  { name: 'bridge-cover', params: ['weapon'], defaults: { weapon: 'skill-polearms' }, ui: { fields: { weapon: 'text' } }, text: 'an attack with its {weapon} weapon on each enemy that comes into its reach: the first a round free, each after it 1 Fatigue (free again from its own turn)',
-    on: [{ name: 'Bridge-cover', at: 'moved', who: 'enemy', only: ['{weapon}'], reaction: true, pay: { Fatigue: 'min({USES_TURN}, 1)' }, if: 'min({DIST} <= {REACH}, {DIST_BEFORE} > {REACH})', effect: { strike: { only: ['{weapon}'] } }, text: 'strikes as it comes into reach' }] },
+  // Bridge-cover: free, auto-triggering melee strike on any enemy stepping into melee weapon reach
+  { name: 'bridge-cover', params: ['weapon'], defaults: { weapon: 'melee' }, ui: { fields: { weapon: 'text' } }, text: 'You automatically hit any enemy that step within your range (melee weapon required).',
+    on: [{ name: 'Bridge-cover', at: 'moved', who: 'enemy', only: ['{weapon}'], reaction: true, ask: false, if: 'min({DIST} <= {REACH}, {DIST_BEFORE} > {REACH}, {HELD_MELEE} > 0)', effect: { strike: { only: ['{weapon}'] } }, text: 'automatically strikes as it steps into reach' }] },
   // Trigger discipline: once a fight, a shot with a bow or a thrown weapon at an enemy that moves
   { name: 'trigger-discipline', text: 'once a fight, a shot (bow or thrown) at an enemy that moves',
     on: [{ name: 'Trigger discipline', at: 'moved', who: 'enemy', only: ['skill-bows', 'skill-throwing'], reaction: true, perFight: 1, effect: { strike: { only: ['skill-bows', 'skill-throwing'] } }, text: 'shoots as it moves' }] },
@@ -465,6 +465,29 @@ export const CORE_EFFECTS = [
   { name: 'neck-lure', text: 'Germanic shapeshifting water spirit that adopts an alluring appearance matching its target' },
   { name: 'zombie', text: 'risen undead zombie under necromancer control, retaining original stats and abilities',
     immuneConditions: ['Bleeding*', 'Severed limb', 'Poisoned', 'Frightened', 'Asleep', 'Life ended'] },
+  // ── New Tier 10 Archetype effects ──
+  { name: 'commander-order', text: 'twice per battle: grants up to 2 allies an additional primary action on their next turn',
+    perFight: 2, commanderOrder: true, conditions: [C.commandedPrimary] },
+  { name: 'keikaku', text: 'at battle start: dictate starting positions of non-Awesome Beast enemies; against Awesome Beasts, guarantees party Ambush',
+    keikaku: true },
+  { name: 'killing-monsters', text: '3 charges per battle: next aimed limb strike guarantees severing (vs Awesome Beasts: 3× limb damage and half aim penalty)',
+    perFight: 3, condition: "Monster Hunter's Mark", conditions: [C.killingMonsters] },
+  { name: 'mad-science', text: 'combine distinct potions, poisons, or bombs into single-use mixed items (3+ effects risk instability explosion on the user)',
+    madScience: true },
+  { name: 'the-ancients', text: 'scrolls become 2-use and gain +1 extra die to their effect; wands gain 2× usage',
+    only: ['scroll'], mods: { damage_dice: '1' }, scrollUsesMult: 2, wandUsesMult: 2 },
+  // ── Vampire & Constantine effects ──
+  { name: 'vampire-bite', text: 'a vampire bite attack (Constantine is completely immune to it)' },
+  { name: 'vampirism-chance', params: ['pct'], defaults: { pct: '25' }, ui: { fields: { pct: 'number' } }, text: '{pct}% chance its bite inflicts incurable, non-expiring Vampirism (2 damage every turn until death)', conditions: [C.vampirism],
+    on: [{ name: 'Vampirism', at: 'damaged', who: 'other', only: ['vampirism-chance'], if: '{INJURY} > 0', effect: { chance: '{PCT}', condition: 'Vampirism', conditionOn: 'other' }, text: 'vampiric venom courses through the wound' }] },
+  { name: 'bat-form', text: 'transforms into a fast-moving vampire bat for 5 turns (ignores battlefield ground hazards and obstacles)', condition: 'Bat form', conditions: [C.batForm], ends: ['Monstrous Vampire'] },
+  { name: 'monstrous-vampire-form', text: 'shifts from human guise into monstrous Vampire Form 2 (Lv12–14 monster stats, sharp claws, deadlier bite)', condition: 'Monstrous Vampire', conditions: [C.monstrousVampireForm], ends: ['Bat form'] },
+  { name: 'constantine', text: 'completely immune to Vampire Bite (takes 0 damage and cannot contract Vampirism)',
+    damageTaken: [{ match: 'vampire-bite', mult: '0' }], immuneConditions: ['Vampirism'] },
+  { name: 'deny-transformation', text: 'reaction (no limits, no Fatigue): triggers when an enemy attempts to transform, cancelling it and halting further transformations for the battle',
+    conditions: [C.transformationHalted],
+    on: [{ name: 'Deny-transformation', at: 'cast', who: 'enemy', only: ['bat-form', 'monstrous-vampire-form', 'crow-form', 'bear-form', 'shade-form', 'living-lightning', 'clone-target'], reaction: true, effect: { cancel: true, condition: 'Transformation Halted', conditionOn: 'other' }, text: 'denies the transformation' }] },
+  { name: 'sunlight-weakness', text: 'dies instantly in direct sunlight (dormant — only active when NPC Book - Travel is installed)' },
 ];
 // effects that help whoever they land on: an ability that picks one first aims at an ally (ui.aim)
 const ALLY_AIMED = ['heal', 'rest', 'revive', 'cure', 'regeneration', 'resist', 'immune', 'no-condition', 'shield', 'haste', 'armor-buff', 'invisible', 'first-aid', 'temporary'];

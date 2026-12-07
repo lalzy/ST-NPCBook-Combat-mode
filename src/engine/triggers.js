@@ -507,8 +507,9 @@ function applyEffect(st, x, other, E, ctx, vars) {
     // beyond return. A revive that can't happen clears nothing either
     const noRise = x.status === 'dead' && (x.noReturn || (E.revive && cantRise(st, x)));
     if (E.clearConditions && !(E.revive && noRise)) {
-        const gone = conditions(x).filter(y => !(y.race && y.irreversible));
-        if (gone.length) { x.conditions = conditions(x).filter(y => y.race && y.irreversible); log(st, `${x.id} is no longer ${[...new Set(gone.map(y => y.name))].join(', ')}`); }
+        const keepPerm = (y) => (y.race && y.irreversible) || String(y.name || '').toLowerCase() === 'vampirism';
+        const gone = conditions(x).filter(y => !keepPerm(y));
+        if (gone.length) { x.conditions = conditions(x).filter(keepPerm); log(st, `${x.id} is no longer ${[...new Set(gone.map(y => y.name))].join(', ')}`); }
     }
     // setHp (formula): its Health becomes that, up or down (a doll that sheds its shell is the smaller one inside)
     if (E.setHp !== undefined && E.setHp !== '' && ['ok', 'down'].includes(x.status)) {

@@ -19,7 +19,20 @@ import { bindFight } from './vars.js';
  */
 export function createCombat({ title, scene, combatants, rules, first, ambush = '', countdowns = [], pack = null, situations = null, reactions = [], terrain = '' }) {
     const [ambSide, ambMode] = String(ambush || '').split('-');
-    const amb = ambSide === 'player' || ambSide === 'enemy' ? ambSide : '';
+    let amb = ambSide === 'player' || ambSide === 'enemy' ? ambSide : '';
+    const hasKeikaku = combatants.some(c => c.side === 'player' && c.homebrew?.keikaku);
+    const hasAwesomeEnemy = combatants.some(c => c.side === 'enemy' && (c.homebrew?.list || []).some(e => e.name === 'awesome-beast'));
+    let keikakuState = null;
+    const keikakuLogs = [];
+    if (hasKeikaku) {
+        if (hasAwesomeEnemy) {
+            amb = 'player';
+            keikakuLogs.push('Keikaku (Tactician): Awesome Beast detected — party is guaranteed Ambush!');
+        } else {
+            keikakuState = { active: true, dictated: false };
+            keikakuLogs.push('Keikaku (Tactician): you may dictate where non-Awesome Beast enemies start the battle!');
+        }
+    }
     const st = {
         v: 1,
         title: title || 'Combat',
@@ -35,7 +48,7 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         zones: [],                  // [{ name, by, center, radius, left, damage, conditions }] (area.js): lasting hazards on the ground
         endedBy: '',                // why the fight ended early (a countdown, a trigger), for the LLM to narrate
         transcript: [],             // [{ who: 'narrator'|'engine'|'plan'|'note', text }]
-        turnLog: ['Combat begins.'],
+        turnLog: ['Combat begins.', ...keikakuLogs],
         lastResults: [],            // engine lines from the previous turn, sent to the LLM
         queue: [],
         pending: null,              // { type: 'defend', attacker, target, weapon }
@@ -48,6 +61,7 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
         situations: Array.isArray(situations) ? situations : (rules?.situations || []).filter(x => x.on).map(x => x.name),
         // rules.terrains: the ground it is fought on (inside / outside…), picked in the setup or by the story LLM
         terrain: terrainOf(rules, terrain),
+        ...(keikakuState ? { keikaku: keikakuState } : {}),
     };
     bindFight(st);
     // the active space puts everyone where it wants them (a grid: on squares); the line keeps the setup's yards
@@ -66,6 +80,20 @@ export function createCombat({ title, scene, combatants, rules, first, ambush = 
     // countdowns: the rules' own, then the fight's (the LLM's [countdown …] line at setup, or yours)
     for (const x of [...(rules?.countdowns || []), ...(Array.isArray(countdowns) ? countdowns : [])]) startCountdown(st, x);
     return st;
+}
+
+/** Keikaku (Tactician): dictate the starting position of a non-Awesome Beast enemy at battle start (round 1). */
+export function keikakuPlace(st, targetId, pos) {
+    if (!st?.keikaku?.active || st.round > 1) return false;
+    const t = st.combatants.find(c => c.id === targetId && c.side === 'enemy');
+    if (!t) return false;
+    if ((t.homebrew?.list || []).some(e => e.name === 'awesome-beast')) return false;
+    const n = Number(pos);
+    if (!Number.isFinite(n)) return false;
+    t.pos = n;
+    st.keikaku.dictated = true;
+    log(st, `Keikaku: ${t.id} is positioned at ${n} yd`);
+    return true;
 }
 
 /** The terrain a fight is on: `name` when the rules' terrains list it (matched case-insensitively), else their default ('' without terrains). */

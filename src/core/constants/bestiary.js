@@ -134,6 +134,18 @@ const CORE_CREATURES = [
   creature('neck', 'Neck', 'Neck', 5, 'Germanic shapeshifting water spirit appearing as a young boy or beautiful girl matching its prey\'s attraction to lure them to a watery death.',
     { attrs: { Acuity: 6, Guile: 7 }, skills: { Persuasion: 55, Deception: 50, Instrument: 50, Stealth: 35 }, items: ['Flute'], held: { primary: 'Flute' } }),
 
+  // ── vampires (2-form undead predators: Form 1 human-like with spells, Form 2 monstrous melee; can revert back) ──
+  creature('vampire_spawn', 'Vampire Spawn', 'Vampire', 6, 'A newly turned vampire in human guise (Form 1). Immune to all magic except Fire, Holy, and Silver; drains life with its bite, turns into a bat, or shifts into its monstrous Form 2 (can revert back).',
+    { attrs: { Vigor: 7, Acuity: 6, Guile: 7 }, skills: { 'One-Handed Swords': 55, Brawling: 55, Stealth: 50, Perception: 40 }, traits: ['Sneakily'], items: ['Shortsword', 'Leather jerkin'], held: { primary: 'Shortsword' } }),
+  creature('vampire_noble', 'Vampire Noble', 'Vampire', 8, 'An aristocratic blood-drinker and dark spellcaster in human guise (Form 1). Shifting into monstrous Form 2 sacrifices its spells for brutal melee (can revert back). Immune to all magic except Fire, Holy, and Silver.',
+    { attrs: { Vigor: 7, Acuity: 9, Guile: 10 }, skills: { 'One-Handed Swords': 65, Brawling: 60, 'Necrotic Magic': 70, 'Arcane Magic': 60, Persuasion: 65, Stealth: 60, Perception: 50 },
+      traits: ['Magic Capacity', 'Duelist'], abilities: ['Dread', 'Hex', 'Life Drain', 'Invisibility', 'Arcane Missile'], items: ['Rapier', 'Leather jerkin'], held: { primary: 'Rapier' } }),
+  creature('vampire_lord_lesser', 'Vampire Lord (Lesser)', 'Vampire', 10, 'Boss. A veteran vampire lord in human guise (Form 1) commanding dark magic and lethal bladework; shifting into monstrous Form 2 sacrifices its spells for terrifying melee power (can revert back). Immune to all magic except Fire, Holy, and Silver.',
+    { attrs: { Vigor: 9, Acuity: 10, Guile: 11 }, sec: { Health: 45 }, skills: { 'One-Handed Swords': 80, Brawling: 75, 'Necrotic Magic': 85, 'Arcane Magic': 75, Persuasion: 75, Stealth: 70, Perception: 65 },
+      traits: ['Magic Capacity', 'Duelist', 'Combat Reflexes'], abilities: ['Dread', 'Hex', 'Life Drain', 'Invisibility', 'Blink', 'Arcane Missile'], items: ['Rapier', 'Brigandine'], held: { primary: 'Rapier' } }, boss),
+  creature('vampire_lord', 'Vampire Lord', 'Vampire (Monstrous)', 14, 'Boss. An apex monstrous Form 2 vampire (Lv14 raid threat): razor claws, deadlier life-draining bite, bat flight, and immunity to all magic except Fire, Holy, and Silver. Without a Vampire Slayer, a true raid encounter.',
+    { attrs: { Vigor: 14, Acuity: 10, Guile: 12 }, sec: { Health: 95 }, skills: { Brawling: 95, Stealth: 80, Intimidation: 85, Perception: 75 }, traits: ['Combat Reflexes', 'Relentless', 'Hardy'] }, boss),
+
   // ── arachne: high-level, strong, deep reserves of magic ──
   creature('arachne_weaver', 'Arachne Weaver', 'Arachne', 10, 'A spider-bodied sorceress who weaves webs and spells alike; her reserves of magic run deep.',
     { attrs: { Vigor: 8, Acuity: 10 }, skills: { 'Arcane Magic': 99, 'Primal Magic': 60, Athletics: 45, Stealth: 45, Brawling: 35 }, traits: ['Signature School (Arcane)', 'Tireless', 'Double-spells'], abilities: ['Arcane Missile', 'Arcane Shield', 'Sleep Mist', 'Arcane Wave'] }),

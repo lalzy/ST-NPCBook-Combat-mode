@@ -108,13 +108,20 @@ export const C = {
   wrecked: { name: 'Armor wrecked', turns: 0, mods: { defense: '-10', dr: '-2' }, text: 'armor torn open: -10 Defense for the rest of the fight' },
   craving: { name: 'Craving blood', turns: 0, fixed: true, until: 'dead', text: 'must bite the bleeding one (itself too) until it stops bleeding or dies' },
   discarded: { name: 'Discarded power', turns: 1, mods: { actions_primary: '2', cast_time: '-9' }, uses: 2, countOnly: ['spell'], text: 'power from a limb given up: two spells cast at once this turn' },
-  silverOiled: { name: 'Silvered weapon', turns: 3, weapon: { only: ['physical'], deals: [{ dice: '1d4', type: 'arcane' }] },
-    text: 'silver oil on the weapon in hand: its hits do +1d4 arcane (it harms the Immaterial), 3 turns' },
+  silverOiled: { name: 'Silvered weapon', turns: 3, weapon: { only: ['physical'], deals: [{ dice: '1d4', type: 'silver' }] },
+    text: 'silver oil on the weapon in hand: its hits do +1d4 silver (harms Vampires and the Immaterial), 3 turns' },
+  commandedPrimary: { name: "Commander's Order", turns: 1, mods: { actions_primary: '1' }, text: 'an additional primary action on its next turn' },
+  killingMonsters: { name: "Monster Hunter's Mark", turns: 2, text: 'next aimed limb strike guarantees severing (vs Awesome Beast: 3x limb damage and half aim penalty)' },
+  // ── Vampire & Constantine conditions ──
+  vampirism: { name: 'Vampirism', turns: 0, perTurn: { hp: '-2' }, text: 'incurable, non-expiring vampiric poison: 2 damage every turn until death (cannot be cured or dispelled)' },
+  batForm: { name: 'Bat form', turns: 5, race: 'Bat', text: 'a vampire bat (the Bat race) for 5 turns: fast flight, ignores battlefield obstacles and ground hazards' },
+  monstrousVampireForm: { name: 'Monstrous Vampire', turns: 0, race: 'Vampire (Monstrous)', text: 'monstrous vampire form (Form 2, Lv12-14 stats, sharp claws and deadlier life-draining bite)' },
+  transformationHalted: { name: 'Transformation Halted', turns: 0, text: 'cannot transform for the entire battle (blocks all race and shape transformations)' },
 };
-export const MAGIC = ['Storm shield', 'Lightning whip', 'Protected', 'Ignited weapon', 'Heated metal', 'Wraith form', 'Prayer', 'Granted success', 'Charmed animal', 'Crow form', 'Bear form', 'Shade form', 'Guard Broken', 'Hasted', 'Slowed', 'Blessed', 'Cursed', 'Shielded', 'Armored', 'Invisible', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Silenced', 'In darkness', 'Inspired'];
+export const MAGIC = ['Storm shield', 'Lightning whip', 'Protected', 'Ignited weapon', 'Heated metal', 'Wraith form', 'Prayer', 'Granted success', 'Charmed animal', 'Crow form', 'Bear form', 'Shade form', 'Bat form', 'Monstrous Vampire', 'Guard Broken', 'Hasted', 'Slowed', 'Blessed', 'Cursed', 'Shielded', 'Armored', 'Invisible', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Silenced', 'In darkness', 'Inspired'];
 export const HARMFUL = ['Rotting flesh', 'Frozen', 'Impaled', 'Heated metal', 'Armor wrecked', 'Shield hooked', 'Distracted', 'Guard Broken', 'Bleeding*', 'Burning', 'Chilled', 'Poisoned', 'Rotting', 'Smitten', 'Slowed', 'Cursed', 'Frightened', 'Charmed', 'Taunted', 'Asleep', 'Paralyzed', 'Confused', 'Blinded', 'Dazzled', 'Stunned', 'Silenced', 'Rooted', 'Grappled', 'Fumbled', 'Woken', 'In darkness'];
 
-/** The Core rules' damage types (each a damage-type effect: damage-cut, damage-cold…). */
-export const DAMAGE_TYPES = ['cut', 'pierce', 'blunt', 'fire', 'cold', 'shock', 'poison', 'arcane', 'necrotic', 'holy'];
+/** The Core rules' damage types (each a damage-type effect: damage-cut, damage-cold, damage-silver…). */
+export const DAMAGE_TYPES = ['cut', 'pierce', 'blunt', 'fire', 'cold', 'shock', 'poison', 'arcane', 'necrotic', 'holy', 'silver'];
 /** The physical ones: their hits have the keyword "physical" (what an immaterial foe ignores). */
 export const PHYSICAL = ['cut', 'pierce', 'blunt'];

@@ -289,7 +289,12 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
     const at = (f) => (f ? num(f, vars, Infinity) : Infinity);
     // severOnCrit: a critical hit aimed at this location severs it, whatever the injury
     // crippledCutSever: targeting an already-crippled (0 limb health) body part with cut damage severs it!
-    const critSever = loc.severOnCrit && crit === 'success' && w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase() && typeOk(w, loc.severTypes);
+    // hunterSever (Killing Monsters...): aimed limb strike against non-Awesome Beast guarantees severing!
+    const isAwesome = (t?.homebrew?.list || []).some(e => e.name === 'awesome-beast');
+    const hasHunterMark = !!a && (a.conditions || []).some(c => c.name === "Monster Hunter's Mark");
+    const aimedHere = !!w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase();
+    const hunterSever = hasHunterMark && aimedHere && !isAwesome && (loc.sever || loc.severOnCrit);
+    const critSever = loc.severOnCrit && crit === 'success' && aimedHere && typeOk(w, loc.severTypes);
     const crippledCutSever = s.state === 'crippled' && (loc.sever || loc.severOnCrit) && typeOk(w, ['cut']);
     const severAmount = (loc.severTrack || loc.track) === 'total' ? s.injury : raw;
     const sf = severFactor(a, w);
@@ -298,13 +303,14 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
     // noSever (an awesome beast): what would sever it cripples it instead — except lifeLocations (a Hydra's heads MUST be severable)
     const lifeLoc = String(formOf(t).lifeLocations || t.homebrew?.lifeLocations || '').trim().toLowerCase();
     const isLifeLoc = !!lifeLoc && (loc.name.toLowerCase() === lifeLoc || (loc.groups || []).includes(lifeLoc));
-    const unsevered = (critSever || crippledCutSever || plainSever || easier) && formOf(t).noSever && !isLifeLoc;
+    const unsevered = (hunterSever || critSever || crippledCutSever || plainSever || easier) && formOf(t).noSever && !isLifeLoc;
+    if (hasHunterMark && aimedHere) a.conditions = (a.conditions || []).filter(c => c.name !== "Monster Hunter's Mark");
     if (unsevered) log(st, `${t.id}'s ${loc.name} can't be severed`);
-    else if (critSever || crippledCutSever || plainSever || easier) {
+    else if (hunterSever || critSever || crippledCutSever || plainSever || easier) {
         const was = s.state;
         s.state = 'severed';
         s.round = Number(st.round) || 0; // when (a fresh limb can go back on soon after: attack field reattach)
-        log(st, `${t.id}'s ${loc.name} is severed${crippledCutSever ? ' (cut damage to crippled part)' : easier ? ` (${sf.from.join(', ')}: at ×${sf.mult} the usual injury)` : ''}`);
+        log(st, `${t.id}'s ${loc.name} is severed${hunterSever ? ' (Killing Monsters: guaranteed sever)' : crippledCutSever ? ' (cut damage to crippled part)' : easier ? ` (${sf.from.join(', ')}: at ×${sf.mult} the usual injury)` : ''}`);
         if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
         // Multi-head decapitation rule: severing A head is NOT K/O if other heads remain; severing ALL heads IS K/O!
         const isHead = isHeadLoc(loc);

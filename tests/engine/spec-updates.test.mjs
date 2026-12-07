@@ -508,4 +508,259 @@ test('Hydra heads sever even with Awesome Beast, regrow in 2 turns, cauterize wi
     assert.notEqual(h.wounds['head 3'].state, 'severed');
 });
 
+test('Bridge-cover is free, auto-triggering (ask: false), and works with any melee weapon', () => {
+    const bc = CORE_EFFECTS.find(e => e.name === 'bridge-cover');
+    assert.ok(bc, 'bridge-cover effect must exist');
+    assert.equal(bc.defaults.weapon, 'melee');
+    assert.equal(bc.on[0].ask, false, 'Bridge-cover must auto-trigger without asking');
+    assert.ok(!bc.on[0].pay, 'Bridge-cover must be free (no Fatigue cost)');
+    assert.ok(bc.on[0].if.includes('{HELD_MELEE} > 0'), 'Bridge-cover requires a melee weapon');
+});
+
+test('Commander (The Commander): Commander\'s Order grants 2 allies +1 primary action, twice per battle', () => {
+    let cmd = plain('Commander', [], { fp: 10, maxFp: 10 });
+    cmd = ability(cmd, "Commander's Order", [['commander-order']], { kind: 'innate', aim: 'ally', hits: 'auto', range: 20 });
+    const ally1 = plain('Ally1', []);
+    const ally2 = plain('Ally2', []);
+    const foe = plain('Foe', []);
+    const st = setup([[cmd, 'player', 0], [ally1, 'player', 2], [ally2, 'player', 4], [foe, 'enemy', 10]]);
+    const fpBefore = by(st, 'commander').fp;
+    act(st, { actor: 'commander', action: 'ability', weapon: "Commander's Order", target: 'ally1' });
+    assert.ok(by(st, 'ally1').conditions.some(c => c.name === "Commander's Order"), 'Ally1 gets +1 primary action');
+    assert.ok(by(st, 'ally2').conditions.some(c => c.name === "Commander's Order"), 'Ally2 gets +1 primary action');
+    assert.equal(Object.values(by(st, 'commander').usesFight || {})[0], 1, 'Counts 1 of 2 per-battle uses');
+    assert.equal(by(st, 'commander').fp, fpBefore, 'Costs 0 Fatigue');
+});
+
+test('Keikaku (Tactician): dictates enemy start positions vs normal foes, guarantees party Ambush vs Awesome Beasts', async () => {
+    const { keikakuPlace } = await import('../../src/engine/state.js');
+    // Case A: non-Awesome Beast enemy -> may dictate position
+    const tac1 = plain('Tactician', [], { macros: [{ name: 'keikaku' }] });
+    const bandit = plain('Bandit', []);
+    const st1 = setup([[tac1, 'player', 0], [bandit, 'enemy', 10]]);
+    assert.equal(st1.keikaku?.active, true, 'Keikaku active against non-Awesome Beast enemies');
+    assert.equal(keikakuPlace(st1, 'bandit', 3), true, 'Tactician can dictate enemy starting position');
+    assert.equal(by(st1, 'bandit').pos, 3, 'Bandit repositioned to 3 yd');
+
+    // Case B: Awesome Beast enemy -> guarantees party Ambush!
+    const tac2 = plain('Tactician', [], { macros: [{ name: 'keikaku' }] });
+    const dragon = plain('Dragon', [], { macros: [{ name: 'awesome-beast' }] });
+    const st2 = setup([[tac2, 'player', 0], [dragon, 'enemy', 10]]);
+    assert.ok(st2.turnLog.some(l => l.includes('Keikaku') && l.includes('guaranteed Ambush')), 'Keikaku guarantees Ambush against Awesome Beast');
+    assert.equal(st2.next, 'player', 'Player side acts first in guaranteed Ambush');
+});
+
+test('Killing Monsters... (Monster Hunter): guarantees sever vs non-Awesome Beast; 3x limb damage + half aim penalty vs Awesome Beast', async () => {
+    const { resetUse } = await import('../../src/engine/economy.js');
+    let hunter = plain('Hunter', [{ name: 'Sword', kind: 'melee', target: 90, damage: { n: 1, sides: 4, add: 1, type: 'cut' }, reach: 1 }]);
+    hunter = ability(hunter, 'Killing Monsters', [['killing-monsters']], { kind: 'innate', aim: 'self', hits: 'auto' });
+    const bandit = plain('Bandit', [], { hp: 40, maxHp: 40, attrs: { Vigor: 8, Acuity: 5, Guile: 5, LimbHealth: 15 } });
+    const dragon = plain('Dragon', [], { hp: 100, maxHp: 100, attrs: { Vigor: 14, Acuity: 8, Guile: 8, LimbHealth: 30 }, macros: [{ name: 'awesome-beast' }] });
+    const st = setup([[hunter, 'player', 0], [bandit, 'enemy', 1], [dragon, 'enemy', 1]]);
+
+    // 1. Activate Killing Monsters (charge 1/3) and hit Bandit's primary arm for small damage -> GUARANTEED SEVER!
+    act(st, { actor: 'hunter', action: 'ability', weapon: 'Killing Monsters', target: 'hunter' });
+    assert.ok(by(st, 'hunter').conditions.some(c => c.name === "Monster Hunter's Mark"));
+    resetUse(st.rules, by(st, 'hunter'));
+    act(st, { actor: 'hunter', action: 'attack', weapon: 'Sword', target: 'bandit', location: 'primary arm' }, 10, 99);
+    assert.equal(by(st, 'bandit').wounds?.['primary arm']?.state, 'severed', 'Killing Monsters guarantees severing on non-Awesome Beast');
+    assert.ok(!by(st, 'hunter').conditions.some(c => c.name === "Monster Hunter's Mark"), 'Mark consumed after aimed limb strike');
+
+    // 2. Activate Killing Monsters (charge 2/3) and hit Awesome Beast's primary arm -> 3x limb damage + half aim penalty!
+    resetUse(st.rules, by(st, 'hunter'));
+    act(st, { actor: 'hunter', action: 'ability', weapon: 'Killing Monsters', target: 'hunter' });
+    resetUse(st.rules, by(st, 'hunter'));
+    const hpBefore = by(st, 'dragon').hp;
+    act(st, { actor: 'hunter', action: 'attack', weapon: 'Sword', target: 'dragon', location: 'primary arm' }, 10, 99);
+    assert.ok(st.turnLog.some(l => l.includes('Killing Monsters') && l.includes('×3 limb damage')), 'Logs 3x limb damage vs Awesome Beast');
+    assert.ok(hpBefore - by(st, 'dragon').hp >= 6, 'Deals 3x limb damage to Awesome Beast');
+});
+
+test('Mad science! (Alchemist): combines distinct consumables, blocks duplicates, and enforces 3/4/5/6+ instability explosion curve', async () => {
+    const { instabilityChance, combineConsumables } = await import('../../src/engine/alchemy.js');
+    assert.equal(instabilityChance(2), 0);
+    assert.equal(instabilityChance(3), 33);
+    assert.equal(instabilityChance(4), 66);
+    assert.equal(instabilityChance(5), 90);
+    assert.equal(instabilityChance(6), 100);
+    assert.equal(instabilityChance(8), 100);
+
+    let alch = plain('Alchemist', [], { hp: 40, maxHp: 40, macros: [{ name: 'mad-science' }] });
+    const makeBomb = (c, name, dmgType) => ability(c, name, [['damage', '1d4', `damage-${dmgType}`]], { kind: 'ability', aim: 'enemy', hits: 'auto', range: 10, keywords: ['consumable'], item: name });
+    for (const [n, dt] of [['Shock Bomb', 'shock'], ['Cold Bomb', 'cold'], ['Fire Bomb', 'fire'], ['Acid Bomb', 'poison'], ['Holy Bomb', 'holy'], ['Arcane Bomb', 'arcane']]) {
+        alch = makeBomb(alch, n, dt);
+    }
+    const foe = plain('Foe', [], { hp: 40, maxHp: 40 });
+    const st = setup([[alch, 'player', 0], [foe, 'enemy', 5]]);
+    const a = by(st, 'alchemist');
+
+    // Duplicate rejected
+    const dup = combineConsumables(st, a, ['Shock Bomb', 'Shock Bomb']);
+    assert.equal(dup.ok, false, 'Cannot combine the same item twice');
+
+    // 2 distinct items -> 0% instability (stable)
+    const mix2 = combineConsumables(st, a, ['Shock Bomb', 'Cold Bomb']);
+    assert.equal(mix2.ok, true);
+    assert.equal(mix2.instabilityPct, 0);
+
+    // 6 distinct items -> 100% instability -> explodes on the Alchemist when used!
+    const mix6 = combineConsumables(st, a, ['Shock Bomb', 'Cold Bomb', 'Fire Bomb', 'Acid Bomb', 'Holy Bomb', 'Arcane Bomb']);
+    assert.equal(mix6.ok, true);
+    assert.equal(mix6.instabilityPct, 100);
+    const alchHpBefore = a.hp;
+    act(st, { actor: 'alchemist', action: 'item', weapon: mix6.item.name, target: 'foe' });
+    assert.ok(st.turnLog.some(l => l.includes('INSTABILITY EXPLOSION')), '6+ combined effects guarantee instability explosion on user');
+    assert.ok(a.hp < alchHpBefore, 'Instability explosion damages the thrower');
+});
+
+test('The ancients! (Studious): scrolls become 2-use +1 die and wands gain 2x uses', () => {
+    const eff = CORE_EFFECTS.find(e => e.name === 'the-ancients');
+    assert.ok(eff, 'the-ancients effect must exist');
+    assert.equal(eff.scrollUsesMult, 2);
+    assert.equal(eff.wandUsesMult, 2);
+    assert.equal(eff.mods.damage_dice, '1');
+
+    const ch = {
+        name: 'Scholar',
+        attrs: { Vigor: 5, Acuity: 10, Guile: 6 },
+        hp: 20, maxHp: 20, fp: 15, maxFp: 15,
+        macros: [
+            { name: 'the-ancients', row: 'trait' },
+            { name: 'scroll', from: 'Fireball (scroll)' },
+            { name: 'wand', from: 'Firebolt (wand)' },
+        ],
+        combat: [
+            { name: 'Fireball (scroll)', ability: true, kind: 'ability', aim: 'enemy', range: 25, hits: 'auto', damage: '2d6', dmgType: 'fire', resource: 'Uses (Scroll of Fireball)', cost: 1, item: 'Scroll of Fireball', charges: { pool: 'Uses', left: 1, max: 1 } },
+            { name: 'Firebolt (wand)', ability: true, kind: 'ability', aim: 'enemy', range: 20, hits: 'direct', damage: '1d6', dmgType: 'fire', resource: 'Uses (Wand of Firebolts)', cost: 1, item: 'Wand of Firebolts', charges: { pool: 'Uses', left: 5, max: 5 } },
+        ],
+    };
+    const st = setup([[ch, 'player', 0], [plain('Foe', []), 'enemy', 10]]);
+    const s = by(st, 'scholar');
+    const scrollPool = s.pools.find(p => p.name === 'Uses (Scroll of Fireball)');
+    const wandPool = s.pools.find(p => p.name === 'Uses (Wand of Firebolts)');
+    assert.equal(scrollPool?.max, 2, 'Scroll becomes 2-use with The ancients!');
+    assert.equal(scrollPool?.cur, 2);
+    assert.equal(wandPool?.max, 10, 'Wand gains 2x uses (5 -> 10) with The ancients!');
+    assert.equal(wandPool?.cur, 10);
+});
+
+test('Vampires & Silver damage type: Bestiary defaults, magic immunity except Fire/Holy/Silver, incurable Vampirism', async () => {
+    const { DAMAGE_TYPES, HARMFUL, C } = await import('../../src/core/constants/conditions.js');
+    const { CORE_BESTIARY } = await import('../../src/core/constants/bestiary.js');
+    assert.ok(DAMAGE_TYPES.includes('silver'), 'silver must be a valid damage type');
+    assert.ok(!HARMFUL.includes('Vampirism'), 'Vampirism must NOT be curable by Cleanse/HARMFUL');
+    assert.equal(C.vampirism.turns, 0, 'Vampirism must NOT expire (turns: 0)');
+    assert.ok(!C.vampirism.onExpire, 'Vampirism has no expiry');
+
+    const spawn = CORE_BESTIARY.find(c => c.id === 'vampire_spawn');
+    const noble = CORE_BESTIARY.find(c => c.id === 'vampire_noble');
+    const lesserLord = CORE_BESTIARY.find(c => c.id === 'vampire_lord_lesser');
+    const lord = CORE_BESTIARY.find(c => c.id === 'vampire_lord');
+    assert.equal(spawn?.race, 'Vampire');
+    assert.equal(spawn?.level, 6);
+    assert.equal(noble?.race, 'Vampire');
+    assert.equal(noble?.level, 8);
+    assert.ok(noble?.build?.abilities?.includes('Dread') && noble?.build?.abilities?.includes('Life Drain'), 'Vampire Noble has Form 1 spells');
+    assert.equal(lesserLord?.race, 'Vampire');
+    assert.equal(lesserLord?.level, 10);
+    assert.ok(lesserLord?.build?.abilities?.includes('Dread'), 'Vampire Lord (Lesser) has Form 1 spells');
+    assert.equal(lord?.race, 'Vampire (Monstrous)');
+    assert.equal(lord?.level, 14);
+
+    // Dormant sunlight-weakness: does NOTHING without NPCBookTravel, kills when NPCBookTravel.isSunlight() is true
+    const { tickSunlightWeakness } = await import('../../src/engine/turns.js');
+    const sunVamp = plain('SunVamp', [], { hp: 40, maxHp: 40, macros: [{ name: 'sunlight-weakness' }] });
+    const sunSt = setup([[plain('Hero', []), 'player', 0], [sunVamp, 'enemy', 5]]);
+    tickSunlightWeakness(sunSt, by(sunSt, 'sunvamp'));
+    assert.equal(by(sunSt, 'sunvamp').status, 'ok', 'sunlight-weakness is dormant without NPC Book - Travel');
+    globalThis.window = { ...(globalThis.window || {}), NPCBookTravel: { isSunlight: () => true } };
+    try {
+        tickSunlightWeakness(sunSt, by(sunSt, 'sunvamp'));
+        assert.equal(by(sunSt, 'sunvamp').status, 'dead', 'sunlight-weakness kills vampire when NPC Book - Travel reports sunlight');
+    } finally {
+        delete globalThis.window.NPCBookTravel;
+    }
+
+    // Vampire magic immunity: 0 from cold/shock/poison/arcane/necrotic, full damage from fire/holy/silver
+    const vamp = plain('Vampire', [], {
+        hp: 50, maxHp: 50,
+        macros: [
+            { name: 'immune', args: ['cold'] },
+            { name: 'immune', args: ['shock'] },
+            { name: 'immune', args: ['poison'] },
+            { name: 'immune', args: ['arcane'] },
+            { name: 'immune', args: ['necrotic'] },
+        ],
+    });
+    let mage = plain('Mage', [], { fp: 30, maxFp: 30 });
+    mage = ability(mage, 'Ice Bolt', [['damage', ['2d6', 'cold']]], { kind: 'spell', hits: 'auto', range: 20, skillName: 'Cold Magic' });
+    mage = ability(mage, 'Silver Bolt', [['damage', ['2d6', 'silver']]], { kind: 'spell', hits: 'auto', range: 20, skillName: 'Holy Magic' });
+    mage = ability(mage, 'Fire Bolt', [['damage', ['2d6', 'fire']]], { kind: 'spell', hits: 'auto', range: 20, skillName: 'Fire Magic' });
+
+    const st = setup([[mage, 'player', 0], [vamp, 'enemy', 5]]);
+    const { resetUse } = await import('../../src/engine/economy.js');
+    act(st, { actor: 'mage', action: 'cast', weapon: 'Ice Bolt', target: 'vampire' });
+    assert.equal(by(st, 'vampire').hp, 50, 'Vampire takes 0 damage from Cold magic');
+
+    resetUse(st.rules, by(st, 'mage'));
+    act(st, { actor: 'mage', action: 'cast', weapon: 'Silver Bolt', target: 'vampire' });
+    const afterSilver = by(st, 'vampire').hp;
+    assert.ok(afterSilver < 50, 'Vampire takes damage from Silver');
+
+    resetUse(st.rules, by(st, 'mage'));
+    act(st, { actor: 'mage', action: 'cast', weapon: 'Fire Bolt', target: 'vampire' });
+    assert.ok(by(st, 'vampire').hp < afterSilver, 'Vampire takes damage from Fire');
+
+    // Vampirism never expires and cannot be removed by endConditions / Cleanse / Dispel
+    const { endConditions } = await import('../../src/engine/effects.js');
+    const victim = by(st, 'mage');
+    putCondition(st, by(st, 'vampire'), victim, 'Vampirism');
+    assert.ok(victim.conditions.some(c => c.name === 'Vampirism'));
+    endConditions(st, victim, ['Vampirism', '*']);
+    assert.ok(victim.conditions.some(c => c.name === 'Vampirism'), 'Vampirism cannot be cured or dispelled');
+    for (let i = 0; i < 5; i++) tickConditions(st, victim);
+    assert.ok(victim.conditions.some(c => c.name === 'Vampirism'), 'Vampirism never expires across turns');
+});
+
+test('Constantine (Vampire Slayer): immune to Vampire Bite, and Deny-transformation reacts (unlimited, free) to cancel enemy transformations (vampires & mages)', async () => {
+    const { applyDamage } = await import('../../src/engine/resolve.js');
+    const { resetUse } = await import('../../src/engine/economy.js');
+
+    const eff = CORE_EFFECTS.find(e => e.name === 'deny-transformation');
+    assert.ok(eff, 'deny-transformation effect must exist');
+    assert.equal(eff.on[0].reaction, true, 'Deny-transformation must be a reaction');
+    assert.ok(!eff.on[0].perFight && !eff.on[0].perTurn && !eff.on[0].pay, 'Deny-transformation has no limits and 0 Fatigue');
+
+    let slayer = plain('Constantine', [], { hp: 50, maxHp: 50, macros: [{ name: 'constantine' }] });
+    slayer = ability(slayer, 'Deny-transformation', [['deny-transformation']], { kind: 'innate', aim: 'enemy', hits: 'auto' });
+
+    let vamp = plain('Vampire', [], { hp: 50, maxHp: 50 });
+    vamp = ability(vamp, 'Vampire Bite', [['damage', ['2d6', 'pierce']], ['vampire-bite'], ['drain']], { kind: 'innate', aim: 'enemy', hits: 'auto', range: 1 });
+    vamp = ability(vamp, 'Transform to Bat', [['bat-form']], { kind: 'innate', aim: 'self', hits: 'auto' });
+
+    let druid = plain('Druid', [], { hp: 40, maxHp: 40 });
+    druid = ability(druid, 'Crow Form', [['crow-form']], { kind: 'spell', aim: 'self', hits: 'auto' });
+
+    // Put Vampire & Druid on player side so act() casts their transformations while Constantine (enemy) auto-reacts (ask: false in setup)!
+    const st = setup([[vamp, 'player', 1], [druid, 'player', 5], [slayer, 'enemy', 0]]);
+
+    // 1. Vampire Bite deals 0 damage to Constantine
+    const biteW = by(st, 'vampire').weapons.find(w => w.name === 'Vampire Bite');
+    applyDamage(st, by(st, 'vampire'), by(st, 'constantine'), biteW);
+    assert.equal(by(st, 'constantine').hp, 50, 'Constantine takes 0 damage from Vampire Bite');
+
+    // 2. Vampire tries Transform to Bat -> Constantine auto-reacts with Deny-transformation!
+    act(st, { actor: 'vampire', action: 'ability', weapon: 'Transform to Bat', target: 'vampire' });
+    assert.ok(!by(st, 'vampire').conditions.some(c => c.name === 'Bat form'), 'Vampire Bat transformation is cancelled');
+    assert.ok(by(st, 'vampire').conditions.some(c => c.name === 'Transformation Halted'), 'Vampire receives Transformation Halted');
+
+    // 3. Druid tries Crow Form in the SAME turn -> Constantine reacts AGAIN (no limits!)
+    resetUse(st.rules, by(st, 'druid'));
+    act(st, { actor: 'druid', action: 'cast', weapon: 'Crow Form', target: 'druid' });
+    assert.ok(!by(st, 'druid').conditions.some(c => c.name === 'Crow form'), 'Mage Crow Form is also cancelled by Deny-transformation');
+    assert.ok(by(st, 'druid').conditions.some(c => c.name === 'Transformation Halted'), 'Mage receives Transformation Halted');
+});
+
+
+
 

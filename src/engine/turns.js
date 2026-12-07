@@ -22,12 +22,29 @@ import { tickHydraHeads } from './wounds.js';
 /** Is `c` one of the combatants taking this turn? (turn order: the current turn's ids; by side: everyone) */
 export const inTurn = (st, c) => !Array.isArray(st.turnIds) || st.turnIds.includes(c.id);
 
+/**
+ * Dormant sunlight weakness hook: does NOTHING unless NPC Book - Travel is installed and reports direct sunlight.
+ * When active, any combatant with `sunlight-weakness` (Vampires) burns to ash and dies.
+ */
+export function tickSunlightWeakness(st, c) {
+    const travel = globalThis.window?.NPCBookTravel;
+    if (!travel || typeof travel.isSunlight !== 'function') return;
+    if (!c || !['ok', 'down'].includes(c.status)) return;
+    if (!(c.homebrew?.list || []).some(e => e.name === 'sunlight-weakness')) return;
+    if (!travel.isSunlight(st, c)) return;
+    c.status = 'dead';
+    c.hp = -Math.max(1, Number(c.maxHp) || 1);
+    c.corpse = 'destroyed';
+    log(st, `${c.id} is caught in direct sunlight and burns to ash!`);
+}
+
 /** These combatants' turn starts: "until its next turn" effects end, defenses and per-weapon attacks count from zero. */
 export function beginTurn(st, list) {
     bindFight(st);
     for (const c of list) {
         startOwnTurn(st, c);
         tickHydraHeads(st, c);
+        tickSunlightWeakness(st, c);
         c.defUsed = {};
         c.attacksBy = {};
         c.usesTurn = {};

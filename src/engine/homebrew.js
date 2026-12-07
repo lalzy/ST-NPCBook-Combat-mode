@@ -212,6 +212,10 @@ export function normalizeMacroDef(d, bad = null) {
     oneHandCrossbow: d.oneHandCrossbow === true,
     dualCrossbowReload: d.dualCrossbowReload === true,
     maxChannels: Number(d.maxChannels) > 0 ? Math.floor(Number(d.maxChannels)) : 0,
+    keikaku: d.keikaku === true,
+    madScience: d.madScience === true,
+    scrollUsesMult: Number(d.scrollUsesMult) > 1 ? Math.floor(Number(d.scrollUsesMult)) : 1,
+    wandUsesMult: Number(d.wandUsesMult) > 1 ? Math.floor(Number(d.wandUsesMult)) : 1,
     // a wall: it takes no turns and doesn't keep its side in the fight (an obstacle, with solid)
     wall: d.wall === true,
     // solid: nobody moves through it (an ice wall, a rooted tree), except those that pass through solid things (passesSolid)
@@ -314,6 +318,7 @@ function attackFields(d, params, at, bad) {
   // the start (a sheet's Missing Arm) too: that trait comes off the sheet when the fight is over
   if (d.regrow === true) out.regrow = true;
   if (d.selfSeverHead === true) out.selfSeverHead = true;
+  if (d.commanderOrder === true) out.commanderOrder = true;
   // reattach { within, limbs: [{ group, trait, unless }] }: a fresh limb in place of one severed no more than `within`
   // rounds ago, of a group a limbs entry names (arm, leg); that entry's trait goes on the sheet after the fight, and it
   // is refused while the one it is used on has that entry's effect `unless` (or got its trait this fight)
@@ -563,7 +568,7 @@ function dealTypes(fields, table) {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, wrecks: [], surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, bleedMult: 1, noResist: [], oneHandCrossbow: false, dualCrossbowReload: false, maxChannels: 1, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, noSever: false, critRange: 0, needs: [], locked: [], pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
+const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, wrecks: [], surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, bleedMult: 1, noResist: [], oneHandCrossbow: false, dualCrossbowReload: false, maxChannels: 1, keikaku: false, madScience: false, scrollUsesMult: 1, wandUsesMult: 1, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, noSever: false, critRange: 0, needs: [], locked: [], pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -643,6 +648,10 @@ export function macroEffects(macros, table, vars = {}) {
       if (def.oneHandCrossbow) fx.oneHandCrossbow = true;
       if (def.dualCrossbowReload) fx.dualCrossbowReload = true;
       if (def.maxChannels > fx.maxChannels) fx.maxChannels = def.maxChannels;
+      if (def.keikaku) fx.keikaku = true;
+      if (def.madScience) fx.madScience = true;
+      if (def.scrollUsesMult > fx.scrollUsesMult) fx.scrollUsesMult = def.scrollUsesMult;
+      if (def.wandUsesMult > fx.wandUsesMult) fx.wandUsesMult = def.wandUsesMult;
       if (def.wall) fx.wall = true;
       if (def.solid) fx.solid = true;
       if (def.passesSolid) fx.passesSolid = true;

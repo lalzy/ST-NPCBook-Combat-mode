@@ -683,7 +683,7 @@ export function execStep(st, step, source) {
       }
       // out of range: it is still tried, so the turn (the action) is spent, but it fails (no roll, its own cost not paid)
       // aimed at a spot (an ability that can target anywhere): the spot's distance is what must be in range
-      const spot = spotOf(w, step);
+      let spot = spotOf(w, step);
       if (spot !== null && !spotInReach(w, spot)) { log(st, `${actor.id} ${w.name} at ${spot} yd: out of range (${w.ranged ? `range ${w.range}` : `reach ${w.reach}`}) · fails, the action is spent`); actor.charging = null; return; }
       if (spot === null && t !== actor && !inReach(actor, w, t)) { log(st, `${actor.id} ${w.name} at ${t.id}: out of range (${reachText(actor, w, t)}) · fails, the action is spent`); actor.charging = null; return; }
       // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
@@ -740,6 +740,19 @@ export function execStep(st, step, source) {
       if (dec.fired || cast.fired) st.trigFx = `${actor.id}|${w.name}`;
       // conditions that last a number of uses (uses + only: a prayer for the next holy spell) count this one
       useConditions(st, actor, w);
+      // Mad science! instability: 3+ combined effects risk exploding at the user (d100 <= instabilityPct; 100% at 6+)
+      if (Number(w.instabilityPct) > 0) {
+        const pct = Number(w.instabilityPct);
+        const r = pct >= 100 ? { success: true, total: 100 } : check(st, pct);
+        if (r.success) {
+          log(st, `INSTABILITY EXPLOSION! ${w.name} (${pct}% risk${pct < 100 ? `, rolled ${r.total}` : ''}) detonates on ${actor.id}!`);
+          t = actor;
+          spot = null;
+          w = { ...w, hits: 'auto', hb: { ...(w.hb || {}), area: null } };
+        } else {
+          log(st, `${w.name} instability check (${pct}%): rolled ${r.total} — stable!`);
+        }
+      }
       // a backfire (macro backfire: a wild magic): harmful, it hits its user; a heal hurts; anything else fizzles
       const bf = backfires(actor, w);
       if (bf) {
@@ -1350,17 +1363,26 @@ function hitExtras(st, a, t, w, margin) {
   if (H.resurrect) resurrect(st, a, t, w);
   if (H.regrow && ['ok', 'down'].includes(t.status)) regrow(st, t, w);
   if (H.selfSeverHead && ['ok', 'down'].includes(t.status)) hydraSelfSever(st, t, w);
+  if (H.commanderOrder && a) {
+    const allies = [t, ...st.combatants.filter(c => active(c) && c.side === a.side && c !== a && c !== t).sort((x, y) => dist(a, x) - dist(a, y))].filter((c, i, arr) => c && active(c) && arr.indexOf(c) === i).slice(0, 2);
+    for (const ally of allies) putCondition(st, a, ally, "Commander's Order", { w });
+    if (allies.length) log(st, `${a.id}'s Commander's Order grants +1 primary action to ${allies.map(x => x.id).join(' and ')}`);
+  }
   if (H.reattach && ['ok', 'down'].includes(t.status)) reattach(st, t, w);
   // Shapeshifter Clone Form: copies target's weapons, stats, and traits while retaining own racial traits
   if (H.cloneTarget && a && t && t !== a) {
-    a.attrs = structuredClone(t.attrs || a.attrs);
-    a.weapons = [...(a.weapons || []).filter(x => x.name === w.name), ...structuredClone(t.weapons || [])];
-    a.skills = structuredClone(t.skills || a.skills);
-    a.defense = t.defense;
-    const ownList = a.homebrew?.list || [];
-    const merged = [...ownList, ...(t.homebrew?.list || []).filter(e => !ownList.some(o => o.name === e.name))];
-    a.homebrew = { ...(t.homebrew || {}), ...(a.homebrew || {}), list: merged };
-    log(st, `${a.id} clones ${t.id}'s form (weapons, stats, and traits copied)`);
+    if (conditions(a).some(c => c.name === 'Transformation Halted')) {
+      log(st, `${a.id}'s transformation (${w.name}) is blocked by Transformation Halted!`);
+    } else {
+      a.attrs = structuredClone(t.attrs || a.attrs);
+      a.weapons = [...(a.weapons || []).filter(x => x.name === w.name), ...structuredClone(t.weapons || [])];
+      a.skills = structuredClone(t.skills || a.skills);
+      a.defense = t.defense;
+      const ownList = a.homebrew?.list || [];
+      const merged = [...ownList, ...(t.homebrew?.list || []).filter(e => !ownList.some(o => o.name === e.name))];
+      a.homebrew = { ...(t.homebrew || {}), ...(a.homebrew || {}), list: merged };
+      log(st, `${a.id} clones ${t.id}'s form (weapons, stats, and traits copied)`);
+    }
   }
   // extraTurn: one more turn for the user right after this one (turns.js endTurn)
   if (H.extraTurn && a && a.status === 'ok') { a.extraTurns = (Number(a.extraTurns) || 0) + 1; log(st, `${a.id} gets another turn after this one`); }
@@ -1770,6 +1792,9 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
     { label: 'mod', n: Number(mod) || 0 }, ...(loc ? [{ label: loc.name, n: loc.mod }] : []),
     // effects' `aimed` mod (a marksman): off an aimed location's penalty, never past 0
     ...(loc && loc.mod < 0 ? [{ label: 'aimed', n: Math.min(-loc.mod, Math.max(0, condMod(a, 'aimed', w))) }] : []),
+    // Killing Monsters... vs Awesome Beast: half aim penalty on targeted limb
+    ...(loc && loc.mod < 0 && (a.conditions || []).some(c => c.name === "Monster Hunter's Mark") && (t?.homebrew?.list || []).some(e => e.name === 'awesome-beast')
+      ? [{ label: 'Killing Monsters', n: Math.floor(-loc.mod / 2) }] : []),
     { label: 'range', n: rangeMod(st, w, dist(a, t)) }, { label: 'rapid fire', n: rofBonus },
     ...collect('attackMods', st, a, t, w),
   ].filter(x => x.n);
@@ -2278,7 +2303,11 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   const lm = locationMult(loc, type);
   // a critical hit of a type the location's critMult names: that much more (a pierce through the torso's organs)
   const cm = crit === 'success' ? locationCritMult(loc, type) : 1;
-  const useMult = (own !== null && (tf.woundMultAt === 'all' || lm === null) ? own : lm !== null ? lm : mult) * cm;
+  // Killing Monsters... vs Awesome Beast: 3x damage to a targeted limb
+  const hunterAwesome = !!a && !!loc && !!w?.hitLoc && (a.conditions || []).some(c => c.name === "Monster Hunter's Mark") && (t?.homebrew?.list || []).some(e => e.name === 'awesome-beast');
+  const hunterMult = hunterAwesome ? 3 : 1;
+  if (hunterAwesome) log(st, `${a.id}'s Killing Monsters deals ×3 limb damage to ${t.id}'s ${loc.name}!`);
+  const useMult = (own !== null && (tf.woundMultAt === 'all' || lm === null) ? own : lm !== null ? lm : mult) * cm * hunterMult;
   // a second damage track (macro attack field track): armor only counts on it when rules.armorTracks names it
   const track = damageTrack(st, t, w);
   const armored = !track || (st.rules.armorTracks || []).includes(String(track.name).toLowerCase());

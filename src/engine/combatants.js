@@ -413,6 +413,32 @@ export function buildCombatant(ch, opts, rules, pack = null) {
         if (n === String(c.fpName).toLowerCase() || c.pools.some(x => x.name.toLowerCase() === n)) continue;
         c.pools.push(p);
     }
+    // The ancients!: scrolls become 2-use, wands gain 2x usage
+    if (homebrew.scrollUsesMult > 1 || homebrew.wandUsesMult > 1) {
+        const scaled = new Set();
+        const scalePool = (p, mult) => {
+            if (!p || !(p.max > 0) || !(mult > 1)) return;
+            const k = String(p.name || '').toLowerCase();
+            if (scaled.has(k)) return;
+            p.cur *= mult; p.max *= mult; scaled.add(k);
+        };
+        for (const w of c.weapons) {
+            if (!w.resource) continue;
+            const kw = (w.keywords || []).map(x => String(x).toLowerCase());
+            const label = `${w.name || ''} ${w.item || ''}`;
+            const mult = (kw.includes('scroll') || /\bscroll\b/i.test(label)) ? homebrew.scrollUsesMult
+                : (kw.includes('wand') || /\bwand\b/i.test(label)) ? homebrew.wandUsesMult : 1;
+            if (!(mult > 1)) continue;
+            const rk = String(w.resource).toLowerCase();
+            scalePool((c.pools || []).find(x => String(x.name || '').toLowerCase() === rk), mult);
+        }
+        for (const p of c.pools || []) {
+            if (p.kind !== 'charges') continue;
+            const label = `${p.name || ''} ${p.item || ''}`;
+            if (/\bscroll\b/i.test(label)) scalePool(p, homebrew.scrollUsesMult);
+            else if (/\bwand\b/i.test(label)) scalePool(p, homebrew.wandUsesMult);
+        }
+    }
     // rules conditions that are on by themselves while their formula is true (conditions[].while)
     c.autoConditions = structuredClone((rules?.conditions || []).filter(x => x.while));
     c.wounds = {};       // hit location → { injury, state: 'crippled' | 'severed' }
