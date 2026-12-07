@@ -146,7 +146,7 @@ test('Hit locations separate primary arm / off arm and track 1 vs 2 severed legs
     // Now 4 damage severs left leg -> 1 leg severed = -5 Move (move 6 -> 1), NOT 0!
     locationWound(st, e, leftLeg, 4, { name: 'Sword' });
     assert.equal(e.wounds?.['left leg']?.state, 'severed', '4 damage (>= 2 * 2) MUST sever LimbHealth 2');
-    assert.equal(effMove(e), 1, '1 severed leg must apply -5 Move (6 - 5 = 1), still able to move');
+    assert.equal(effMove(e), 3, '1 of 2 legs severed must reduce Move proportionally (6 * 1/2 = 3)');
 
     // Severing right leg too -> BOTH legs severed = 0 Move!
     locationWound(st, e, rightLeg, 4, { name: 'Sword' });
@@ -406,4 +406,106 @@ test('Nekomata has a dedicated tail action economy separate from primary and min
     assert.equal(after.primary, 1, 'Tail Grab must NOT spend primary action');
     assert.equal(after.minor, 1, 'Tail Grab must NOT spend minor action');
 });
+
+test('Bestiary Hydras: Young (3), Adult (6), Ancient (8) heads with default Bite Off Head reaction table', async () => {
+    const { CORE_BESTIARY } = await import('../../src/core/constants/bestiary.js');
+    const young = CORE_BESTIARY.find(c => c.id === 'hydra_youngling');
+    const adult = CORE_BESTIARY.find(c => c.id === 'hydra_adult');
+    const ancient = CORE_BESTIARY.find(c => c.id === 'hydra_ancient');
+    assert.equal(young?.name, 'Young Hydra');
+    assert.equal(adult?.name, 'Adult Hydra');
+    assert.equal(ancient?.name, 'Ancient Hydra');
+    assert.ok(adult.build.traits.some(t => t?.effects === 'heads 6'), 'Adult Hydra must have 6 heads');
+    assert.ok(ancient.build.traits.some(t => t?.effects === 'heads 8'), 'Ancient Hydra must have 8 heads');
+    for (const h of [young, adult, ancient]) {
+        assert.ok(Array.isArray(h.reactions) && h.reactions.some(r => r.trigger === 'if_attacked' && r.action === 'ability' && r.arg === 'Bite Off Head'),
+            `${h.name} must have default reaction table for Bite Off Head`);
+    }
+});
+
+test('Hydra heads sever even with Awesome Beast, regrow in 2 turns, cauterize with fire, freeze with cold & shatter with blunt, and self-sever injured heads', async () => {
+    const { beginTurn } = await import('../../src/engine/turns.js');
+    const { locationWound } = await import('../../src/engine/wounds.js');
+    const { findLocation } = await import('../../src/engine/locations.js');
+
+    let hydra = plain('Hydra', [], {
+        hp: 80, maxHp: 80, attrs: { Vigor: 12, Acuity: 4, Guile: 4, LimbHealth: 10 },
+        macros: [{ name: 'heads', args: ['3'] }, { name: 'no-sever' }],
+    });
+    hydra = ability(hydra, 'Bite Off Head', [['self-sever-head']], { kind: 'innate', aim: 'self', hits: 'auto' });
+
+    let hero = plain('Hero', [
+        { name: 'Sword', kind: 'melee', target: 95, damage: { n: 2, sides: 6, add: 6, type: 'cut' }, reach: 1 },
+        { name: 'Club', kind: 'melee', target: 95, damage: { n: 1, sides: 6, add: 4, type: 'blunt' }, reach: 1 },
+    ], { fp: 20, maxFp: 20 });
+    hero = ability(hero, 'Cauterize', [['damage', '1', 'damage-fire'], ['first-aid']], { kind: 'spell', aim: 'any', hits: 'auto', range: 1, skillName: 'Fire Magic' });
+    hero = ability(hero, 'Freeze', [['cure', 'Burning']], { kind: 'spell', aim: 'any', hits: 'auto', range: 10, skillName: 'Cold Magic' });
+
+    const st = setup([[hero, 'player', 0], [hydra, 'enemy', 1]]);
+    const h = by(st, 'hydra');
+    const h1 = findLocation(st, 'head 1', h);
+    const h2 = findLocation(st, 'head 2', h);
+    assert.ok(h1 && h2, 'Hydra must have head 1 and head 2');
+
+    // 1. Even with Awesome Beast (no-sever), crippling head 1 then cutting it SEVERS head 1 and starts 2-turn regrowth!
+    locationWound(st, h, h1, 10, { name: 'Sword', damage: { type: 'cut' }, hitLoc: 'head 1' }, 10);
+    assert.equal(h.wounds['head 1'].state, 'crippled');
+    locationWound(st, h, h1, 5, { name: 'Sword', damage: { type: 'cut' }, hitLoc: 'head 1' }, 5);
+    assert.equal(h.wounds['head 1'].state, 'severed', 'Hydra head must sever despite Awesome Beast no-sever');
+    assert.equal(h.wounds['head 1'].regrowIn, 2, 'Severed head starts 2-turn regrowth countdown');
+    assert.equal(h.status, 'ok', 'Severing 1 of 3 heads does not kill Hydra');
+
+    // 2. After 2 Hydra turns, unsealed head 1 regrows whole!
+    beginTurn(st, [h]);
+    assert.equal(h.wounds['head 1'].state, 'severed');
+    assert.equal(h.wounds['head 1'].regrowIn, 1);
+    beginTurn(st, [h]);
+    assert.equal(h.wounds['head 1'].state, '', 'Head 1 regrows after 2 turns');
+    assert.equal(h.wounds['head 1'].injury, 0, 'Regrown head is fresh (0 injury)');
+
+    // 3. Sever head 1 again, then Cauterize (fire) seals it permanently
+    locationWound(st, h, h1, 40, { name: 'Sword', damage: { type: 'cut' }, hitLoc: 'head 1' }, 40);
+    assert.equal(h.wounds['head 1'].state, 'severed');
+    act(st, { actor: 'hero', action: 'cast', weapon: 'Cauterize', target: 'hydra', hitLoc: 'head 1' });
+    assert.equal(h.wounds['head 1'].sealed, 'cauterized', 'Cauterize permanently seals bloody stump');
+    beginTurn(st, [h]);
+    beginTurn(st, [h]);
+    beginTurn(st, [h]);
+    assert.equal(h.wounds['head 1'].state, 'severed', 'Cauterized head NEVER regrows');
+
+    // 4. Sever head 2, Freeze (cold) halts regrowth; Blunt shatters ice and resumes 2-turn regrowth!
+    locationWound(st, h, h2, 40, { name: 'Sword', damage: { type: 'cut' }, hitLoc: 'head 2' }, 40);
+    assert.equal(h.wounds['head 2'].state, 'severed');
+    act(st, { actor: 'hero', action: 'cast', weapon: 'Freeze', target: 'hydra', hitLoc: 'head 2' });
+    assert.equal(h.wounds['head 2'].sealed, 'frozen', 'Freeze halts regrowth on bloody stump');
+    beginTurn(st, [h]);
+    beginTurn(st, [h]);
+    assert.equal(h.wounds['head 2'].state, 'severed', 'Frozen stump does not regrow');
+    // Blunt attack on frozen stump shatters ice!
+    locationWound(st, h, h2, 5, { name: 'Club', damage: { type: 'blunt' }, hitLoc: 'head 2' }, 5);
+    assert.equal(h.wounds['head 2'].sealed, undefined, 'Blunt attack shatters frozen stump');
+    assert.equal(h.wounds['head 2'].regrowIn, 2, 'Shattered stump resumes 2-turn regrowth');
+    beginTurn(st, [h]);
+    beginTurn(st, [h]);
+    assert.equal(h.wounds['head 2'].state, '', 'Head 2 regrows 2 turns after ice is shattered');
+
+    // 5. Hydra Bite Off Head: injures head 2, Hydra bites it off (starts 2-turn regrowth); refuses to bite off last intact head!
+    locationWound(st, h, h2, 6, { name: 'Sword', damage: { type: 'cut' }, hitLoc: 'head 2' }, 6);
+    assert.ok(h.wounds['head 2'].injury > 0);
+    // Currently intact: head 2 (injured) and head 3 (healthy). Head 1 is cauterized.
+    // Use Bite Off Head: should sever head 2!
+    const biteOff = h.weapons.find(w => w.name === 'Bite Off Head');
+    const { hydraSelfSever } = await import('../../src/engine/wounds.js');
+    const bitten = hydraSelfSever(st, h, biteOff);
+    assert.equal(bitten?.name, 'head 2', 'Hydra bites off its injured head 2');
+    assert.equal(h.wounds['head 2'].state, 'severed');
+    assert.equal(h.wounds['head 2'].regrowIn, 2);
+    // Now only head 3 is intact; even if head 3 is injured, Hydra refuses to bite off its last head!
+    const h3 = findLocation(st, 'head 3', h);
+    locationWound(st, h, h3, 6, { name: 'Sword', damage: { type: 'cut' }, hitLoc: 'head 3' }, 6);
+    const refuse = hydraSelfSever(st, h, biteOff);
+    assert.equal(refuse, null, 'Hydra must NEVER bite off its last remaining head');
+    assert.notEqual(h.wounds['head 3'].state, 'severed');
+});
+
 

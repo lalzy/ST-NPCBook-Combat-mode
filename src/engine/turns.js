@@ -17,6 +17,7 @@ import { turnHpRolls, healedHpRolls } from './dying.js';
 import { byInitiative, advance } from './initiative.js';
 import { space } from './space.js';
 import { bindFight } from './vars.js';
+import { tickHydraHeads } from './wounds.js';
 
 /** Is `c` one of the combatants taking this turn? (turn order: the current turn's ids; by side: everyone) */
 export const inTurn = (st, c) => !Array.isArray(st.turnIds) || st.turnIds.includes(c.id);
@@ -26,6 +27,7 @@ export function beginTurn(st, list) {
     bindFight(st);
     for (const c of list) {
         startOwnTurn(st, c);
+        tickHydraHeads(st, c);
         c.defUsed = {};
         c.attacksBy = {};
         c.usesTurn = {};

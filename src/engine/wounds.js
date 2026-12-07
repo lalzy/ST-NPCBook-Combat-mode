@@ -142,6 +142,134 @@ export function severFactor(a, w) {
     return { mult, from };
 }
 
+/** True when `t` has regenerating multi-heads (Hydra `heads` effect: lifeLocations === 'head'). */
+export function isHydra(t) {
+    return String(formOf(t).lifeLocations || t?.homebrew?.lifeLocations || '').trim().toLowerCase() === 'head';
+}
+
+const isHeadLoc = (loc) => !!loc && (/^head\b/i.test(loc.name) || (loc.groups || []).some(g => g === 'head' || g === 'heads'));
+const hydraHeads = (st, t) => locationList(st, t).filter(isHeadLoc);
+
+/**
+ * Fire / Cold / Blunt interaction on a Hydra's severed head stump:
+ * - Fire (e.g. Cauterize, Firebolt, Fireball) permanently cauterizes a bloody stump so it cannot regrow.
+ * - Cold (e.g. Freeze, Frost Shard, Blizzard) freezes a bloody stump, halting regrowth while frozen.
+ * - Blunt on a frozen stump shatters the ice, resuming 2-turn head regrowth.
+ * Returns true if a stump state changed.
+ */
+export function hydraStumpEffect(st, t, w, loc = null) {
+    if (!t || !w || !isHydra(t) || !['ok', 'down'].includes(t.status)) return false;
+    const heads = hydraHeads(st, t);
+    const severedHeads = heads.filter(h => t.wounds?.[h.name]?.state === 'severed');
+    if (!severedHeads.length) return false;
+
+    const wName = String(w.name || '');
+    const wSkill = String(w.skillName || w.skill || '');
+    const isFire = typeOk(w, ['fire']) || /\bfire\b/i.test(wSkill) || /\b(cauterize|kindle)\b/i.test(wName);
+    const isCold = typeOk(w, ['cold']) || /\bcold\b/i.test(wSkill) || /\bfreeze\b/i.test(wName);
+    const isBlunt = typeOk(w, ['blunt']);
+    if (!isFire && !isCold && !isBlunt) return false;
+
+    const aimedName = String(loc?.name || w.hitLoc || '').trim().toLowerCase();
+    const aimed = aimedName ? severedHeads.find(h => h.name.toLowerCase() === aimedName) : null;
+
+    if (isFire) {
+        const target = (aimed && t.wounds[aimed.name].sealed !== 'cauterized')
+            ? aimed
+            : severedHeads.find(h => t.wounds[h.name].sealed !== 'cauterized');
+        if (!target) return false;
+        const s = t.wounds[target.name];
+        s.sealed = 'cauterized';
+        delete s.regrowIn;
+        log(st, `${t.id}'s ${target.name} stump is cauterized by ${w.name} — it can no longer regrow!`);
+        return true;
+    }
+    if (isCold) {
+        const target = (aimed && !t.wounds[aimed.name].sealed)
+            ? aimed
+            : severedHeads.find(h => !t.wounds[h.name].sealed);
+        if (!target) return false;
+        const s = t.wounds[target.name];
+        s.sealed = 'frozen';
+        log(st, `${t.id}'s ${target.name} stump is frozen solid by ${w.name} — regrowth halted (a blunt attack will shatter the ice)!`);
+        return true;
+    }
+    if (isBlunt) {
+        const target = (aimed && t.wounds[aimed.name].sealed === 'frozen')
+            ? aimed
+            : (loc && isHeadLoc(loc) && t.wounds?.[loc.name]?.sealed === 'frozen' ? loc : null);
+        if (!target) return false;
+        const s = t.wounds[target.name];
+        delete s.sealed;
+        s.regrowIn = 2;
+        log(st, `The ice sealing ${t.id}'s ${target.name} stump shatters from ${w.name} — the head will regrow in 2 turns!`);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Start-of-turn Hydra head regrowth: each unsealed severed head ticks down from 2 turns and regrows whole at 0.
+ * Cauterized stumps never regrow; frozen stumps stay paused until shattered by blunt damage.
+ */
+export function tickHydraHeads(st, c) {
+    if (!c || !isHydra(c) || !['ok', 'down'].includes(c.status)) return;
+    for (const h of hydraHeads(st, c)) {
+        const s = c.wounds?.[h.name];
+        if (!s || s.state !== 'severed') continue;
+        if (s.sealed === 'cauterized' || s.sealed === 'frozen') continue;
+        if (typeof s.regrowIn !== 'number') continue;
+        s.regrowIn -= 1;
+        if (s.regrowIn <= 0) {
+            s.state = '';
+            s.injury = 0;
+            delete s.regrowIn;
+            delete s.round;
+            log(st, `${c.id}'s ${h.name} regrows from the bloody stump!`);
+        } else {
+            log(st, `${c.id}'s ${h.name} stump writhes (${s.regrowIn} turn${s.regrowIn === 1 ? '' : 's'} until regrowth)`);
+        }
+    }
+}
+
+/**
+ * Hydra self-severing (`Bite Off Head`): bites off its own most-injured intact head (if at least 2 intact heads remain
+ * so it never kills itself) to trigger 2-turn regrowth for a fresh head, or shatters ice on a frozen head stump.
+ */
+export function hydraSelfSever(st, t, w = null) {
+    if (!t || !isHydra(t) || !['ok', 'down'].includes(t.status)) return null;
+    const heads = hydraHeads(st, t);
+    const intact = heads.filter(h => t.wounds?.[h.name]?.state !== 'severed');
+    const injured = intact
+        .filter(h => (t.wounds?.[h.name]?.injury || 0) > 0 || t.wounds?.[h.name]?.state === 'crippled')
+        .sort((a, b) => {
+            const sa = t.wounds?.[a.name] || {}, sb = t.wounds?.[b.name] || {};
+            if ((sb.state === 'crippled') !== (sa.state === 'crippled')) return sb.state === 'crippled' ? 1 : -1;
+            return (sb.injury || 0) - (sa.injury || 0);
+        });
+    if (injured.length && intact.length >= 2) {
+        const loc = injured[0];
+        t.wounds ||= {};
+        const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
+        s.state = 'severed';
+        s.round = Number(st.round) || 0;
+        s.regrowIn = 2;
+        delete s.sealed;
+        log(st, `${t.id} bites off its own injured ${loc.name}! The bloody stump will regrow a fresh head in 2 turns.`);
+        return loc;
+    }
+    const frozen = heads.find(h => t.wounds?.[h.name]?.state === 'severed' && t.wounds?.[h.name]?.sealed === 'frozen');
+    if (frozen) {
+        const s = t.wounds[frozen.name];
+        delete s.sealed;
+        s.regrowIn = 2;
+        log(st, `${t.id} slams its frozen ${frozen.name} stump, shattering the ice — the head will regrow in 2 turns!`);
+        return frozen;
+    }
+    log(st, `${t.id} has no injured head to bite off (or only one head left)`);
+    return null;
+}
+
 /**
  * Injury landed at a location: crippling / severing as the location's rules say. `raw` is the injury before the
  * location's cap (a hit that would do more than the cap still counts in full toward crippling). `a`: the attacker
@@ -151,28 +279,48 @@ export function locationWound(st, t, loc, injury, w, raw = injury, crit = null, 
     if (!loc || !(loc.cripple || loc.sever || loc.severOnCrit) || formOf(t).noWounds || !(injury > 0)) return;
     t.wounds ||= {};
     const s = (t.wounds[loc.name] ||= { injury: 0, state: '' });
+    if (s.state === 'severed') {
+        hydraStumpEffect(st, t, w, loc);
+        return;
+    }
     s.injury += raw;
-    if (s.state === 'severed') return;
     const amount = loc.track === 'total' ? s.injury : raw;
     const vars = { ...formulaVars(t), INJURY: injury };
     const at = (f) => (f ? num(f, vars, Infinity) : Infinity);
     // severOnCrit: a critical hit aimed at this location severs it, whatever the injury
-    // (only by the damage types severTypes names, like any severing)
+    // crippledCutSever: targeting an already-crippled (0 limb health) body part with cut damage severs it!
     const critSever = loc.severOnCrit && crit === 'success' && w?.hitLoc && String(w.hitLoc).toLowerCase() === loc.name.toLowerCase() && typeOk(w, loc.severTypes);
+    const crippledCutSever = s.state === 'crippled' && (loc.sever || loc.severOnCrit) && typeOk(w, ['cut']);
     const severAmount = (loc.severTrack || loc.track) === 'total' ? s.injury : raw;
     const sf = severFactor(a, w);
     const plainSever = loc.sever && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever);
     const easier = !plainSever && loc.sever && sf.from.length && typeOk(w, loc.severTypes) && severAmount >= at(loc.sever) * sf.mult;
-    // noSever (an awesome beast): what would sever it cripples it instead
-    const unsevered = (critSever || plainSever || easier) && formOf(t).noSever;
+    // noSever (an awesome beast): what would sever it cripples it instead — except lifeLocations (a Hydra's heads MUST be severable)
+    const lifeLoc = String(formOf(t).lifeLocations || t.homebrew?.lifeLocations || '').trim().toLowerCase();
+    const isLifeLoc = !!lifeLoc && (loc.name.toLowerCase() === lifeLoc || (loc.groups || []).includes(lifeLoc));
+    const unsevered = (critSever || crippledCutSever || plainSever || easier) && formOf(t).noSever && !isLifeLoc;
     if (unsevered) log(st, `${t.id}'s ${loc.name} can't be severed`);
-    else if (critSever || plainSever || easier) {
+    else if (critSever || crippledCutSever || plainSever || easier) {
         const was = s.state;
         s.state = 'severed';
         s.round = Number(st.round) || 0; // when (a fresh limb can go back on soon after: attack field reattach)
-        log(st, `${t.id}'s ${loc.name} is severed${easier ? ` (${sf.from.join(', ')}: at ×${sf.mult} the usual injury)` : ''}`);
+        log(st, `${t.id}'s ${loc.name} is severed${crippledCutSever ? ' (cut damage to crippled part)' : easier ? ` (${sf.from.join(', ')}: at ×${sf.mult} the usual injury)` : ''}`);
         if (!was) woundEffect(st, t, loc, loc.onCripple, 'crippled', injury);
-        woundEffect(st, t, loc, loc.onSever, 'severed', injury);
+        // Multi-head decapitation rule: severing A head is NOT K/O if other heads remain; severing ALL heads IS K/O!
+        const isHead = isHeadLoc(loc);
+        if (isHead) {
+            const heads = hydraHeads(st, t);
+            const allHeadsGone = heads.length > 0 && heads.every(h => t.wounds?.[h.name]?.state === 'severed');
+            if (!allHeadsGone && isHydra(t)) {
+                s.regrowIn = 2;
+                delete s.sealed;
+                log(st, `${t.id}'s ${loc.name} stump is bleeding — it will regrow in 2 turns unless cauterized (fire) or frozen (cold)!`);
+            }
+            const eff = loc.onSever ? { ...loc.onSever, dead: allHeadsGone } : (allHeadsGone ? { dead: true, text: 'all heads severed: decapitated' } : null);
+            woundEffect(st, t, loc, eff, 'severed', injury);
+        } else {
+            woundEffect(st, t, loc, loc.onSever, 'severed', injury);
+        }
         trimHeld(st, t);
         return;
     }

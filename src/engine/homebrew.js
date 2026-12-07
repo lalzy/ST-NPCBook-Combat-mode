@@ -313,6 +313,7 @@ function attackFields(d, params, at, bad) {
   // regrow: lost and crippled limbs come back (its wounds there heal, the conditions they brought end); one missing from
   // the start (a sheet's Missing Arm) too: that trait comes off the sheet when the fight is over
   if (d.regrow === true) out.regrow = true;
+  if (d.selfSeverHead === true) out.selfSeverHead = true;
   // reattach { within, limbs: [{ group, trait, unless }] }: a fresh limb in place of one severed no more than `within`
   // rounds ago, of a group a limbs entry names (arm, leg); that entry's trait goes on the sheet after the fight, and it
   // is refused while the one it is used on has that entry's effect `unless` (or got its trait this fight)

@@ -6,6 +6,7 @@
 import { settings, saveSettings } from '../core/settings.js';
 import { SHEET_ID } from '../core/constants.js';
 import { creatureList, getCreature } from './library.js';
+import { REACTIONS_ID, normalizeTable } from '../reactions/table.js';
 
 /** The cards you (and the AI) keep in the Bestiary of the template in use ({ [id]: card }), live: what putCard writes. */
 function storedCards() {
@@ -40,7 +41,9 @@ export function libraryCards(sheet = globalThis.window?.NPCBookSheet) {
         if (was?.key === key) { out[e.id] = structuredClone(was.card); continue; }
         const data = sheet.creatureSheet({ ...(e.build || {}), race: e.race, level: e.level });
         if (!data) continue;
-        const card = { id: e.id, name: e.name, portrait: '', description: String(e.description ?? ''), details: '', traits: { Race: e.race }, outfit: [], ext: { [ext]: data }, kind: 'enemy', enemy: true, auto: false, kept: true, builtIn: true };
+        const cardExt = { [ext]: data };
+        if (Array.isArray(e.reactions) && e.reactions.length) cardExt[REACTIONS_ID] = normalizeTable({ list: e.reactions });
+        const card = { id: e.id, name: e.name, portrait: '', description: String(e.description ?? ''), details: '', traits: { Race: e.race }, outfit: [], ext: cardExt, kind: 'enemy', enemy: true, auto: false, kept: true, builtIn: true };
         made.set(e.id, { key, card });
         out[e.id] = structuredClone(card);
     }

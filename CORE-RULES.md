@@ -26,6 +26,8 @@ There are various effects including immunity to damage types (I won't list all o
 | aimed | -20 for limbs, -40 for head | head takes x2 damage |
 | block/parry/dodge |  d100 <= 0.9 × skill × (1 + bonus / 100) + penalty | It's a scaling formula, each level maters high in the early to mid, and ween of slightly later. 99-skill gives you 89 block chance, +10 grants you 98 block chance and an +20 bonus will give you 107 which gurantee blocks (with no penalties). |
 | (spell) resistance | d100 <= 50 + 10 x (caster-attribute - target-attribute) |  |
+| dismemberment-threshold | x2 the total health of the limb | example: enemy has 2 limb health. you target the head, you do 4 dmg = you decapitate it. |
+| dismembering-effect | N/A | Arms come in 2 kinds, off-hand and primary. Lost arm can not be used. Legs come in amount of legs, each leg represents a portion of it's movement (ex 4 movement with 2 legs = each leg is worth 2 move). A creature with no heads is an instant death (so if a creature has 2 heads, severing one head does not kill it). |
 
 ## Fatigue penalties	
 They only apply to non-spells.

@@ -142,16 +142,16 @@ export const CORE_EFFECTS = [
   // Fatigue is what spells and reactions are paid with: getting it back is once a fight, never every turn
   { name: 'second-wind', params: ['amount'], defaults: { amount: '2' }, ui: { fields: { amount: 'number' } }, text: 'once a fight, gets {amount} Fatigue back at the start of its turn (once it has gained at least {amount})',
     on: [{ name: 'Second wind', at: 'turnStart', who: 'self', perFight: 1, if: '{FPUSED} >= {AMOUNT}', effect: { pools: { Fatigue: '{AMOUNT}' } } }] },
-  { name: 'reflect', text: 'whoever hurts it takes half that damage back',
-    on: [{ name: 'Reflect', at: 'damaged', who: 'self', if: '{INJURY} > 1', effect: { hurt: 'floor({INJURY} / 2)' }, text: 'reflects the blow' }] },
+  { name: 'reflect', text: 'damage dealt to it is returned back to the attacker in full',
+    on: [{ name: 'Reflect', at: 'damaged', who: 'self', if: '{INJURY} > 0', effect: { hurt: '{INJURY}' }, text: 'returns the damage back' }] },
   { name: 'aura', params: ['what', 'yd'], defaults: { what: 'Inspired', yd: '2' }, ui: { fields: { what: 'condition', yd: 'number' } }, text: 'allies within {yd} yards are {what} (Inspired: +5 to all rolls) at the start of its turn',
     conditions: [C.inspired], on: [{ name: 'Aura', at: 'turnStart', who: 'self', effect: { aura: { radius: '{YD}', condition: '{what}', hits: 'allies' } } }] },
   // ── ending conditions: on an ability (First Aid, a healing spell) or an item's ability (bandages). The tourniquet is for spells only ──
   { name: 'first-aid', text: 'stops bleeding (not a severed limb)', ends: ['Bleeding*'] },
   // Let me just put that back… (CORE-RULES-2.md): Field Surgery and Transplant, and the Numbness a transplant leaves
   { name: 'field-surgery', text: '2d6 temporary health, and every bleeding stops (a severed limb\'s too)', ends: ['Bleeding*', 'Severed limb'], condition: 'Stitched', conditions: [C.stitched] },
-  { name: 'transplant', text: 'a fresh limb in place of an arm or leg severed this round or the last; the patient is left with Numbness of it (never a second numb arm, or leg)',
-    reattach: { within: 1, limbs: [{ group: 'arm', trait: 'Numbness (arm)', unless: 'numb-arm' }, { group: 'leg', trait: 'Numbness (leg)', unless: 'numb-leg' }] } },
+  { name: 'transplant', text: 'a fresh limb in place of an arm or leg severed this round or the last; left with Numbness of that limb (each specific limb can only be replaced once)',
+    reattach: { within: 1, limbs: [{ group: 'arm', trait: 'Numbness (arm)' }, { group: 'leg', trait: 'Numbness (leg)' }] } },
   { name: 'numb-arm', text: 'a numb arm: -50 to attacks and abilities made with that arm', only: ['off-hand'], mods: { attack: '-50', skill: '-50' } },
   { name: 'numb-leg', text: 'a numb leg (the sheet takes its 2 yards of Move)' },
   // ── weapons: reloading, and coatings (an oil or a venom, an item ability used on oneself) ──
@@ -423,8 +423,9 @@ export const CORE_EFFECTS = [
   { name: 'once-a-week', text: 'once a week (no extension keeps time yet: until one does, it counts as once a fight)', perFight: 1 },
   { name: 'once-a-day', text: 'once a day (no extension keeps time yet: until one does, it counts as once a fight)', perFight: 1 },
   { name: 'stop-time', text: 'one more turn right after this one (once a round)', extraTurn: true, perRound: 1 },
-  { name: 'heads', params: ['n'], defaults: { n: '3' }, ui: { fields: { n: 'number' } }, text: '{n} heads (the hydra body): one bite each a turn, and it dies only when every head is cut off',
+  { name: 'heads', params: ['n'], defaults: { n: '3' }, ui: { fields: { n: 'number' } }, text: '{n} heads (the hydra body): one bite each a turn, severed heads regrow in 2 turns unless cauterized or frozen, and it dies only when every head is cut off',
     body: 'hydra', locationCopies: { head: '{N}' }, lifeLocations: 'head', while: '1', mods: { actions_primary: '{LOCS_HEAD} - 1' } },
+  { name: 'self-sever-head', text: 'bites off its own injured head to start 2-turn regrowth (never its last head), or shatters ice on a frozen head stump', selfSeverHead: true },
   // ── Core overhaul effects: traits, flaws, instruments, races, and Lv10 defining traits ──
   { name: 'hemophiliac', text: 'bleed damage is doubled against it', bleedMult: 2 },
   { name: 'cowardly', text: 'cannot resist fear or charm', noResist: ['Frightened', 'Charmed'] },

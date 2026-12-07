@@ -17,7 +17,7 @@ import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCritMult, locationCap, locationArmor, lifeLeft, locationList, landingVars } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf } from './abilityRules.js';
 import { endSustained } from './sustain.js';
-import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown, severOne, woundConditions } from './wounds.js';
+import { locationWound, injuryRolls, startBleeding, pushes, handsOf, knockedDown, severOne, woundConditions, hydraStumpEffect, hydraSelfSever } from './wounds.js';
 import { areaAttack, hasArea, groundHazard, wallOf } from './area.js';
 import { chargesOf, chargeTargets } from './multi.js';
 import { findPosture, postureCost, postureEntry, postureText } from './posture.js';
@@ -236,9 +236,16 @@ function reattach(st, t, w) {
     const groups = [loc, ...(l?.groups || [])].map(g => String(g).toLowerCase());
     const limb = R.limbs.find(x => groups.includes(x.group));
     if (!limb) continue;
-    if ((limb.unless && (t.homebrew?.list || []).some(e => e.name === limb.unless)) || (limb.trait && (t.gainedTraits || []).includes(limb.trait))) { refused.push(`${loc} (${limb.trait || limb.unless} already)`); continue; }
+    // Each specific limb (arm (primary), arm (off), leg 1, leg 2) can only be replaced once
+    const locKey = String(loc).toLowerCase();
+    if ((t.transplanted || []).includes(locKey)) { refused.push(`${loc} (already transplanted once)`); continue; }
+    if (limb.unless && (t.homebrew?.list || []).some(e => e.name === limb.unless)) { refused.push(`${loc} (${limb.trait || limb.unless} already)`); continue; }
     wholeAgain(st, t, [loc], w.name);
+    (t.transplanted ||= []).push(locKey);
     if (limb.trait) { (t.gainedTraits ||= []).push(limb.trait); log(st, `${t.id} gets ${limb.trait}`); }
+    if (limb.group === 'leg') {
+      log(st, `${t.id}'s transplanted ${loc} operates at 50% Move efficiency`);
+    }
     return;
   }
   log(st, `${w.name}: ${refused.length ? `${t.id} can't take another limb there: ${refused.join(', ')}` : `${t.id} has no limb severed in the last ${R.within} round${R.within === 1 ? '' : 's'} to put back`}`);
@@ -1336,11 +1343,13 @@ export function runExpire(st, E) {
  * disarm (drops its primary weapon), knockdown; and blink (the user moves away from its nearest enemy).
  */
 function hitExtras(st, a, t, w, margin) {
+  if (['ok', 'down'].includes(t.status)) hydraStumpEffect(st, t, w, null);
   const H = w?.hb;
   if (!H) return;
   if (H.animate) animateCorpse(st, a, t, w);
   if (H.resurrect) resurrect(st, a, t, w);
   if (H.regrow && ['ok', 'down'].includes(t.status)) regrow(st, t, w);
+  if (H.selfSeverHead && ['ok', 'down'].includes(t.status)) hydraSelfSever(st, t, w);
   if (H.reattach && ['ok', 'down'].includes(t.status)) reattach(st, t, w);
   // Shapeshifter Clone Form: copies target's weapons, stats, and traits while retaining own racial traits
   if (H.cloneTarget && a && t && t !== a) {

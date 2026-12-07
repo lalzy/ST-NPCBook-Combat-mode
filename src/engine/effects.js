@@ -425,10 +425,18 @@ export function startOwnTurn(st, c) {
 export const effDr = (c, w = null) => Math.max(0, (Number(c.dr) || 0) + condMod(c, 'dr', w));
 export function effMove(c) {
     if (conditions(c).some(x => x.stuck) || liveFlag(c, 'stuck')) return 0;
-    const badLegs = Object.entries(c?.wounds || {}).filter(([k, v]) => /\bleg\b/i.test(k) && (v?.state === 'severed' || v?.state === 'crippled') && !v?.missing).length;
-    if (badLegs >= 2) return 0;
-    const legPen = badLegs === 1 ? -5 : 0;
-    return Math.max(0, (Number(c.move) || 0) + condMod(c, 'move') + legPen);
+    const base = Math.max(0, (Number(c.move) || 0) + condMod(c, 'move'));
+    const totalLegs = Number(c?.legCount) > 0 ? Number(c.legCount) : 2;
+    const wounds = c?.wounds || {};
+    const badLegKeys = Object.entries(wounds)
+        .filter(([k, v]) => /\bleg\b|foreleg|hind leg/i.test(k) && (v?.state === 'severed' || v?.state === 'crippled') && !v?.missing)
+        .map(([k]) => k.toLowerCase());
+    const badLegs = badLegKeys.length;
+    const transLegs = (Array.isArray(c?.transplanted) ? c.transplanted : [])
+        .filter(k => /\bleg\b|foreleg|hind leg/i.test(k) && !badLegKeys.includes(String(k).toLowerCase())).length;
+    if (badLegs === 0 && transLegs === 0) return base;
+    const efficiency = Math.max(0, totalLegs - badLegs - 0.5 * transLegs) / totalLegs;
+    return Math.floor(base * efficiency);
 }
 
 /** The side whose turn is running now. */

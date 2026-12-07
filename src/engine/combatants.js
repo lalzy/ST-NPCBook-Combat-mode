@@ -6,6 +6,7 @@ import { loadAmmo } from './ammo.js';
 import { formulaVars, evalFormula } from '../core/formula.js';
 import { startPosture } from './posture.js';
 import { startInHand } from './held.js';
+import { locationList } from './locations.js';
 
 const escRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Matches the defense names of the pack (active defenses); nothing when the pack has none. */
@@ -447,6 +448,9 @@ export function buildCombatant(ch, opts, rules, pack = null) {
     // hands that can hold nothing (home-brew noHold): empty, whatever was asked
     if (c.homebrew?.noHold) { c.held = []; if (c.inHand) c.inHand = { primary: '', off: '' }; }
     if (c.inHand) c.startHand = { ...c.inHand };
+    const locs = locationList({ rules }, c);
+    const legs = locs.filter(l => (l.groups || []).includes('leg') || /\bleg\b|foreleg|hind leg/i.test(l.name || ''));
+    c.legCount = legs.length || 2;
     return c;
 }
 

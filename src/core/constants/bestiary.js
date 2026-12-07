@@ -144,13 +144,16 @@ const CORE_CREATURES = [
       traits: [legendary(2), 'Big brain', 'Tireless', 'Double-spells', 'Iron Will', 'Magic Synergy', 'Tough', 'Healthy boy', 'Combat Reflexes'],
       abilities: ['Arcane Missile', 'Arcane Shield', 'Counter-spell', 'Dispel Magic', 'Arcane Storm', 'Teleport', 'Sleep Mist', 'Venom Cloud', 'Paralyzing Toxin', 'Summon Spider', 'Hex', 'Blight'] }, boss),
 
-  // ── hydras (bosses): more heads, more Health as they grow ──
-  creature('hydra_youngling', 'Hydra Youngling', 'Hydra', 12, 'Boss. A young hydra of three heads; every head bites. A party of four will bleed for it.',
-    { attrs: { Vigor: 12 }, sec: { Health: 60 }, skills: { Brawling: 85, Perception: 45, Intimidation: 35 }, traits: ['Tough', 'Thick-skinned', 'Hardy', 'Relentless'] }, boss),
-  creature('hydra_adult', 'Adult Hydra', 'Hydra', 20, 'Boss. A grown hydra of five heads, thick-scaled and regrowing. Bring a raid and fire.',
-    { attrs: { Vigor: 14 }, sec: { Health: 30 }, skills: { Brawling: 90, Perception: 60, Intimidation: 55, Survival: 40 }, traits: [...heads(5), 'Tough', 'Thick-skinned', 'Hardy', 'Healthy boy'] }, boss),
-  creature('hydra_ancient', 'Ancient Hydra', 'Hydra', 30, 'Boss. A swamp-titan of seven heads; each bite could fell an ox. A raid of eight, and not all come home.',
-    { attrs: { Vigor: 20 }, sec: { Health: 22 }, skills: { Brawling: 99, Perception: 75, Intimidation: 80, Survival: 60 }, traits: [...heads(7), 'Tough', 'Thick-skinned', 'Hardy', 'Combat Reflexes'] }, boss),
+  // ── hydras (bosses): 3, 6, and 8 heads; severed heads regrow in 2 turns unless cauterized (fire) or frozen (cold) ──
+  creature('hydra_youngling', 'Young Hydra', 'Hydra', 12, 'Boss. A young hydra of three heads; every head bites, and severed heads regrow in 2 turns unless cauterized or frozen. A party of four will bleed for it.',
+    { attrs: { Vigor: 12 }, sec: { Health: 60 }, skills: { Brawling: 85, Perception: 45, Intimidation: 35 }, traits: ['Tough', 'Thick-skinned', 'Hardy', 'Relentless'] },
+    { ...boss, reactions: [{ trigger: 'if_attacked', action: 'ability', arg: 'Bite Off Head' }] }),
+  creature('hydra_adult', 'Adult Hydra', 'Hydra', 20, 'Boss. A grown hydra of six heads, thick-scaled and regrowing every 2 turns unless cauterized or frozen. Bring a raid and fire.',
+    { attrs: { Vigor: 14 }, sec: { Health: 30 }, skills: { Brawling: 90, Perception: 60, Intimidation: 55, Survival: 40 }, traits: [...heads(6), 'Tough', 'Thick-skinned', 'Hardy', 'Healthy boy'] },
+    { ...boss, reactions: [{ trigger: 'if_attacked', action: 'ability', arg: 'Bite Off Head' }] }),
+  creature('hydra_ancient', 'Ancient Hydra', 'Hydra', 30, 'Boss. A swamp-titan of eight heads; each bite could fell an ox, and severed heads regrow in 2 turns unless cauterized or frozen. A raid of eight, and not all come home.',
+    { attrs: { Vigor: 20 }, sec: { Health: 22 }, skills: { Brawling: 99, Perception: 75, Intimidation: 80, Survival: 60 }, traits: [...heads(8), 'Tough', 'Thick-skinned', 'Hardy', 'Combat Reflexes'] },
+    { ...boss, reactions: [{ trigger: 'if_attacked', action: 'ability', arg: 'Bite Off Head' }] }),
 
   // ── dragons (bosses): the race is the template; age is level, Health and a bigger breath ──
   creature('dragon_wyrmling', 'Dragon Wyrmling', 'Dragon', 12, 'Boss. A young dragon the size of a horse. A hard fight for a party of four.',

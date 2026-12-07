@@ -11,18 +11,19 @@ const arm = (name, extraGroups = []) => ({
   onCripple: { drop: true, text: `${name} crippled: drops what it holds` },
   onSever: { condition: ['Severed limb'], text: `${name} severed`, trait: 'Missing Arm' },
 });
-// a head (decapitation): severed like a limb (twice its Limb Health in one hit, or an aimed critical hit), and the one
-// who loses it is dead. Never crippled
+// a head (decapitation): crippled at Limb Health (then cut damage severs it), or severed in one hit at 2x Limb Health / crit.
+// Severing ALL heads on a creature is instant death (K/O).
 const head = (mod = -40) => ({
-  name: 'head', roll: '', mod, groups: ['face', 'neck'], multOther: 2,
-  sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
+  name: 'head', roll: '', mod, groups: ['head', 'heads', 'face', 'neck'], multOther: 2,
+  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
+  onCripple: { text: 'head crippled (0 limb health — cut damage severs it)' },
   onSever: { dead: true, text: 'head cut off: decapitated' },
 });
 const leg = (name) => ({
   name, roll: '', mod: -20, groups: ['leg', 'legs', 'limb', 'limbs'],
   cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
-  onCripple: { condition: ['Crippled leg'], text: `${name} crippled: can't move` },
-  onSever: { condition: ['Severed limb'], text: `${name} severed (-5 Move; both legs severed = 0 Move)`, trait: 'Missing Leg' },
+  onCripple: { text: `${name} crippled (loses proportional Move)` },
+  onSever: { condition: ['Severed limb'], text: `${name} severed (loses proportional Move; all legs severed = 0 Move)`, trait: 'Missing Leg' },
 });
 const tail = (name) => ({
   name, roll: '', mod: -20, groups: ['tail', 'tails', 'limb', 'limbs'],
@@ -165,7 +166,7 @@ export const CORE_RULES = {
       uncovered: 'all',
       list: [
         { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
-        { name: 'head', roll: '', mod: -20, groups: ['heads', 'neck'], copies: 3, cripple: '', sever: `2 * ${LIMB}`, severTrack: 'total', track: 'total', severOnCrit: true, onSever: { text: 'a head is cut off' } },
+        { name: 'head', roll: '', mod: -20, groups: ['head', 'heads', 'neck'], copies: 3, cripple: LIMB, sever: `2 * ${LIMB}`, severTrack: 'total', track: 'total', severOnCrit: true, onCripple: { text: 'a head is crippled (cut damage severs it)' }, onSever: { text: 'a head is cut off' } },
         leg('left leg'), leg('right leg'),
       ],
     },
