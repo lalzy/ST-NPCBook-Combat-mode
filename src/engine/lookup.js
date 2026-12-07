@@ -252,13 +252,41 @@ export function pickWeapon(c) {
  */
 export function fitsAbility(act, w) {
     if (!w?.ability) return false;
+    // Item consumables/scrolls/wands belong under the dedicated "Use item" action, not generic Ability/Spell
+    if (act && w.item && act.effect === 'ability') return false;
     const k = String(w.ability).trim().toLowerCase();
     if (act?.kinds?.length && !act.kinds.includes(k)) return false;
-    return !(act?.notKinds?.length && act.notKinds.includes(k));
+    if (act?.notKinds?.length && act.notKinds.includes(k)) return false;
+    if (act?.onlyEffects?.length || act?.notEffects?.length) {
+        const effNames = new Set([
+            ...(Array.isArray(w.effects) ? w.effects.map(e => String(e?.name ?? e ?? '').trim().toLowerCase()) : []),
+            ...(Array.isArray(w.hb?.list) ? w.hb.list.map(e => String(e?.name ?? e ?? '').trim().toLowerCase()) : []),
+            ...String(w.effectText || '').split(/[;,]/).map(s => s.trim().toLowerCase().split(/\s+/)[0]),
+        ].filter(Boolean));
+        if (act.onlyEffects?.length && !act.onlyEffects.some(n => effNames.has(String(n).toLowerCase()))) return false;
+        if (act.notEffects?.length && act.notEffects.some(n => effNames.has(String(n).toLowerCase()))) return false;
+    }
+    return true;
 }
 
 /** The abilities `c` has for ability action `act` (all of them without one). */
 export const abilitiesFor = (c, act = null) => (c?.weapons || []).filter(w => fitsAbility(act, w));
+
+/**
+ * Usable inventory items for the "Use item" action:
+ *  - Any consumable / scroll / potion / wand / bomb ability (`w.ability && w.item`) with uses remaining
+ *  - Plus, for Jugglers (`readyFree` includes `skill-throwing`), any throwing weapon with qty remaining (no need to equip)
+ */
+export function usableItemsFor(c) {
+    const isJuggler = (c?.homebrew?.readyFree || []).some(k => String(k).toLowerCase() === 'skill-throwing');
+    return (c?.weapons || []).filter(w => {
+        const hasUses = !(w.uses || []).some(u => pool(c, u.resource).cur < (Number(u.cost) || 1));
+        if (!hasUses) return false;
+        if (w.ability && w.item) return true;
+        if (isJuggler && !w.ability && String(w.skillName || '').toLowerCase() === 'throwing') return true;
+        return false;
+    });
+}
 
 export function pickAbility(st, c, t, act = null) {
     // memory first: the ability this combatant used last, while it can still pay for it (and it fits the action)

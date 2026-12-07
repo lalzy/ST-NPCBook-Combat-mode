@@ -7,7 +7,7 @@
  */
 import { locationIn } from '../engine/locations.js';
 import { rx } from '../core/text.js';
-import { findWeapon, effectOf, POSTURE_ACTION } from '../engine/lookup.js';
+import { findWeapon, effectOf, fitsAbility, POSTURE_ACTION } from '../engine/lookup.js';
 import { packOf } from '../engine/system.js';
 import { posturesOn } from '../engine/posture.js';
 import { aimOf } from '../engine/effects.js';
@@ -255,7 +255,21 @@ function parsePiece(piece, lc, act, env, prevActor, structured) {
     const spot = ab?.anywhere && ym ? { spot: Number(ym[1]) } : {};
     // a move away ("move away from bob 5 yd", "moves back 3 yd"): the move form's − (dir '-')
     const away = env.effect(act.id) === 'move_toward' && /\b(?:away|back)\b/.test(lc.slice(act.index));
-    return { actor, action: act.id, target, weapon, yards: ym && !('spot' in spot) ? Number(ym[1]) : null, raw: piece.trim(), ...spot, ...(posture ? { posture } : {}), ...(targets.length > 1 ? { targets } : {}), ...(away ? { dir: '-' } : {}) };
+    // Auto-reclassify action when LLM wrote "attack" (or wrong ability action) with a spell/music/item/innate ability
+    let actionId = act.id;
+    if (ab?.ability && ['attack', 'ability', 'item'].includes(env.effect(actionId))) {
+        if (ab.item) {
+            const itemAct = (env.rules?.actions || []).find(x => x.effect === 'item');
+            if (itemAct) actionId = itemAct.id;
+        } else {
+            const curEff = effectOf(env.rules, actionId);
+            if (env.effect(actionId) === 'attack' || !fitsAbility(curEff, ab)) {
+                const match = (env.rules?.actions || []).find(x => x.effect === 'ability' && fitsAbility(x, ab));
+                if (match) actionId = match.id;
+            }
+        }
+    }
+    return { actor, action: actionId, target, weapon, yards: ym && !('spot' in spot) ? Number(ym[1]) : null, raw: piece.trim(), ...spot, ...(posture ? { posture } : {}), ...(targets.length > 1 ? { targets } : {}), ...(away ? { dir: '-' } : {}) };
 }
 
 /** The posture named in lowercase text (its name, else one of its words), longest first. */
@@ -304,6 +318,7 @@ export function parseReply(text, st) {
         prefixActor: null,
         effect: (id) => (effectOf(st.rules, id)?.effect || null),
         postures: st.rules.postures?.list || [],
+        rules: st.rules,
     };
     const out = { narration: '', steps: [], unparsed: [], raw, next: st.next };
     // {{user}} (an unfilled macro) means the player

@@ -8,7 +8,7 @@ import { attrRoles, MODES, rollOptions, checkTarget, weaponText, capsOf, narrati
 import { packOf, valueText, diceLabel } from '../../engine/system.js';
 import { attrName } from '../../engine/effects.js';
 import { inTurn } from '../../engine/turns.js';
-import { pool, isReady, isReadyFree, allActionIds, effectOf, actionLabel, pickWeapon, pickAbility, fitsAbility, abilitiesFor, reachText } from '../../engine/lookup.js';
+import { pool, isReady, isReadyFree, allActionIds, effectOf, actionLabel, pickWeapon, pickAbility, fitsAbility, abilitiesFor, usableItemsFor, reachText } from '../../engine/lookup.js';
 import { postureChoices, postureText, costText, postureCost } from '../../engine/posture.js';
 import { formOf, shownFields, fieldLabel } from '../../engine/forms.js';
 import { economyOf, leftOf, costWords, stepCost, capacity, gate } from '../../engine/economy.js';
@@ -25,7 +25,8 @@ export const ANYWHERE = '*anywhere';
 /** The spot the form aims at (yards from the actor), or null: only with Target "Anywhere" and an ability that can. */
 export function formSpot(st, actor, f) {
   if (f.target !== ANYWHERE || !actor) return null;
-  const w = effectOf(st.rules, f.action)?.effect === 'ability' ? actor.weapons.find(x => x.name === f.weapon) : null;
+  const eff = effectOf(st.rules, f.action)?.effect;
+  const w = (eff === 'ability' || eff === 'item') ? actor.weapons.find(x => x.name === f.weapon) : null;
   return w?.anywhere ? Math.max(0, Number(f.spot) || 0) : null;
 }
 
@@ -80,7 +81,7 @@ export function normalizeForm(st, form) {
  */
 export function chargeList(st, actor, f) {
   const eff = effectOf(st.rules, f.action)?.effect;
-  const w = actor && eff === 'ability' ? actor.weapons.find(x => x.name === f.weapon) : null;
+  const w = actor && (eff === 'ability' || eff === 'item') ? actor.weapons.find(x => x.name === f.weapon) : null;
   const n = w && f.target !== ANYWHERE ? chargesOf(actor, effectiveWeapon(st, actor, w, Number(f.power) || 0)) : 1;
   if (n <= 1) return [];
   return Array.from({ length: n }, (_, i) => (i === 0 ? f.target : f.charges?.[i] || f.target));
@@ -95,11 +96,12 @@ const lastOf = (actor, eff) => (eff === 'ability' ? actor.lastAbility : eff === 
 export const itemKey = (w) => String(w?.item || w?.name || '');
 
 /**
- * What the weapon field offers for an action effect. Weapon (attack): what is in hand; Ability: abilities (those of the
- * action's kinds: Core's Spell its spells, its Ability the rest); Swap held (ready): weapons not in hand; Reload: weapons
- * that take shots or shoot an ammo type; anything else: all.
+ * What the weapon field offers for an action effect. Weapon (attack): what is in hand; Ability: character abilities
+ * (Spell: spells, Play: music, Ability: innate/other); Use item (item): consumables + Juggler throwing weapons;
+ * Swap held (ready): weapons not in hand; Reload: weapons that take shots or shoot an ammo type; anything else: all.
  */
 export function offeredWeapons(st, actor, eff, action = null) {
+  if (eff === 'item') return usableItemsFor(actor);
   return actor.weapons.filter(w => (eff === 'attack' ? !w.ability && isReady(st.rules, actor, w)
     : eff === 'ability' ? fitsAbility(action, w)
       : eff === 'ready' ? !w.ability && !isReady(st.rules, actor, w)
@@ -118,9 +120,30 @@ export function playerView(st, form, ui = {}) {
   if (!mine.length) return '<p class="gc-muted">None of your combatants can act. Press Next turn.</p>';
   const f = normalizeForm(st, form);
   const actor = mine.find(c => c.id === f.actor);
-  // Cancel transformation (effect revert) only for one that is transformed
-  // an ability action (Core: Spell, Ability) only for one that has an ability of its kinds
-  const shownAction = (id) => { const e = effectOf(st.rules, id); return (e?.effect !== 'revert' || actor?.shape) && (e?.effect !== 'ability' || !actor || abilitiesFor(actor, e).length > 0); };
+  // Context-aware action filtering: hide actions that cannot be used in the current situation
+  const shownAction = (id) => {
+    const e = effectOf(st.rules, id);
+    if (!e || !actor) return true;
+    if (e.effect === 'revert') return !!actor.shape;
+    if (e.effect === 'ability') return abilitiesFor(actor, e).length > 0;
+    if (e.effect === 'item') return usableItemsFor(actor).length > 0;
+    if (e.effect === 'break_free') return conditions(actor).some(x => x.breakFree);
+    if (e.effect === 'flee') {
+      if (conditions(actor).some(x => x.stuck)) return false;
+      const near = nearestOpponent(st, actor);
+      const escDist = Number(st.rules.escapeDistance) || 30;
+      return !near || dist(actor, near) >= escDist;
+    }
+    if (e.effect === 'wake') {
+      const reach = Number(st.rules.fatigue?.wake?.reach) || 1;
+      return st.combatants.some(c => c !== actor && c.side === actor.side
+        && ((c.status === 'down' && c.exhausted) || conditions(c).some(x => /asleep|sleep/i.test(x.name)))
+        && dist(actor, c) <= reach);
+    }
+    if (e.effect === 'ready') return offeredWeapons(st, actor, 'ready', e).length > 0;
+    if (e.effect === 'reload') return offeredWeapons(st, actor, 'reload', e).length > 0;
+    return true;
+  };
   const actions = [...allActionIds(st.rules).filter(shownAction), { value: FREEFORM, label: '✎ free-form (describe it)' }];
   const free = f.action === FREEFORM;
   // changing posture (rules.postures): pick the posture, with what it costs from the one it is in
@@ -139,7 +162,7 @@ export function playerView(st, form, ui = {}) {
   // what it costs, and whether the actor still has it (the rules' own action resources)
   const g = free ? null : actionGate(st, actor, f, eff);
   const cost = g && !g.free ? costWords(st.rules, g.cost) : '';
-  const canAnywhere = eff?.effect === 'ability' && !!actor.weapons.find(x => x.name === f.weapon)?.anywhere;
+  const canAnywhere = ['ability', 'item'].includes(eff?.effect) && !!actor.weapons.find(x => x.name === f.weapon)?.anywhere;
   const targets = [
     ...(canAnywhere ? [{ value: ANYWHERE, label: 'Anywhere (a spot)' }] : []),
     ...opponents(st, actor).map(o => ({ value: o.id, label: `${o.id} (${dist(o, actor)} yd)` })),
@@ -202,7 +225,7 @@ export function playerView(st, form, ui = {}) {
     </details>` : '';
   // out of range: warned before Do it (doing it anyway spends the action and fails)
   const rangeWarn = (() => {
-    if (free || !['attack', 'ability'].includes(eff?.effect)) return '';
+    if (free || !['attack', 'ability', 'item'].includes(eff?.effect)) return '';
     const w = actor.weapons.find(x => x.name === (f.weapon || lastUsed));
     const t = st.combatants.find(c => c.id === f.target);
     const spot = formSpot(st, actor, f);
@@ -268,8 +291,8 @@ export function actionGate(st, actor, f, eff = effectOf(st.rules, f.action)) {
   } else {
     const lastAb = eff.effect === 'ability' && fitsAbility(eff, actor.weapons.find(x => x.name === actor.lastAbility)) ? actor.lastAbility : '';
     const wName = f.weapon || (eff.effect === 'ability' ? lastAb : eff.effect === 'attack' ? actor.lastWeapon : '');
-    const w = ['attack', 'ability'].includes(eff.effect)
-      ? (wName ? actor.weapons.find(x => x.name === wName) : actor.weapons.find(x => (eff.effect === 'ability' ? fitsAbility(eff, x) : !x.ability)))
+    const w = ['attack', 'ability', 'item'].includes(eff.effect)
+      ? (wName ? actor.weapons.find(x => x.name === wName) : eff.effect === 'item' ? usableItemsFor(actor)[0] : actor.weapons.find(x => (eff.effect === 'ability' ? fitsAbility(eff, x) : !x.ability)))
       : null;
     cost = stepCost(st.rules, eff, actor, w);
   }
@@ -324,7 +347,7 @@ function resourceBar(st, actor) {
   const cap = capacity(st.rules, actor);
   const left = leftOf(st.rules, actor);
   const legacy = economyOf(st.rules).legacy;
-  const pills = Object.keys(cap).map(k => {
+  const pills = Object.keys(cap).filter(k => (Number(cap[k]) || 0) > 0).map(k => {
     const n = Math.max(0, left[k]);
     const out = n <= 0;
     return `<span class="gc-res${out ? ' gc-res-spent' : ''}" title="${esc(`${n} of ${cap[k]} ${k} left this turn`)}">${icon(out ? 'circle-xmark' : 'circle-check')} <b>${esc(k)}</b> ${n}/${esc(cap[k])}${out ? ' · spent' : ''}</span>`;

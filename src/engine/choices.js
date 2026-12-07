@@ -91,9 +91,14 @@ export function effectText(t) {
     return out.join(', ');
 }
 
-/** What a trigger costs, as text ("1 reaction, 1 slot"). */
-export function costText(st, t, spend = []) {
-    return [t.cost ? costWords(st.rules, t.cost) : '', ...spend.filter(s => s.n).map(s => `${s.n} ${s.p.name}`)].filter(Boolean).join(', ');
+/** What a trigger costs, as text ("1 reaction, 4 Fatigue, 1 charge · 5/5 left this fight"). */
+export function costText(st, t, spend = [], x = null) {
+    const k = `${t.src || ''}:${t.name || t.at}`;
+    const usedFight = Number(x?.trigFight?.[k] ?? 0) || 0;
+    const usedTurn = Number(x?.trigTurn?.[k] ?? 0) || 0;
+    const fightTxt = t.perFight ? `1 charge · ${Math.max(0, t.perFight - usedFight)}/${t.perFight} left this fight` : '';
+    const turnTxt = t.perTurn && !t.perFight ? `${Math.max(0, t.perTurn - usedTurn)}/${t.perTurn} left this turn` : '';
+    return [t.cost ? costWords(st.rules, t.cost) : '', ...spend.filter(s => s.n).map(s => `${s.n} ${s.p.name}`), fightTxt, turnTxt].filter(Boolean).join(', ');
 }
 
 /**
@@ -103,7 +108,7 @@ export function costText(st, t, spend = []) {
 export function askReaction(st, x, stage, ctx, list) {
     const q = {
         type: 'react', owner: x.id, stage, what: eventText(stage, ctx),
-        options: list.map(({ t, spend }) => ({ name: t.name || stage, cost: costText(st, t, spend), does: effectText(t) })),
+        options: list.map(({ t, spend }) => ({ name: t.name || stage, cost: costText(st, t, spend, x), does: effectText(t) })),
     };
     const a = Number(answer(st, q));
     return Number.isInteger(a) && a >= 0 && a < list.length ? a : -1;

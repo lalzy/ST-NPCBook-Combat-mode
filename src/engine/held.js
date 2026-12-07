@@ -18,6 +18,11 @@ export const heldName = (w) => String(w?.item || w?.name || '').trim();
 
 /** How many hands `name` (an item or weapon of `c`) takes: the sheet's number (c.itemHands, from its holdable list), else 1. */
 export function handsFor(c, name) {
+    if (c?.homebrew?.oneHandCrossbow) {
+        const k = norm(name);
+        const w = (c.weapons || []).find(x => norm(x.name) === k || norm(x.item) === k);
+        if ((w && (norm(w.skillName) === 'crossbows' || /crossbow/i.test(w.name))) || /crossbow/i.test(String(name || ''))) return 1;
+    }
     const n = (c?.itemHands || {})[norm(name)];
     return Number(n) === 2 ? 2 : 1;
 }

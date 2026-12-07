@@ -117,8 +117,11 @@ export function leftOf(rules, c) {
   const u = usedOf(c);
   return Object.fromEntries(Object.entries(cap).map(([k, n]) => [k, n - (Number(u[k]) || 0)]));
 }
-/** "1 main, 0 move left" */
-export const leftText = (rules, c) => Object.entries(leftOf(rules, c)).map(([k, n]) => `${Math.max(0, n)} ${k}`).join(', ');
+/** "1 main, 0 move left" (hides special 0-capacity kinds like tail when the combatant does not have them) */
+export const leftText = (rules, c) => {
+  const cap = capacity(rules, c);
+  return Object.entries(leftOf(rules, c)).filter(([k]) => (Number(cap[k]) || 0) > 0).map(([k, n]) => `${Math.max(0, n)} ${k}`).join(', ');
+};
 
 function add(c, kind, n) {
   const base = { ...usedOf(c) };

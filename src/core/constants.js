@@ -6,7 +6,7 @@ export const MODULE = 'NPC_Book_Combat';
 export const SHEET_ID = 'NPC_Book_character_sheet';
 
 /** Engine effects an action can map to. Built-in actions use these; rules-pack actions pick one. */
-export const EFFECTS = ['attack', 'ability', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'reload', 'flee', 'surrender', 'posture', 'wake', 'revert', 'break_free', 'none'];
+export const EFFECTS = ['attack', 'ability', 'item', 'skill', 'maneuver', 'move_toward', 'move_away', 'aim', 'ready', 'reload', 'flee', 'surrender', 'posture', 'wake', 'revert', 'break_free', 'none'];
 
 /**
  * The standard actions: rule data, not engine data. The built-in templates list them in their `actions`; rules without

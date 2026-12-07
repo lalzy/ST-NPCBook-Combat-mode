@@ -220,6 +220,7 @@ function conditionOf(x) {
             ? { roll: x.breakFree?.roll && String(x.breakFree.roll.stat || '').trim() ? rollDef(x.breakFree.roll) : null } : null,
         // while it lasts its holder fights on the side of whoever put it on (a tamed beast); it goes back when it ends
         turncoat: x.turncoat === true,
+        puppet: x.puppet === true,
         // it ends on its own when its target is: 'down' (out of the fight) · 'dead' · '' (never)
         until: ['down', 'dead'].includes(x.until) ? x.until : '',
         // triggers (see engine/triggers.js) whoever has it gets while it lasts
@@ -413,6 +414,8 @@ export function normalizeRules(r) {
     out.fleeEndsFight = src.fleeEndsFight === true;
     // the state of the corpse a combatant killed in the fight leaves (what animate effects read; '' = no corpses)
     out.corpseState = String(src.corpseState ?? '').trim().toLowerCase();
+    if (src.spellAttackCurve && typeof src.spellAttackCurve === 'object') out.spellAttackCurve = { ...src.spellAttackCurve };
+    if (src.debuffResistFormula === true) out.debuffResistFormula = true;
     out.downAtHp = formulaOr(src.downAtHp, DEFAULT_RULES.downAtHp, false);
     out.deathAtHp = formulaOr(src.deathAtHp, DEFAULT_RULES.deathAtHp, true);
     out.hpRolls = (Array.isArray(src.hpRolls) ? src.hpRolls : []).filter(x => x && typeof x === 'object').map(normalizeHpRoll);
@@ -534,7 +537,7 @@ export function normalizeRules(r) {
             ...(a.effect === 'posture' ? { posture: String(a.posture || '').trim() } : {}), // the posture it takes ('' = the one named in the step)
             // an ability action's own ability kinds: `kinds` (only these: Core's Spell, ["spell"]) and `notKinds` (all but
             // these: Core's Ability, ["spell"]); neither = every ability. Matched to an ability's kind, case aside
-            ...(a.effect === 'ability' ? { kinds: kindList(a.kinds), notKinds: kindList(a.notKinds) } : {}),
+            ...(a.effect === 'ability' ? { kinds: kindList(a.kinds), notKinds: kindList(a.notKinds), ...(a.onlyEffects?.length ? { onlyEffects: kindList(a.onlyEffects) } : {}), ...(a.notEffects?.length ? { notEffects: kindList(a.notEffects) } : {}) } : {}),
             ...(a.cost !== undefined && String(a.cost).trim() !== '' ? { cost: String(a.cost).trim().toLowerCase() } : {}), // its own cost (economy), instead of its effect's
             ...(normalizeForm(a.form) ? { form: normalizeForm(a.form) } : {}), // its own form fields, instead of rules.actionForms
         }));

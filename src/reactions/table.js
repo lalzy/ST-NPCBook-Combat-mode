@@ -72,7 +72,7 @@ export function rowText(r) {
 export const GENERATE_SYSTEM_PROMPT = `You write reaction tables for a turn-based combat engine. A reaction is a standing order the engine fires by itself during a fight: when its trigger happens, the character does the listed defense or action. Tables never change during a fight, so give each character the few reactions that fit how it fights: its defense when attacked, what it does when an opponent closes in or backs away, and when it gives up (HP low) or an ally falls.
 Reply with one JSON object and nothing else: one key per character id, each a list of reactions:
 {"<id>": [{"when": "<trigger>", "value": <number, only for if_hp_below>, "do": "<defense or action>", "detail": "<weapon, shield or ability name, or empty>"}]}
-Use only the triggers, defenses, actions and names listed. A defense only fits "if_attacked".`;
+Use only the triggers, defenses, actions and names listed. A defense only fits "if_attacked". Use "cast" (not "attack") for spells, "play" for music abilities, "ability" for non-spell innate abilities, and "attack" for weapons.`;
 
 /**
  * The request for one or more characters. chars: [{ key, name, description, details, weapons: [names],

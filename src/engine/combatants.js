@@ -174,8 +174,10 @@ function attackOption(r, dmg, rules) {
     // shots before reloading (the sheet's text: "shots 1(2)")
     const sh = !r.ability && ranged ? parseShots(`${r.note || ''} ${dmg?.note || ''}`) : null;
     if (sh) { w.shots = sh.shots; w.reload = sh.reload; w.loaded = sh.shots; }
+    else if (!r.ability && Number(r.shots) > 0) { w.shots = Number(r.shots); w.reload = Math.max(1, Number(r.reload) || 1); w.loaded = r.loaded !== undefined ? Number(r.loaded) : w.shots; }
     if (r.ability) {
         w.ability = String(r.ability);
+        if (Number(r.tier) > 0) w.tier = Number(r.tier);
         // turns to cast (2+: concentrate, it goes off on the last) · hits 'auto': no roll, no defense, no resistance;
         // 'direct': rolled, no defense
         w.castTime = Math.max(0, Math.floor(Number(r.castTime) || 0));

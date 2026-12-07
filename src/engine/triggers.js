@@ -377,7 +377,9 @@ function go(st, stage, ctx, x, t, { other, vars, spend }) {
     x.trigTurn = { ...(x.trigTurn || {}), [k]: (Number(x.trigTurn?.[k]) || 0) + 1 };
     x.trigFight = { ...(x.trigFight || {}), [k]: (Number(x.trigFight?.[k]) || 0) + 1 };
     const label = `${x.id} ${t.reaction ? 'reacts: ' : ''}${t.name || stage}`;
-    const paidTxt = [t.cost ? costWords(st.rules, t.cost) : '', ...spend.filter(s => s.n).map(s => `${s.n} ${s.p.name}`)].filter(Boolean).join(', ');
+    const fightLeft = t.perFight ? `${Math.max(0, t.perFight - (Number(x.trigFight?.[k]) || 0))}/${t.perFight} left this fight` : '';
+    const turnLeft = t.perTurn && !t.perFight ? `${Math.max(0, t.perTurn - (Number(x.trigTurn?.[k]) || 0))}/${t.perTurn} left this turn` : '';
+    const paidTxt = [t.cost ? costWords(st.rules, t.cost) : '', ...spend.filter(s => s.n).map(s => `${s.n} ${s.p.name}`), fightLeft, turnLeft].filter(Boolean).join(', ');
     // a hidden trigger (hidden: true, a hidden trait's: The Ritual) goes off unseen: nothing of it is logged
     const say = (line) => { if (!t.hidden) log(st, line); };
     // its effect's chance (a d100) comes first: missed, nothing of it is said (armor that doesn't spoil the spell)
@@ -401,7 +403,7 @@ function go(st, stage, ctx, x, t, { other, vars, spend }) {
     // what stopped it: a held item's reaction (a shield's block) names that item (the attacker's wrecks reads it)
     if (!was && ctx.cancel && t.held && t.src) ctx.blockedWith = { by: x, item: String(t.src) };
     // who stopped it: its own (a fizzle: armor spoils the spell) or someone else's (a counter)
-    if (ctx.cancel && !was) ctx.cancelledBy = { own: x === ctx.subject, text: t.text || t.name || '' };
+    if (ctx.cancel && !was) ctx.cancelledBy = { own: x === ctx.subject, by: x, text: t.text || t.name || '' };
 }
 
 /**

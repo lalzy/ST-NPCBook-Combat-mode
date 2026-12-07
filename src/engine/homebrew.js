@@ -207,6 +207,11 @@ export function normalizeMacroDef(d, bad = null) {
     reloadDown: formulaOf(d.reloadDown, params, `${at} reloadDown`, bad), // reloading costs this many actions less (fast reload)
     // a guardian: enemies can't get past it at the allies behind it (single-target attacks and abilities go at it instead)
     guards: d.guards === true,
+    bleedMult: Number(d.bleedMult) > 0 ? Number(d.bleedMult) : 0,
+    noResist: words(d.noResist).map(x => x.toLowerCase()),
+    oneHandCrossbow: d.oneHandCrossbow === true,
+    dualCrossbowReload: d.dualCrossbowReload === true,
+    maxChannels: Number(d.maxChannels) > 0 ? Math.floor(Number(d.maxChannels)) : 0,
     // a wall: it takes no turns and doesn't keep its side in the fight (an obstacle, with solid)
     wall: d.wall === true,
     // solid: nobody moves through it (an ice wall, a rooted tree), except those that pass through solid things (passesSolid)
@@ -373,6 +378,10 @@ function attackFields(d, params, at, bad) {
   if (str(d.selfDestruct)) out.selfDestruct = str(d.selfDestruct).toLowerCase();
   // firstInPath: it travels from the user toward its target and hits the first one not on the user's side in the way
   if (d.firstInPath === true) out.firstInPath = true;
+  if (d.fromAbove === true) out.fromAbove = true;
+  if (d.passThrough === true) out.passThrough = true;
+  if (d.cloneTarget === true) out.cloneTarget = true;
+  if (str(d.tailLimb)) out.tailLimb = str(d.tailLimb).toLowerCase();
   const F = obj(d.frag);
   if (F && parseDamageText(F.damage) && f(F.radius, 'frag.radius')) {
     out.frag = { damage: parseDamageText(F.damage), radius: f(F.radius, 'frag.radius'), skill: f(F.skill, 'frag.skill') || '10',
@@ -553,7 +562,7 @@ function dealTypes(fields, table) {
 /** Rows whose macros only work on themselves (the sheet's `row`): an ability, one attack. */
 const ROW_ONLY = ['ability', 'attack'];
 
-const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, wrecks: [], surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, noSever: false, critRange: 0, needs: [], locked: [], pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
+const emptyEffects = () => ({ missing: [], missingFrom: {}, spareAllies: [], blocks: [], passDown: [], noReactions: [], noCrit: false, noAmbush: false, noHeal: false, noTempHp: false, overfill: false, gorge: false, noResurrect: false, noRegrow: false, wrecks: [], surviveSever: [], finalSever: [], finalTrait: '', noHold: false, mustClose: '', holdFast: null, lifeLocations: '', locationCopies: {}, healTaken: [], costRules2: [], backfires: [], summonBonus: [], guards: false, bleedMult: 1, noResist: [], oneHandCrossbow: false, dualCrossbowReload: false, maxChannels: 1, wall: false, solid: false, passesSolid: false, holdsLine: false, readyFree: [], live: [], costRules: [], severRules: [], triggers: [], actions: 0, actionsTimes: 1, actionCosts: [], immune: [], damageTaken: [], mods: {}, damageDice: [], list: [], scoped: [], attackFx: [], immuneExcept: [], cantDeal: [], phase: '', affects: [], body: '', woundMult: {}, woundMultAt: 'base', injuryCaps: [], noWounds: false, noSever: false, critRange: 0, needs: [], locked: [], pools: {}, immuneConditions: [], liveImmune: [], temporary: 0, temporaryEnd: '', dealEffects: [], reloadDown: 0 });
 
 /**
  * What a character's macros do, from its macros ([{ name, arg | args, from }]) and the definitions.
@@ -628,6 +637,11 @@ export function macroEffects(macros, table, vars = {}) {
       own.add(def.name);
       for (const x of def.aliases) own.add(x);
       if (def.guards) fx.guards = true;
+      if (def.bleedMult > 0) fx.bleedMult *= def.bleedMult;
+      for (const k of def.noResist || []) { const x = fill(k, values).toLowerCase(); if (x && !fx.noResist.includes(x)) fx.noResist.push(x); }
+      if (def.oneHandCrossbow) fx.oneHandCrossbow = true;
+      if (def.dualCrossbowReload) fx.dualCrossbowReload = true;
+      if (def.maxChannels > fx.maxChannels) fx.maxChannels = def.maxChannels;
       if (def.wall) fx.wall = true;
       if (def.solid) fx.solid = true;
       if (def.passesSolid) fx.passesSolid = true;

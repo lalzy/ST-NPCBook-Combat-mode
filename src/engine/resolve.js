@@ -12,7 +12,7 @@ import { byId, log, active, helpless, sideOut, deathThreshold, downThreshold } f
 import { dist, distTo, posText, opponents, nearestOpponent, moveToward, moveAway, moveTo, inReach, clampYards, spotPos, spotOf, spotInReach } from './geometry.js';
 import { space } from './space.js';
 import { emit, collect, firstOf } from './hooks.js';
-import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
+import { defenseWeapon, effectOf, findWeapon, findSkill, pickWeapon, pickAbility, usableItemsFor, findDefense, bestDefense, allowedDefenses, usableDefenses, againMod, defenseKind, isReady, weaponKey, reachText, weaponsOnly, costsOf, shortOf, canAfford, pool, payVerb, poolText, fpText } from './lookup.js';
 import { evalFormula, formulaVars, pairVars } from '../core/formula.js';
 import { locationsOn, findLocation, randomLocation, locationMult, locationCritMult, locationCap, locationArmor, lifeLeft, locationList, landingVars } from './locations.js';
 import { effectiveWeapon, blockedBy, resistCapOf } from './abilityRules.js';
@@ -88,6 +88,50 @@ function killCorpse(st, t) {
   if (t.killedBy && t.status === 'dead') setCorpse(st, t, t.killedBy.state, t.killedBy.w);
 }
 
+/**
+ * Base target number for an attack/spell roll.
+ * When rules.spellAttackCurve is enabled (Core rules rework): spell attacks roll d100 <= (2 * SL) + T, capped at 99
+ * (so natural 100 always remains a critical failure), where T = Tier 1: +10, Tier 2: -50, Tier 3: -99.
+ * Innate abilities and item scrolls/wands (Lore) are exempt.
+ */
+export function spellBaseTarget(st, w) {
+  const sl = Number(w?.skill) || 0;
+  const curve = st?.rules?.spellAttackCurve;
+  if (!curve || w?.ability !== 'spell' || w?.item || String(w?.skillName || '').toLowerCase() === 'lore') return sl;
+  const tier = Number(w.tier) || Number(/^Tier\s+(\d+)/i.exec(String(w.effect || ''))?.[1]) || 1;
+  const off = Number(curve[tier] ?? curve[String(tier)] ?? 0);
+  return Math.min(99, Math.max(0, 2 * sl + off));
+}
+
+/** Resurrect actual dead combatant `t` in place as an undead Zombie under `a`'s control, keeping stats & abilities. */
+function raiseAsZombie(st, a, t, why) {
+  t.status = 'ok';
+  let bonusHp = 0;
+  for (const b of a?.homebrew?.summonBonus || []) {
+    if (!b.only?.length || b.only.includes('zombie')) bonusHp += Number(b.hp) || 0;
+  }
+  t.maxHp = Math.max(1, (Number(t.maxHp) || 10) + bonusHp);
+  t.hp = t.maxHp;
+  if (a) {
+    delete t.homeSide;
+    t.side = a.side;
+    t.controller = a.controller;
+    t.raisedBy = a.id;
+  }
+  delete t.corpse;
+  delete t.risen;
+  t.homebrew = t.homebrew || {};
+  t.homebrew.list = [...(t.homebrew.list || []), { name: 'undead', args: [], from: 'Zombie', text: 'risen zombie' }];
+  t.homebrew.immuneConditions = [...new Set([...(t.homebrew.immuneConditions || []), 'Bleeding*', 'Severed limb', 'Poisoned', 'Frightened', 'Asleep', 'Life ended'])];
+  addCondition(st, t, { name: 'Zombie', kind: 'state', state: 'zombie', permanent: true, source: 'zombie' });
+  for (const b of a?.homebrew?.summonBonus || []) {
+    if (!b.only?.length || b.only.includes('zombie')) {
+      for (const cn of b.condition || []) putCondition(st, a, t, cn);
+    }
+  }
+  log(st, `${t.id} rises as a Zombie${a ? ` under ${a.id}'s control` : ''} (${why}): HP ${t.hp}/${t.maxHp}`);
+}
+
 /** The creature `w` (an animate ability) raises from `c`'s corpse, or '' when its corpse can't be raised. */
 export function animateAs(st, c, w) {
   const state = corpseOf(st, c);
@@ -96,7 +140,7 @@ export function animateAs(st, c, w) {
 
 /**
  * Animate (attack field `animate`): a corpse rises as the Bestiary creature its state names, on the user's side, until
- * it is killed (no time limit). One at a time from a corpse: once the risen one is killed, the corpse can rise again.
+ * it is killed (no time limit). Fresh corpses raised as Zombie resurrect the actual combatant in place as an undead zombie.
  */
 function animateCorpse(st, a, t, w) {
   if (t.status !== 'dead') { log(st, `${w.name}: ${t.id} is not a corpse · nothing happens`); return; }
@@ -104,6 +148,10 @@ function animateCorpse(st, a, t, w) {
   if (!name) { log(st, `${w.name}: ${t.id}'s corpse ${corpseOf(st, t) ? `is ${corpseOf(st, t)}` : 'is gone'} and can't be raised`); return; }
   const was = t.risen ? byId(st, t.risen) : null;
   if (was && ['ok', 'down'].includes(was.status)) { log(st, `${w.name}: ${t.id}'s corpse already walks (${was.id})`); return; }
+  if (name.toLowerCase() === 'zombie') {
+    raiseAsZombie(st, a, t, w.name);
+    return;
+  }
   const [c] = summon(st, { name, count: 1, turns: 0, ...(w.hb?.animateSkills ? { skills: w.hb.animateSkills } : {}) }, a, { LEVEL: levelOf(a, w) });
   if (!c) return;
   c.pos = t.pos;
@@ -533,7 +581,7 @@ export function execStep(st, step, source) {
   }
 
   switch (eff.effect) {
-    case 'attack': case 'ability': {
+    case 'attack': case 'ability': case 'item': {
       actor.lastRoll = null; // symbols / level of this action's own roll only
       let w;
       if (eff.skill) {
@@ -543,9 +591,9 @@ export function execStep(st, step, source) {
       } else if (step.weapon) {
         w = findWeapon(actor, step.weapon);
       } else {
-        w = eff.effect === 'ability' ? pickAbility(st, actor, target, eff) : pickWeapon(actor);
+        w = eff.effect === 'ability' ? pickAbility(st, actor, target, eff) : eff.effect === 'item' ? usableItemsFor(actor)[0] : pickWeapon(actor);
       }
-      if (!w) { skip(`${actor.id}: no ${eff.effect === 'ability' ? 'ability' : 'weapon'} "${step.weapon || '?'}" on sheet`); return; }
+      if (!w) { skip(`${actor.id}: no ${eff.effect === 'item' ? 'item' : eff.effect === 'ability' ? 'ability' : 'weapon'} "${step.weapon || '?'}" on sheet`); return; }
       // a weapon not in hand can't be used: readying it is an action of its own (the rules' ready / Swap held action)
       if (!isReady(st.rules, actor, w)) {
         refund(actor, paid);
@@ -606,12 +654,26 @@ export function execStep(st, step, source) {
       }
       const finishing = source === 'player' && t && !w.ability && helpless(t); // a blow on a helpless foe: no roll, no defense
       if (!t || (!w.ability && !active(t) && !finishing)) { skip(`${actor.id} ${w.name}: no valid target${step.target ? ` (${step.target})` : ''}`); return; }
-      // a guardian in the way (between the attacker and its target): a single-target attack or ability goes at it
-      // instead (an area attack aimed at a spot lands where it is aimed)
-      // firstInPath (a wave): it travels from the user toward its target, and the first one not on the user's side in
-      // its way (within its reach or range) is the one it hits
+      // Nekomata tail-limb check: if the ability requires a specific tail limb (tail (grab) / tail (smash)) and it is crippled or severed, cancel
+      if (w.hb?.tailLimb) {
+        const tw = actor.wounds?.[w.hb.tailLimb];
+        if (tw && (tw.state === 'crippled' || tw.state === 'severed')) {
+          skip(`${actor.id} ${w.name}: ${w.hb.tailLimb} is ${tw.state} · cannot use`);
+          return;
+        }
+      }
+      // a guardian in the way (between the attacker and its target): blocks line-of-fire attacks AND spells (Fireball, Arcane Wave, etc.),
+      // exempting attacks from above (Meteors, Wrath of the Heavens) or pass-through (Chain Lightning)
       if (w.hb?.firstInPath && t) { const f = firstInPath(st, actor, t, w); if (f && f !== t) { log(st, `${actor.id}'s ${w.name} runs into ${f.id} first`); t = f; } }
-      if (!finishing && spotOf(w, step) === null && !hasArea(w) && active(t)) { const g = guardianFor(st, actor, t); if (g) { log(st, `${g.id} guards the way to ${t.id}: ${actor.id}'s ${w.name} goes at ${g.id}`); t = g; } }
+      const guardExempt = !!(w.hb?.fromAbove || w.hb?.passThrough || /chain lightning/i.test(String(w.name || '')) || (w.hb?.area?.center === 'self'));
+      if (!finishing && !guardExempt && active(t)) {
+        const g = guardianFor(st, actor, t);
+        if (g) {
+          log(st, `${g.id} guards the way to ${t.id}: ${actor.id}'s ${w.name} is intercepted by ${g.id}`);
+          t = g;
+          if (step.spot !== undefined && step.spot !== null) step = { ...step, spot: null, target: g.id };
+        }
+      }
       // out of range: it is still tried, so the turn (the action) is spent, but it fails (no roll, its own cost not paid)
       // aimed at a spot (an ability that can target anywhere): the spot's distance is what must be in range
       const spot = spotOf(w, step);
@@ -620,17 +682,22 @@ export function execStep(st, step, source) {
       // a charged ability (macro deliver: a missile or a touch held ready) goes off with the delivery roll
       if (held && w.hb?.deliver) { deliverCharge(st, actor, t, w, held, step); return; }
       if (!canAfford(actor, w, st)) { const sh = shortOf(actor, w, st); skip(`${actor.id} ${w.name}: ${sh.pool.kind === 'ammo' ? 'out of' : 'not enough'} ${sh.pool.name} (needs ${sh.need}, has ${sh.pool.cur})`); actor.charging = null; return; }
-      // a cast time of 2+ turns: concentrate, and it goes off on the last one (paid then)
+      // a cast time of 2+ turns: concentrate, and it goes off on the last one (paid then); charging spends ALL actions for the turn
       if (w.ability && Number(w.castTime) > 1) {
         const ch = actor.charging;
         if (!ch) {
           actor.charging = { weapon: w.name, target: t.id, location: step.location || null, done: 1, turn: Number(st.turnNo) || 0, power: w.power || 0, ...(spot !== null ? { spot } : {}) };
+          for (const k of Object.keys(actor.actions || {})) actor.actions[k] = 0;
           log(st, `${actor.id} begins casting ${w.name}${spot !== null ? ` at a spot ${spot} yd away` : t !== actor ? ` at ${t.id}` : ''} (1/${w.castTime} turns)`);
           return;
         }
         if (ch.turn === (Number(st.turnNo) || 0)) { skip(`${actor.id} is already concentrating on ${w.name} this turn`); return; }
         ch.done += 1; ch.turn = Number(st.turnNo) || 0;
-        if (ch.done < w.castTime) { log(st, `${actor.id} concentrates on ${w.name} (${ch.done}/${w.castTime} turns)`); return; }
+        if (ch.done < w.castTime) {
+          for (const k of Object.keys(actor.actions || {})) actor.actions[k] = 0;
+          log(st, `${actor.id} concentrates on ${w.name} (${ch.done}/${w.castTime} turns)`);
+          return;
+        }
         actor.charging = null;
         log(st, `${actor.id} finishes casting ${w.name}`);
       }
@@ -653,7 +720,15 @@ export function execStep(st, step, source) {
       countUse(actor, w, st);
       // triggers 'cast': an ability is used and paid for (cancel: countered, the cost stays spent)
       const cast = w.ability ? runTriggers(st, 'cast', { subject: actor, other: t, w, vars: { ...useVars } }) : {};
-      if (cast.cancel) { log(st, cast.cancelledBy?.own ? `${actor.id} ${w.name} fizzles${cast.cancelledBy.text ? ` (${cast.cancelledBy.text})` : ''}` : `${actor.id} ${w.name} is countered`); return; }
+      if (cast.cancel) {
+        log(st, cast.cancelledBy?.own ? `${actor.id} ${w.name} fizzles${cast.cancelledBy.text ? ` (${cast.cancelledBy.text})` : ''}` : `${actor.id} ${w.name} is countered`);
+        // Magically Charged: countering a spell still triggers +10 Move for 2 turns even though the spell never hits!
+        if (!cast.cancelledBy?.own && w.ability === 'spell') {
+          const charged = [cast.cancelledBy?.by, t].filter((c, i, arr) => c && arr.indexOf(c) === i && (c.homebrew?.list || []).some(e => e.name === 'magically-charged'));
+          for (const c of charged) putCondition(st, actor, c, 'Magically Charged', { w });
+        }
+        return;
+      }
       // its own triggers did something (a summon): not "no automatic effect" (effects.js applyEffect)
       if (dec.fired || cast.fired) st.trigFx = `${actor.id}|${w.name}`;
       // conditions that last a number of uses (uses + only: a prayer for the next holy spell) count this one
@@ -970,6 +1045,17 @@ function reloadStep(st, c, w, all = false) {
     if (w.ammo && w.reloadWith) { loadAmmo(w, w.reloadWith); delete w.reloadWith; }
     if (w.shots) w.loaded = w.shots;
     w.reloading = 0;
+    // Wild Wild West: reloading a crossbow while dual-wielding crossbows reloads BOTH!
+    const isXbow = (x) => x && (norm(x.skillName) === 'crossbows' || /crossbow/i.test(String(x.name || '')));
+    if (c.homebrew?.dualCrossbowReload && isXbow(w)) {
+      for (const other of (c.weapons || [])) {
+        if (other !== w && isXbow(other) && other.shots && isReady(st.rules, c, other) && Number(other.loaded) < Number(other.shots)) {
+          other.loaded = other.shots;
+          other.reloading = 0;
+          log(st, `${c.id} also reloads ${other.name} (Wild Wild West)`);
+        }
+      }
+    }
     log(st, `${c.id} reloads ${w.name}${what}${w.shots ? ` (${w.shots} shot${w.shots === 1 ? '' : 's'})` : ''}`);
   } else log(st, `${c.id} reloads ${w.name}${what} (${w.reloading}/${w.reload} turns)`);
 }
@@ -1153,8 +1239,9 @@ function directAbility(st, a, t, w, mod) {
   const ally = t.side === a.side;
   const parts = [...condParts(a, ally ? 'skill' : 'attack', w), ...(ally ? [] : theirs(t, condParts(t, 'attacked', w))), { label: 'mod', n: Number(mod) || 0 }, { label: 'range', n: t !== a ? rangeMod(st, w, dist(a, t)) : 0 }, ...(ally ? [] : collect('attackMods', st, a, t, w))].filter(x => x.n);
   const bonus = sumParts(parts);
-  const value = cappedSkill(st, a, t, w, w.skill + bonus);
-  let r = check(st, value, { extra: diceMod(a, ally ? 'skill' : 'attack', w, ally ? null : t), parts: mathParts(w.name, w.skill, parts, value) });
+  const baseTarget = spellBaseTarget(st, w);
+  const value = cappedSkill(st, a, t, w, baseTarget + bonus);
+  let r = check(st, value, { extra: diceMod(a, ally ? 'skill' : 'attack', w, ally ? null : t), parts: mathParts(w.name, baseTarget, parts, value) });
   a.lastRoll = lastRollOf(r);
   log(st, `${a.id} ${w.name} → ${t.id === a.id ? 'self' : t.id}${bonus ? ` (${signed(bonus)})` : ''}: ${describeRoll(r)}`);
   r = rollStage(st, a, t, w, r);
@@ -1232,6 +1319,10 @@ export function runExpire(st, E) {
   killNow(st, c, `${E.name} runs its course`, E.die);
   if (!E.rise) return;
   const by = byId(st, E.by) || null;
+  if (String(E.rise).toLowerCase() === 'zombie') {
+    raiseAsZombie(st, by, c, E.name);
+    return;
+  }
   const [r] = summon(st, { name: E.rise, count: 1, turns: 0, skills: E.skills || '' }, by, { LEVEL: Number(E.level) || 0 });
   if (!r) return;
   r.pos = structuredClone(c.pos);
@@ -1251,6 +1342,17 @@ function hitExtras(st, a, t, w, margin) {
   if (H.resurrect) resurrect(st, a, t, w);
   if (H.regrow && ['ok', 'down'].includes(t.status)) regrow(st, t, w);
   if (H.reattach && ['ok', 'down'].includes(t.status)) reattach(st, t, w);
+  // Shapeshifter Clone Form: copies target's weapons, stats, and traits while retaining own racial traits
+  if (H.cloneTarget && a && t && t !== a) {
+    a.attrs = structuredClone(t.attrs || a.attrs);
+    a.weapons = [...(a.weapons || []).filter(x => x.name === w.name), ...structuredClone(t.weapons || [])];
+    a.skills = structuredClone(t.skills || a.skills);
+    a.defense = t.defense;
+    const ownList = a.homebrew?.list || [];
+    const merged = [...ownList, ...(t.homebrew?.list || []).filter(e => !ownList.some(o => o.name === e.name))];
+    a.homebrew = { ...(t.homebrew || {}), ...(a.homebrew || {}), list: merged };
+    log(st, `${a.id} clones ${t.id}'s form (weapons, stats, and traits copied)`);
+  }
   // extraTurn: one more turn for the user right after this one (turns.js endTurn)
   if (H.extraTurn && a && a.status === 'ok') { a.extraTurns = (Number(a.extraTurns) || 0) + 1; log(st, `${a.id} gets another turn after this one`); }
   // gorge (home-brew: The Last Supper): a corpse it eats gives it the corpse's max health, on top of its own (uncapped)
@@ -1664,8 +1766,9 @@ export function attack(st, a, t, w, mod, location = null, { noWait = false } = {
   ].filter(x => x.n);
   const bonus = sumParts(parts);
   a.aimed = false; a.aimTurns = 0;
-  const value = cappedSkill(st, a, t, w, w.skill + bonus);
-  const math = mathParts(w.name, w.skill, parts, value);
+  const baseTarget = spellBaseTarget(st, w);
+  const value = cappedSkill(st, a, t, w, baseTarget + bonus);
+  const math = mathParts(w.name, baseTarget, parts, value);
   const hitsOf = (margin) => (rof > 1 && rf.hits ? Math.max(1, Math.min(rof, Math.floor(evalFormula(rf.hits, { MARGIN: margin, ROF: rof, RECOIL: Number(w.recoil) || 1 }) ?? 1))) : 1);
   const extra = diceMod(a, 'attack', w, t);
   if (p.defense.model === 'passive') {
@@ -2132,7 +2235,9 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   const moreOwn = a && n > 0 && !w.noOwnDice ? Math.max(0, Math.round(condMod(a, 'damage_dice', w))) + (Number(a.ownDice) || 0) : 0;
   const count = (critEffect === 'double' ? (n + moreOwn) * 2 : n + moreOwn);
   // from the off-hand (counting hands): the rules' held.offHandDamage ({DAMAGE}-free formula: 0.5 = half)
-  if (w.offHand && st.rules.held?.offHandDamage) { const f = evalFormula(st.rules.held.offHandDamage, a ? formulaVars(a) : {}); if (Number.isFinite(f) && f >= 0) factor *= f; }
+  // Wild Wild West waives the off-hand damage penalty for crossbows
+  const waiveOffHand = !!(a?.homebrew?.oneHandCrossbow && /crossbow/i.test(String(w?.skillName || w?.item || w?.name || '')));
+  if (w.offHand && !waiveOffHand && st.rules.held?.offHandDamage) { const f = evalFormula(st.rules.held.offHandDamage, a ? formulaVars(a) : {}); if (Number.isFinite(f) && f >= 0) factor *= f; }
   // dice of other sizes (1d8 + 2d6): doubled / maxed on a critical like the rest
   const extra = [...(Array.isArray(a?.homebrew?.damageDice) ? a.homebrew.damageDice : []), ...scopedDice(a, w)]; // dice from home-brew macros (mods.damage "1d6")
   const more = [...(Array.isArray(w.damage.more) ? w.damage.more : []), ...extra].map(m => ({ n: critEffect === 'double' ? m.n * 2 : m.n, sides: m.sides }));

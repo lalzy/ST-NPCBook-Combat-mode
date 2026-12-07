@@ -240,11 +240,31 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     // triggers 'condition': it is about to be put on (cancel: it isn't; `only` names conditions)
     if (runTriggers(st, 'condition', { subject: t, other: by, name: def.name, vars: { ...vars } }).cancel) { log(st, `${t.id} is not ${def.name}`); return null; }
     // conditions[].resist: a roll as it is put on; made, and it isn't put on (whatever else the hit did still happens)
-    if (def.resist) {
+    if (def.resist && !nameMatches(t?.homebrew?.noResist, def.name)) {
         const R = rollOf(def.resist, vars);
-        const r = conditionRoll(st, t, R, w);
-        log(st, `${t.id} resists ${def.name}: ${attrName(t, R.stat, packOf(st))}${R.mod ? ` ${signed(R.mod)}` : ''} ${describeRoll(r)} → ${r.success ? `not ${def.name}` : `fails, ${def.name}`}`);
-        if (r.success) return null;
+        // Core debuff resistance rework: spell debuffs roll d100 <= 50 + 10 * (casterAttr - targetAttr) to TRIGGER
+        if (st.rules?.debuffResistFormula && w?.ability === 'spell' && !def.instant && by && by !== t) {
+            const cAttr = attrValue(by, R.stat) || attrValue(by, 'Acuity') || 5;
+            const tAttr = attrValue(t, R.stat) || 5;
+            const target = Math.max(0, Math.min(100, 50 + 10 * (cAttr - tAttr) - condMod(t, 'resist', w)));
+            const r = check(st, target, { extra: diceMod(t, 'resist', w) });
+            log(st, `${by.id}'s ${def.name} vs ${t.id} (${R.stat} ${cAttr} vs ${tAttr}, target ${target}): ${describeRoll(r)} → ${r.success ? def.name : 'resisted'}`);
+            if (!r.success) return null;
+        } else {
+            const r = conditionRoll(st, t, R, w);
+            log(st, `${t.id} resists ${def.name}: ${attrName(t, R.stat, packOf(st))}${R.mod ? ` ${signed(R.mod)}` : ''} ${describeRoll(r)} → ${r.success ? `not ${def.name}` : `fails, ${def.name}`}`);
+            if (r.success) return null;
+        }
+    }
+    // Channelled weapon imbues: cap simultaneous Channelled elements at maxChannels (default 1, It is glowing! = 2)
+    if (/^Channelled /i.test(def.name)) {
+        const cap = Math.max(1, Number(t?.homebrew?.maxChannels) || 1);
+        const existing = conditions(t).filter(y => /^Channelled /i.test(y.name) && y.name.toLowerCase() !== def.name.toLowerCase());
+        while (existing.length >= cap) {
+            const drop = existing.shift();
+            t.conditions = conditions(t).filter(z => z !== drop);
+            log(st, `${t.id}'s ${drop.name} fades (max ${cap} imbued element${cap === 1 ? '' : 's'})`);
+        }
     }
     const mods = {};
     for (const [k, f] of Object.entries(def.mods || {})) { const v = perTurnValue(f, vars).n; if (v) mods[k] = v; } // dice are rolled now ("1d6" armor)
@@ -275,6 +295,8 @@ export function putCondition(st, by, t, name, { margin = 0, injury = 0, source =
     if (def.breakFree) x.breakFree = structuredClone(def.breakFree);
     // fights for the one who put it on while it lasts (syncTurncoats)
     if (def.turncoat && by && by !== t) { x.turncoat = true; x.from = by.id; syncTurncoats(st); }
+    // temporarily controlled (puppet: switches controller without flipping side / auto-winning combat)
+    if (def.puppet && by && by !== t) { x.puppet = true; x.from = by.id; syncTurncoats(st); }
     // temporary health does nothing for one with noTempHp (home-brew): the condition holds no absorb
     if (def.absorb && !t.homebrew?.noTempHp) { const n = Math.max(0, Math.round(perTurnValue(def.absorb, vars).n)); if (n) x.absorb = n; }
     if (def.blocksHits) { const n = Math.max(0, Math.round(perTurnValue(def.blocksHits, vars).n)); if (n) x.blocksHits = n; }
@@ -349,10 +371,14 @@ function applyPerTurn(st, c, x, onHp) {
         const key = k.toLowerCase();
         if (key === 'hp') {
             if (n > 0 && healBlocked(c)) continue; // no healing reaches it (regeneration does nothing)
+            let delta = n;
+            if (delta < 0 && /^bleeding\b|^severed limb$/i.test(String(x.name || '')) && Number(c?.homebrew?.bleedMult) > 1) {
+                delta = Math.round(delta * Number(c.homebrew.bleedMult));
+            }
             const before = c.hp;
-            c.hp = n > 0 ? Math.max(c.hp, Math.min(c.maxHp > 0 ? c.maxHp : c.hp + n, c.hp + n)) : c.hp + n;
+            c.hp = delta > 0 ? Math.max(c.hp, Math.min(c.maxHp > 0 ? c.maxHp : c.hp + delta, c.hp + delta)) : c.hp + delta;
             if (c.hp === before) continue;
-            log(st, `${c.id} ${x.name}: ${n > 0 ? `regains ${c.hp - before}` : `loses ${before - c.hp}`} HP${how} · HP ${c.hp}/${c.maxHp}`);
+            log(st, `${c.id} ${x.name}: ${delta > 0 ? `regains ${c.hp - before}` : `loses ${before - c.hp}`} HP${how} · HP ${c.hp}/${c.maxHp}`);
             onHp?.(c, before, x);
             continue;
         }
@@ -397,7 +423,13 @@ export function startOwnTurn(st, c) {
 }
 
 export const effDr = (c, w = null) => Math.max(0, (Number(c.dr) || 0) + condMod(c, 'dr', w));
-export const effMove = (c) => (conditions(c).some(x => x.stuck) || liveFlag(c, 'stuck') ? 0 : Math.max(0, (Number(c.move) || 0) + condMod(c, 'move')));
+export function effMove(c) {
+    if (conditions(c).some(x => x.stuck) || liveFlag(c, 'stuck')) return 0;
+    const badLegs = Object.entries(c?.wounds || {}).filter(([k, v]) => /\bleg\b/i.test(k) && (v?.state === 'severed' || v?.state === 'crippled') && !v?.missing).length;
+    if (badLegs >= 2) return 0;
+    const legPen = badLegs === 1 ? -5 : 0;
+    return Math.max(0, (Number(c.move) || 0) + condMod(c, 'move') + legPen);
+}
 
 /** The side whose turn is running now. */
 export const actingSide = (st) => (st.phase === 'player' ? 'player' : 'enemy');
@@ -726,6 +758,10 @@ export function rearm(c, name) {
  */
 export function onDamaged(st, t, injury) {
     if (!(injury > 0) || !t) return;
+    if (t.charging) {
+        log(st, `${t.id} loses concentration on ${t.charging.weapon} (hurt)`);
+        t.charging = null;
+    }
     syncRaceForm(st, t); // a form beaten down ends
     const gone = conditions(t).filter(x => x.endOnDamage);
     if (gone.length) { t.conditions = conditions(t).filter(x => !gone.includes(x)); syncFormAttacks(t); log(st, `${t.id} is no longer ${gone.map(x => x.name).join(', ')} (hurt)`); }
@@ -743,7 +779,9 @@ export function onDamaged(st, t, injury) {
 
 /**
  * Turncoats (conditions[].turncoat: a tamed beast): one with such a condition fights on the side of whoever put it on,
- * with that one's controller; when the condition is gone it goes back to its own side.
+ * with that one's controller; when the condition is gone it goes back to its own side (auto-wins if no enemies left).
+ * Puppets (conditions[].puppet: By the power of my Quil!): temporarily controlled by whoever put it on (switches
+ * controller so you act out its turn), WITHOUT flipping its side or triggering auto-win in checkOver().
  */
 export function syncTurncoats(st) {
     for (const c of st.combatants) {
@@ -757,6 +795,21 @@ export function syncTurncoats(st) {
             c.side = c.homeSide.side; c.controller = c.homeSide.controller;
             delete c.homeSide;
             log(st, `${c.id} goes back to its own side`);
+        }
+
+        // Separate puppet system: temporarily switch controller without changing side
+        const p = conditions(c).find(y => y.puppet && y.from);
+        const master = p ? st.combatants.find(o => o.id === p.from) : null;
+        if (master && !c.homeSide) {
+            if (c.homeController === undefined && c.controller !== master.controller) {
+                c.homeController = c.controller;
+                c.controller = master.controller;
+                log(st, `${c.id} is under ${master.id}'s control (${p.name})`);
+            }
+        } else if (!p && c.homeController !== undefined) {
+            c.controller = c.homeController;
+            delete c.homeController;
+            log(st, `${c.id} regains control of itself`);
         }
     }
 }

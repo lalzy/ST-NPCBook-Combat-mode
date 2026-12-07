@@ -13,7 +13,7 @@ import { check, describeRoll, packOf, lastRollOf } from './system.js';
 import { log, byId } from './state.js';
 import { condMod, diceMod, resists, applyEffect, fxOf, helpfulOf } from './effects.js';
 import { usableDefenses, bestDefense } from './lookup.js';
-import { applyDamage, stopsHit, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll, damageParts, spareOwn, corpseOf } from './resolve.js';
+import { applyDamage, stopsHit, rangeMod, aimBonusFor, defenseMod, hasDc, saveAbility, hitConditions, opposedRoll, damageParts, spareOwn, corpseOf, spellBaseTarget } from './resolve.js';
 import { parseDamageText } from './homebrew.js';
 import { levelOf } from './homebrew.js';
 import { spotPos, spotOf, dist, distTo, posText, scatter, inWall } from './geometry.js';
@@ -70,7 +70,7 @@ export function areaAttack(st, a, t, w, step = {}) {
     if (!(w.ability && (w.hits === 'auto' || dc))) {
         const bonus = (a.aimed ? aimBonusFor(st, a, w) : 0) + condMod(a, w.ability ? 'skill' : 'attack', w) + (Number(step.mod) || 0) + (spot !== null ? rangeMod(st, w, spot) : selfCentred || !t ? 0 : rangeMod(st, w, dist(a, t)));
         a.aimed = false; a.aimTurns = 0;
-        const r = check(st, w.skill + bonus, { extra: diceMod(a, w.ability ? 'skill' : 'attack', w, selfCentred ? null : t) });
+        const r = check(st, spellBaseTarget(st, w) + bonus, { extra: diceMod(a, w.ability ? 'skill' : 'attack', w, selfCentred ? null : t) });
         placed = r.margin;
         placedRoll = { total: r.total, margin: r.margin, success: r.success };
         a.lastRoll = lastRollOf(r);
