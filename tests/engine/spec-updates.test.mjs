@@ -140,23 +140,23 @@ test('Hit locations separate primary arm / off arm and track 1 vs 2 severed legs
 
     const leftLeg = st.rules.hitLocations.list.find(l => l.name === 'left leg');
     const rightLeg = st.rules.hitLocations.list.find(l => l.name === 'right leg');
-    locationWound(st, e, leftLeg, 3, { name: 'Sword' });
+    locationWound(st, e, leftLeg, 3, { name: 'Sword', damage: { type: 'cut' } });
     assert.notEqual(e.wounds?.['left leg']?.state, 'severed', '3 damage must NOT sever LimbHealth 2');
 
     // Now 4 damage severs left leg -> 1 leg severed = -5 Move (move 6 -> 1), NOT 0!
-    locationWound(st, e, leftLeg, 4, { name: 'Sword' });
+    locationWound(st, e, leftLeg, 4, { name: 'Sword', damage: { type: 'cut' } });
     assert.equal(e.wounds?.['left leg']?.state, 'severed', '4 damage (>= 2 * 2) MUST sever LimbHealth 2');
     assert.equal(effMove(e), 3, '1 of 2 legs severed must reduce Move proportionally (6 * 1/2 = 3)');
 
     // Severing right leg too -> BOTH legs severed = 0 Move!
-    locationWound(st, e, rightLeg, 4, { name: 'Sword' });
+    locationWound(st, e, rightLeg, 4, { name: 'Sword', damage: { type: 'cut' } });
     assert.equal(effMove(e), 0, '2 severed legs must reduce Move to 0 (cannot move)');
 
     // Duelist works when off arm is severed
     const duelist = plain('Duelist', [{ name: 'duelist', args: ['5'], from: 'Duelist', row: 'trait' }], { defense: 10 });
     const stD = setup([[duelist, 'player', 0], [foe, 'enemy', 1]]);
     const d = by(stD, 'duelist');
-    locationWound(stD, d, stD.rules.hitLocations.list.find(l => l.name === 'off arm'), 20, { name: 'Axe' });
+    locationWound(stD, d, stD.rules.hitLocations.list.find(l => l.name === 'off arm'), 20, { name: 'Axe', damage: { type: 'cut' } });
     assert.equal(d.wounds?.['off arm']?.state, 'severed');
     // Check Duelist bonus still applies (HANDS_USED <= 1)
     assert.ok(d.homebrew?.list?.some(x => x.name === 'duelist'));
@@ -508,12 +508,12 @@ test('Hydra heads sever even with Awesome Beast, regrow in 2 turns, cauterize wi
     assert.notEqual(h.wounds['head 3'].state, 'severed');
 });
 
-test('Bridge-cover is free, auto-triggering (ask: false), and works with any melee weapon', () => {
+test('Bridge-cover auto-triggers (ask: false), the first each round free, and works with any melee weapon', () => {
     const bc = CORE_EFFECTS.find(e => e.name === 'bridge-cover');
     assert.ok(bc, 'bridge-cover effect must exist');
     assert.equal(bc.defaults.weapon, 'melee');
     assert.equal(bc.on[0].ask, false, 'Bridge-cover must auto-trigger without asking');
-    assert.ok(!bc.on[0].pay, 'Bridge-cover must be free (no Fatigue cost)');
+    assert.equal(bc.on[0].pay.Fatigue, 'min(1, {USES_TURN})', 'Bridge-cover: the first each round free, each after it 1 Fatigue');
     assert.ok(bc.on[0].if.includes('{HELD_MELEE} > 0'), 'Bridge-cover requires a melee weapon');
 });
 

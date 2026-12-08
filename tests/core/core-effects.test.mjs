@@ -55,9 +55,9 @@ test('every core effect reads, and the conditions they bring are in the rules', 
 test('actions: extra primary, minor becomes primary, extra minor', () => {
     const st = duel(plain('ash', {}, [trait('extra-primary')]), plain('bo', {}, [trait('minor-to-primary')]),
         [{ name: 'cy', ch: plain('cy', {}, [trait('extra-minor')]), side: 'player', controller: 'user', pos: 0 }]);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 2, minor: 1 });
-    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 2, minor: 0 });
-    assert.deepEqual(leftOf(st.rules, by(st, 'cy')), { primary: 1, minor: 2 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 2, minor: 1, tail: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 2, minor: 0, tail: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'cy')), { primary: 1, minor: 2, tail: 0 });
 });
 
 test('on a weapon: armor-pierce, sunder, knockdown, disarm, drain', () => {

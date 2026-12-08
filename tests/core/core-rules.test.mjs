@@ -34,9 +34,9 @@ test('the Core rules and core effects read without problems', () => {
     assert.equal(normalizeMacroDefs(CORE_EFFECTS, bad).length, CORE_EFFECTS.length);
     assert.deepEqual(bad, []);
     const r = normalizeRules(CORE_RULES);
-    assert.deepEqual(r.economy.kinds.map(k => k.name), ['primary', 'minor']);
-    assert.equal(r.hitLocations.list.find(l => l.name === 'left arm').severOnCrit, true);
-    assert.deepEqual(r.hitLocations.list.find(l => l.name === 'left arm').onSever.condition, ['Severed limb']);
+    assert.deepEqual(r.economy.kinds.map(k => k.name), ['primary', 'minor', 'tail']);
+    assert.equal(r.hitLocations.list.find(l => l.name === 'off arm').severOnCrit, true);
+    assert.deepEqual(r.hitLocations.list.find(l => l.name === 'off arm').onSever.condition, ['Severed limb']);
     assert.deepEqual(r.countUp, ['Fatigue']);
     assert.equal(r.fatigue.wake.onHit, true);
 });
@@ -71,7 +71,7 @@ test('a reaction\'s bonus scales it (× (1 + bonus / 100)), a penalty counts fla
     // Shield 80 +20: 0.9 × 80 × 1.2 = 86.4 → 86, an 87 fails
     let st = duel(soldier('ash'), lucky('bo', 80, 20));
     forceDice(10, 87, 3); swing(st); clearForcedDice();
-    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Shield \+20/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue, \d+\/\d+ left this turn\): Shield \+20/.test(l)), st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
     st = duel(soldier('ash'), lucky('bo', 80, 20));
     forceDice(10, 86); swing(st); clearForcedDice();
@@ -92,7 +92,7 @@ test('a block (shield) rolls the Shield skill (untrained: Vigor), on the reactio
     forceDice(10, 54); swing(st); clearForcedDice();
     assert.equal(by(st, 'bo').hp, 10, st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').fp, 13);
-    assert.ok(st.turnLog.some(l => /bo reacts: Block \(2 Fatigue\): Shield/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /bo reacts: Block \(2 Fatigue, \d+\/\d+ left this turn\): Shield/.test(l)), st.turnLog.join('\n'));
     // failed (55 > 54): the hit lands, and no other reaction on the same hit
     st = duel(soldier('ash'), withShield('bo'));
     forceDice(10, 55, 3); swing(st); clearForcedDice();
@@ -102,7 +102,7 @@ test('a block (shield) rolls the Shield skill (untrained: Vigor), on the reactio
     const shieldOnly = (name) => { const s = soldier(name, { shield: true }); return { ...s, macros: s.macros.filter(m => m.name === 'block') }; };
     st = duel(soldier('ash'), shieldOnly('bo'));
     forceDice(10, 24, 3); swing(st); clearForcedDice();
-    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue\): Vigor \(no Shield\)/.test(l)), st.turnLog.join('\n'));
+    assert.ok(st.turnLog.some(l => /Block \(2 Fatigue, \d+\/\d+ left this turn\): Vigor \(no Shield\)/.test(l)), st.turnLog.join('\n'));
     assert.equal(by(st, 'bo').hp, 5, st.turnLog.join('\n'));
     st = duel(soldier('ash'), shieldOnly('bo'));
     forceDice(10, 23); swing(st); clearForcedDice();
@@ -146,14 +146,14 @@ test('100 is a fumble: no minor action next turn', () => {
     endTurn(st);
     st.phase = 'enemyDone'; endTurn(st);
     startPlayerTurn(st);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 1, minor: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 1, minor: 0, tail: 0 });
 });
 
 test('a critical aimed at an arm severs it: what it held is dropped, a bleeding severed limb', () => {
     const st = duel();
-    forceDice(1, 1, 1); swing(st, { location: 'right arm' }); clearForcedDice();
+    forceDice(1, 1, 1); swing(st, { location: 'primary arm' }); clearForcedDice();
     const bo = by(st, 'bo');
-    assert.equal(bo.wounds['right arm'].state, 'severed', st.turnLog.join('\n'));
+    assert.equal(bo.wounds['primary arm'].state, 'severed', st.turnLog.join('\n'));
     assert.ok(bo.conditions.some(c => c.name === 'Severed limb'));
     assert.ok(st.turnLog.some(l => /bo drops/.test(l)));
 });
@@ -182,7 +182,7 @@ test('an ally within 1 yard wakes it with a primary action', () => {
     assert.equal(ash.status, 'down');
     playerAction(st, { actor: 'cy', action: 'wake', target: 'ash' });
     assert.equal(ash.status, 'ok', st.turnLog.join('\n'));
-    assert.deepEqual(leftOf(st.rules, by(st, 'cy')), { primary: 0, minor: 1 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'cy')), { primary: 0, minor: 1, tail: 0 });
 });
 
 test('Fatigue counts up: shown as what was gained, typed in the same way', async () => {
@@ -214,7 +214,7 @@ test('First Aid ends bleeding; a tourniquet one severed limb; cure ends what it 
     cy.conditions = [
         { name: 'Bleeding 2', kind: 'state', source: 'x', turns: 1, permanent: true, perTurn: { hp: '-2' } },
         { name: 'Bleeding 1', kind: 'state', source: 'y', turns: 1, permanent: true, perTurn: { hp: '-1' } },
-        { name: 'Severed limb', kind: 'state', source: 'wound:left arm', turns: 1, permanent: true, perTurn: { hp: '-2' } },
+        { name: 'Severed limb', kind: 'state', source: 'wound:off arm', turns: 1, permanent: true, perTurn: { hp: '-2' } },
         { name: 'Severed limb', kind: 'state', source: 'wound:right leg', turns: 1, permanent: true, perTurn: { hp: '-2' } },
     ];
     forceDice(20); playerAction(st, { actor: 'ash', action: 'cast', target: 'cy', weapon: 'First Aid' }); clearForcedDice();
@@ -254,8 +254,8 @@ test('Limb Health: the sheet\'s own (a trait can lower it), else Health / 3', ()
     const st = duel(soldier('ash'), { ...soldier('bo'), attrs: { Vigor: 5, Acuity: 5, Guile: 5, LimbHealth: 1 } });
     assert.equal(by(st, 'ash').attrs.LimbHealth, 3);
     assert.equal(by(st, 'bo').attrs.LimbHealth, 1);
-    forceDice(20, 99, 99, 1); swing(st, { location: 'left arm' }); clearForcedDice(); // 1 + 2 = 3 to the arm: 3 >= 2 x 1 severs
-    assert.equal(by(st, 'bo').wounds['left arm'].state, 'severed', st.turnLog.join('\n'));
+    forceDice(20, 99, 99, 1); swing(st, { location: 'off arm' }); clearForcedDice(); // 1 + 2 = 3 to the arm: 3 >= 2 x 1 severs
+    assert.equal(by(st, 'bo').wounds['off arm'].state, 'severed', st.turnLog.join('\n'));
 });
 
 const armed = (name, type, extra = {}) => {
@@ -292,7 +292,7 @@ test('hits direct: rolled, but no Defense and no defense reactions', () => {
 test('actions come only from the rules: Weapon, Spell and Ability labels; Swap held (primary) and Reload; no aim, hold or retreat', async () => {
     const { allActionIds, actionLabel, effectOf } = await import('../../src/engine/lookup.js');
     const r = normalizeRules(CORE_RULES);
-    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'ability', 'wake', 'swap', 'reload', 'revert', 'break_free', 'posture']);
+    assert.deepEqual(allActionIds(r), ['attack', 'cast', 'move', 'flee', 'surrender', 'ability', 'item', 'play', 'wake', 'swap', 'reload', 'revert', 'break_free', 'posture']);
     assert.equal(actionLabel(r, 'swap'), 'Swap held');
     assert.equal(effectOf(r, 'swap').effect, 'ready');
     assert.equal(r.economy.costs.ready, 'primary', 'swapping what is held is a primary action');

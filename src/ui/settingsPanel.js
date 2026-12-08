@@ -1,5 +1,4 @@
 import { effectsScopeChanged, restoreCoreEffects, hasDefaultEffects } from '../effects/library.js';
-import { mountRulesTemplates, librariesSection } from './rulesTemplates.js';
 import { BUILT_INS } from '../core/builtins.js';
 import { settings, saveSettings } from '../core/settings.js';
 import { normalizeRules, fillRules } from '../core/rules.js';
@@ -113,9 +112,15 @@ export function mountSettingsPanel() {
     c.eventSource.on(c.event_types.CHAT_CHANGED, fillPacks);
     fillPacks();
 
-    // the rules (Rules tab) and the effects library (Libraries tab) of the TTRPG Rules drawer
+    // the rules (Rules tab) and the effects library (Libraries tab) of NPC Book's TTRPG Rules drawer (NPCBook.ttrpgRules, API 27)
+    if (window.NPCBook) mountDrawer(window.NPCBook.ttrpgRules);
+    else document.addEventListener('npcbook:ready', (e) => mountDrawer(e.detail.ttrpgRules), { once: true });
+}
+
+/** Combat Mode's sections of NPC Book's TTRPG Rules drawer: its rules templates and its libraries. */
+function mountDrawer(ttrpgRules) {
     const section = { id: 'combat', label: 'Combat Mode', icon: 'fa-khanda', order: 30 };
-    mountRulesTemplates({
+    ttrpgRules.mountTemplates({
         section,
         prefix: 'gc',
         intro: 'The extension ships generic mechanics only. Add your table\'s actions and values here from your own books. It\'s saved in your settings, never shipped. <code>downAtHp</code> and <code>deathAtHp</code> are formulas: e.g. <code>"0"</code>, <code>"-{HPMAX}"</code>, <code>"-{HPMAX} * 2"</code> or <code>"-2"</code> (variables {HPMAX} {HP} {FPMAX} {FP}; <code>""</code> = no death by HP). <code>hpRolls</code> sets rolls at low HP (death saves, staying conscious, waking up) and <code>initiative</code> the turn order (<code>side</code>, <code>stat</code> or <code>roll</code>); the README has examples.',
@@ -139,7 +144,7 @@ export function mountSettingsPanel() {
     });
     // the effects library: Combat Mode's section of the Libraries tab (Reset all to default restores it, when the template brings defaults)
     // and the bestiary library (the creatures the rules template brings, shown live in the Bestiary): one pane, one reset
-    const libs = librariesSection(section, { label: 'Combat Mode: effects and bestiary libraries', reset: () => { if (hasDefaultEffects()) restoreCoreEffects(); if (hasDefaultCreatures()) restoreCoreCreatures(); } });
+    const libs = ttrpgRules.librariesSection(section, { label: 'Combat Mode: effects and bestiary libraries', reset: () => { if (hasDefaultEffects()) restoreCoreEffects(); if (hasDefaultCreatures()) restoreCoreCreatures(); } });
     mountEffectsLauncher(libs);
     mountBestiaryLauncher(libs);
 }

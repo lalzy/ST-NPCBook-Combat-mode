@@ -4,10 +4,8 @@
 //
 // An effect has the shape of a home-brew definition (src/engine/homebrew.js): { name, aliases, params, defaults, text,
 // actions, actionsTimes, immune, damageTaken, mods, attack fields… }. Names are lower-case words joined by "-".
-import { settings, saveSettings } from '../core/settings.js';
+import { settings, saveSettings, templateRules } from '../core/settings.js';
 import { normalizeMacroDef } from '../engine/homebrew.js';
-import { templateRules } from '../ui/rulesTemplates.js';
-import { BUILT_INS } from '../core/builtins.js';
 
 export const EFFECTS_EVENT = 'combatmode:effects';
 const FORMAT = 'combat-mode-effects';
@@ -31,7 +29,7 @@ function store() {
 
 /** The effects the template in use brings (its rules' `effects`; the Core rules: the core effects). */
 function templateEffects() {
-    const r = templateRules(settings().rulesTemplates, BUILT_INS);
+    const r = templateRules();
     return Array.isArray(r?.effects) ? r.effects.filter(d => d && str(d.name)) : [];
 }
 

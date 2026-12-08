@@ -2,7 +2,8 @@
 import { C, MAGIC, HARMFUL, DAMAGE_TYPES, PHYSICAL, RAISED_SKILLS } from './conditions.js';
 
 const rolls = (n) => ({ attack: n, skill: n, resist: n, reaction: n });
-const NOT_CRIT = '{ROLL} > 1';
+// a reaction never stops a critical hit (a natural 01, or one its effects made: Not my table!)
+const NOT_CRIT = '{CRIT} < 1';
 
 /** The core effects: shipped in the effects library (added once; edit or delete them like your own). */
 export const CORE_EFFECTS = [
@@ -143,8 +144,9 @@ export const CORE_EFFECTS = [
   // Fatigue is what spells and reactions are paid with: getting it back is once a fight, never every turn
   { name: 'second-wind', params: ['amount'], defaults: { amount: '2' }, ui: { fields: { amount: 'number' } }, text: 'once a fight, gets {amount} Fatigue back at the start of its turn (once it has gained at least {amount})',
     on: [{ name: 'Second wind', at: 'turnStart', who: 'self', perFight: 1, if: '{FPUSED} >= {AMOUNT}', effect: { pools: { Fatigue: '{AMOUNT}' } } }] },
-  { name: 'reflect', text: 'damage dealt to it is returned back to the attacker in full',
-    on: [{ name: 'Reflect', at: 'damaged', who: 'self', if: '{INJURY} > 0', effect: { hurt: '{INJURY}' }, text: 'returns the damage back' }] },
+  // Thorn-hide (CORE-RULES.md): half the injury a melee or ranged hit does to it goes back to the attacker
+  { name: 'reflect', text: 'half the injury a melee or ranged hit does to it goes back to the attacker',
+    on: [{ name: 'Reflect', at: 'damaged', who: 'self', only: ['melee', 'ranged'], if: '{INJURY} > 1', effect: { hurt: 'floor({INJURY} / 2)' }, text: 'returns half the damage back' }] },
   { name: 'aura', params: ['what', 'yd'], defaults: { what: 'Inspired', yd: '2' }, ui: { fields: { what: 'condition', yd: 'number' } }, text: 'allies within {yd} yards are {what} (Inspired: +5 to all rolls) at the start of its turn',
     conditions: [C.inspired], on: [{ name: 'Aura', at: 'turnStart', who: 'self', effect: { aura: { radius: '{YD}', condition: '{what}', hits: 'allies' } } }] },
   // ── ending conditions: on an ability (First Aid, a healing spell) or an item's ability (bandages). The tourniquet is for spells only ──
@@ -183,6 +185,10 @@ export const CORE_EFFECTS = [
   // what kind of consumable it is (tags other effects name in `only`: a field medic's bandage, a madman's potions)
   { name: 'bandage', text: 'a bandage' },
   { name: 'potion', text: 'a potion or draught, drunk' },
+  { name: 'bite', text: 'a bite (it severs like a cut)' },
+  // scrolls and wands: only one with the reader's trait uses them (Booksmart: read-scrolls; You're a wizard Harry!: wield-wands)
+  { name: 'scroll', text: 'a scroll: read once, only by one who can read scrolls', needs: ['read-scrolls'] },
+  { name: 'wand', text: 'a wand: only one who can wield wands uses it', needs: ['wield-wands'] },
   { name: 'coating', text: 'a coating put on a weapon (an oil, a venom)' },
   { name: 'magic', text: 'a magic item' },
   { name: 'animal', text: 'an animal (Charm animal works on it)' },
@@ -203,8 +209,9 @@ export const CORE_EFFECTS = [
   { name: 'step-back', params: ['yd'], defaults: { yd: '4' }, ui: { fields: { yd: 'number' } }, text: 'after a ranged attack, steps {yd} yards back (free, unlimited per turn; draws no opportunity attack)',
     on: [{ name: 'Step back', at: 'roll', who: 'self', only: ['ranged'], effect: { step: { yards: '{YD}', dir: 'away' } }, text: 'steps back' }] },
   // Bridge-cover: free, auto-triggering melee strike on any enemy stepping into melee weapon reach
-  { name: 'bridge-cover', params: ['weapon'], defaults: { weapon: 'melee' }, ui: { fields: { weapon: 'text' } }, text: 'You automatically hit any enemy that step within your range (melee weapon required).',
-    on: [{ name: 'Bridge-cover', at: 'moved', who: 'enemy', only: ['{weapon}'], reaction: true, ask: false, if: 'min({DIST_MIN} <= {REACH}, {DIST_BEFORE} > {REACH}, {HELD_MELEE} > 0)', effect: { strike: { only: ['{weapon}'] } }, text: 'automatically strikes as it steps into reach' }] },
+  // Bridge-cover (CORE-RULES.md): the first strike each round is free, each after it 1 Fatigue; free again from its turn
+  { name: 'bridge-cover', params: ['weapon'], defaults: { weapon: 'melee' }, ui: { fields: { weapon: 'text' } }, text: 'a reaction strike with the {weapon} weapon in hand on each enemy that comes into its reach: the first each round free, each after it 1 Fatigue',
+    on: [{ name: 'Bridge-cover', at: 'moved', who: 'enemy', only: ['{weapon}'], reaction: true, ask: false, pay: { Fatigue: 'min(1, {USES_TURN})' }, if: 'min({DIST_MIN} <= {REACH}, {DIST_BEFORE} > {REACH}, {HELD_MELEE} > 0)', effect: { strike: { only: ['{weapon}'] } }, text: 'automatically strikes as it steps into reach' }] },
   // Trigger discipline: once a fight, a shot with a bow or a thrown weapon at an enemy that moves
   { name: 'trigger-discipline', text: 'once a fight, a shot (bow or thrown) at an enemy that moves',
     on: [{ name: 'Trigger discipline', at: 'moved', who: 'enemy', only: ['skill-bows', 'skill-throwing'], reaction: true, perFight: 1, effect: { strike: { only: ['skill-bows', 'skill-throwing'] } }, text: 'shoots as it moves' }] },
@@ -297,6 +304,15 @@ export const CORE_EFFECTS = [
   { name: 'luck', params: ['amount'], defaults: { amount: '20' }, ui: { fields: { amount: 'number' } }, text: '+{amount} to every roll', mods: rolls('{AMOUNT}') },
   { name: 'necrotic-blood', text: 'necrotic damage heals it, and healing hurts it', damageTaken: [{ match: 'necrotic', mult: '-1' }], healTaken: [{ match: '*', mult: '-1' }] },
   { name: 'claustrophobic', text: '-10 to every roll inside', while: '{TERRAIN_INSIDE} > 0', mods: rolls('-10') },
+  { name: 'read-scrolls', text: 'can use scrolls' },
+  { name: 'wield-wands', text: 'can use wands' },
+  // Makes your teeth go gray: a ranged pierce hit on the torso that isn't a critical rolls {n} more dice for one
+  { name: 'torso-shot', params: ['n'], defaults: { n: '4' }, ui: { fields: { n: 'number' } }, text: 'a ranged piercing hit on the torso that isn\'t a critical rolls {n}d100 more: a critical success among them makes it a critical hit',
+    on: [{ name: 'Torso shot', at: 'roll', who: 'self', only: ['pierce'], if: 'min({SUCCESS}, {RANGED}, {LOC_TORSO})', effect: { critDice: '{n}' }, text: 'aims for the organs' }] },
+  // Not my table!: critical successes come {n} sooner (01-02 for 1)
+  { name: 'crit-range', params: ['n'], defaults: { n: '1' }, ui: { fields: { n: 'number' } }, text: 'its critical successes come {n} sooner', critRange: '{N}' },
+  // Awesome Beast: its limbs are crippled, never severed
+  { name: 'no-sever', text: 'its limbs are never severed (crippled, they still become useless)', noSever: true },
   { name: 'jinxed', text: 'a critical failure on 96-100 instead of 100, its own rolls and every roll made against it',
     on: [{ name: 'Jinxed', at: 'roll', who: 'self', if: 'min({ROLL} >= 96, {ROLL} < 100)', effect: { crit: 'failure', condition: 'Fumbled', conditionOn: 'self' }, text: 'jinxed' },
       { name: 'Jinxed', at: 'roll', who: 'other', if: 'min({ROLL} >= 96, {ROLL} < 100)', effect: { crit: 'failure', condition: 'Fumbled', conditionOn: 'other' }, text: 'the jinx strikes back' }] },

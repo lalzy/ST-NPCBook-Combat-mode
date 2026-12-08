@@ -4,9 +4,7 @@
 // (`bestiary`), and Restore defaults brings it back exactly as it ships. The Bestiary (store.js) shows these creatures
 // live, built from the entry each time it changes: nothing of them is copied into it, so a changed entry (or a new
 // version's) is what the Bestiary has. Imported and exported as JSON like the effects library.
-import { settings, saveSettings } from '../core/settings.js';
-import { templateRules } from '../ui/rulesTemplates.js';
-import { BUILT_INS } from '../core/builtins.js';
+import { settings, saveSettings, templateRules } from '../core/settings.js';
 
 export const BESTIARY_LIBRARY_EVENT = 'combatmode:bestiary-library';
 const FORMAT = 'combat-mode-bestiary-library';
@@ -27,7 +25,7 @@ const store = () => scope().creatures;
 
 /** The creatures the template in use brings (its rules' `bestiary`; the Core rules: the Core Bestiary). */
 function templateCreatures() {
-    const r = templateRules(settings().rulesTemplates, BUILT_INS);
+    const r = templateRules();
     return (Array.isArray(r?.bestiary) ? r.bestiary : []).filter(e => !creatureProblems(e).length);
 }
 

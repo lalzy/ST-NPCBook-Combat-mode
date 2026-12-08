@@ -143,7 +143,7 @@ export const DEFAULT_SETTINGS = {
     llmStart: true,            // the story LLM starts fights: it is told to write a "combat" JSON block, and the block is read
     autoStartCombat: true,     // a "combat" block (greeting or reply): open the fight setup at once. Off: a notice to click
     systemPrompt: '',          // '' = built-in prompt
-    rulesTemplates: null,      // { active, items: { [id]: { name, rules } } } rules templates (shared block, src/ui/rulesTemplates.js); built-ins are never stored, the first (None) is the default
+    rulesTemplates: { active: 'builtin:core', items: {} }, // { active, items: { [id]: { name, rules } } } rules templates (edited in NPC Book's TTRPG Rules drawer); built-ins are never stored, Core is the default
     bestiaryEnabled: true,     // LLM-marked enemies go to the Bestiary instead of NPC Book's NPC Library
     bestiaryGuess: true,       // no "enemy" flag from the LLM: guess from race / role (goblin, raider, bandit…)
     bestiaryBy: {},            // { [rules template id]: { [id]: enemy card } }: each template has its own Bestiary

@@ -953,7 +953,7 @@ Here is a small pack:
 
 ## Buttons
 
-All rules templates live in their own settings panel: **Extensions → TTRPG Rules**. It has two tabs. **Rules**: a collapsible section for each loaded TTRPG extension (Roll Dice, Character Sheet, Combat Mode, Progression) with its rules templates; an extension that isn't loaded has none. **Libraries**: every extension's libraries (Character Sheet: items, abilities, traits, skills, reaction modifiers, races; Combat Mode: effects), and **Reset all to default**, which puts every library back to the defaults of its rules template in use after one warning. The block in each Rules section works the same:
+All rules templates live in their own settings panel, NPC Book's **Extensions → TTRPG Rules** (it needs NPC Book). It has two tabs (and tabs other extensions add, such as Travel's Locations). **Rules**: a collapsible section for each loaded TTRPG extension (Roll Dice, Character Sheet, Combat Mode, Progression, Travel) with its rules templates; an extension that isn't loaded has none. **Libraries**: every extension's libraries (Character Sheet: items, abilities, traits, skills, reaction modifiers, races; Combat Mode: effects), and **Reset all to default**, which puts every library back to the defaults of its rules template in use after one warning. The block in each Rules section works the same:
 
 - **Dropdown**: your templates and the built-in ones. Picking one puts it in use at once.
 - **New** / **Duplicate** / **Rename** / **Delete** (the icons next to it): New and Duplicate ask for a name and make the new template the one in use. The name is never read from the JSON. Built-in templates can't be renamed, deleted or edited: use **Duplicate to edit**.

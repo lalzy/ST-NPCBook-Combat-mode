@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --import ./tests/setup-system.mjs --test tests/*.test.mjs",
+    "test": "node --import ./tests/setup-system.mjs --test tests/engine/*.test.mjs tests/core/*.test.mjs",
+    "test:engine": "node --import ./tests/setup-system.mjs --test tests/engine/*.test.mjs",
+    "test:core": "node --import ./tests/setup-system.mjs --test tests/core/*.test.mjs",
     "test:ui": "node --import ./tests/setup-system.mjs tests/ui.smoke.mjs && node --import ./tests/setup-system.mjs tests/debug.smoke.mjs && node --import ./tests/setup-system.mjs tests/setup.smoke.mjs && node --import ./tests/setup-system.mjs tests/freeform.smoke.mjs && node --import ./tests/setup-system.mjs tests/setup-desktop.smoke.mjs"
   },
   "devDependencies": {

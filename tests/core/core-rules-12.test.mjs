@@ -65,11 +65,11 @@ test('Maiden Song (raise-fallen 4; regrow): fallen allies in 4 yards live again 
     const st = setup([[ability(plain('ash'), 'Maiden Song', [['raise-fallen', ['4', '0.25']], ['regrow'], ['once-a-day']]), 'player', 0],
         [plain('cy'), 'player', 2], [plain('dy'), 'player', 3], [plain('ed'), 'player', 9], [plain('bo'), 'enemy', 2]]);
     kill(by(st, 'cy')); kill(by(st, 'dy'), 'burned'); kill(by(st, 'ed')); kill(by(st, 'bo'));
-    by(st, 'cy').wounds = { 'left arm': { state: 'severed', missing: true, from: 'Missing Arm' } };
+    by(st, 'cy').wounds = { 'off arm': { state: 'severed', missing: true, from: 'Missing Arm' } };
     const log = act(st, { action: 'cast', target: 'ash', weapon: 'Maiden Song' }, 3, 3, 3, 3);
     assert.equal(by(st, 'cy').status, 'ok', log);
     assert.ok(by(st, 'cy').hp > 0, log);
-    assert.ok(!by(st, 'cy').wounds?.['left arm'], `the arm grows back\n${log}`);
+    assert.ok(!by(st, 'cy').wounds?.['off arm'], `the arm grows back\n${log}`);
     assert.deepEqual(by(st, 'cy').regrownTraits, ['Missing Arm']);
     assert.equal(by(st, 'dy').status, 'dead', `burned: can't be raised\n${log}`);
     assert.equal(by(st, 'ed').status, 'dead', `9 yards: out of it\n${log}`);
@@ -118,14 +118,13 @@ test('All Life Must End (burst-others 30; end-life; unsparing): friend and foe i
         // the caster's roll (5), then cy's and bo's Acuity rolls (95: fail)
         const log = act(st, { action: 'cast', target: 'ash', weapon: 'All Life Must End' }, 5, 95, 95, 95, 95);
         assert.equal(by(st, 'ash').status, 'ok', log);
-        assert.equal(by(st, 'cy').status, 'dead', `its own side too (Controlled Chaos does not spare it)\n${log}`);
-        assert.equal(by(st, 'bo').status, 'dead', log);
+        // the living in reach die and rise in place as the caster's zombies (their own rows kept)
+        const fell = (id) => { const c = by(st, id); return c.raisedBy === 'ash' && c.side === 'player' && conditions(c).some(x => x.name === 'Zombie'); };
+        assert.ok(fell('cy'), `its own side too (Controlled Chaos does not spare it)\n${log}`);
+        assert.ok(fell('bo'), log);
         assert.equal(by(st, 'dy').status, 'ok', `40 yards: out of it\n${log}`);
-        assert.equal(by(st, 'ed').risen, undefined, `the dead are past it\n${log}`);
-        const risen = st.combatants.filter(c => c.raisedFrom);
-        assert.deepEqual(risen.map(c => c.raisedFrom).sort(), ['bo', 'cy'], log);
-        assert.ok(risen.every(c => c.side === 'player'), log);
-        assert.ok(risen.every(c => c.weapons.filter(x => !x.ability).every(x => x.skill >= 72)), `0.8 × 90\n${log}`);
+        assert.equal(by(st, 'dy').raisedBy, undefined, log);
+        assert.equal(by(st, 'ed').status, 'dead', `the dead are past it\n${log}`);
         // an Acuity roll made by more than the spell's beats it
         const st2 = setup([[caster, 'player', 0], [plain('bo'), 'enemy', 5]]);
         // a bare success (89 vs 90: by 1) and an Acuity roll made by more (1 vs 25)

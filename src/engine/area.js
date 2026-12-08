@@ -93,6 +93,11 @@ export function areaAttack(st, a, t, w, step = {}) {
     const wall = wallOf(a, w, vars, step);
     // who is alive before it (its kills, for the stage 'resolved')
     const alive = st.combatants.filter(c => c !== a && ['ok', 'down'].includes(c.status));
+    // who raised each (a kill that rose again in place, a zombie for its killer, still counts as a kill)
+    const raisedBefore = new Map(alive.map(c => [c, c.raisedBy]));
+    // living or not as it was hit (one risen in place as a zombie is undead now)
+    const nonLiving = st.rules?.nonLiving || [];
+    const livingBefore = new Set(alive.filter(c => !(c.homebrew?.list || []).some(x => nonLiving.includes(String(x.name).toLowerCase()))));
     let caughtN = 0;
     if (A) {
         const radius = Math.max(0, num(A.radius, vars, 0));
@@ -126,10 +131,8 @@ export function areaAttack(st, a, t, w, step = {}) {
     if (F) fragments(st, a, w, F, center, vars, from);
     if (w.hb.zone) startZone(st, a, w, center, vars, wall);
     // the stage 'resolved': the user's triggers see what it did in one go
-    const killed = alive.filter(c => c.status === 'dead');
-    const nonLiving = st.rules?.nonLiving || [];
-    const isLiving = (c) => !(c.homebrew?.list || []).some(x => nonLiving.includes(String(x.name).toLowerCase()));
-    runTriggers(st, 'resolved', { subject: a, w, vars: { ...formulaVars(a), KILLS: killed.length, KILLS_LIVING: killed.filter(isLiving).length, CAUGHT: caughtN } });
+    const killed = alive.filter(c => c.status === 'dead' || c.raisedBy !== raisedBefore.get(c));
+    runTriggers(st, 'resolved', { subject: a, w, vars: { ...formulaVars(a), KILLS: killed.length, KILLS_LIVING: killed.filter(c => livingBefore.has(c)).length, CAUGHT: caughtN } });
 }
 
 /** The wall an attack makes (attack field wallLine): { thick, span, from, dir?, end? } (from: where its user stands), or null. */

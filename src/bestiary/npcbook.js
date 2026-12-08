@@ -4,7 +4,8 @@
 //     across both, and stores NEW characters the LLM marks "enemy": true here instead of in the NPC Library;
 //   - an "Enemies" section and an enemy example in NPC Book's tracking prompt (transformInstructions, entryKeys):
 //     every new character must say "enemy": true or false; without it, a guess from race / role fills in.
-import { settings } from '../core/settings.js';
+import { activeRules, settings } from '../core/settings.js';
+import { neckAppearance } from '../core/core.js';
 import { bestiary, getCard, putCard } from './store.js';
 import { seedCoreCreatures, BESTIARY_LIBRARY_EVENT } from './library.js';
 import { isEnemyEntry, addEnemyRules, nameNewEnemy, kindCandidates } from './claim.js';
@@ -27,6 +28,14 @@ function register(api) {
         transformEntry: (entry) => (enabled() ? nameNewEnemy(entry, { guess: guessing() }) : undefined),
         // Scene bar: Bestiary enemies on the right, after a divider; everyone else on the left.
         sceneSide: (inst) => (inst?.enemy === true || inst?.kind === 'enemy' || getCard(inst?.instanceOf ?? inst?.id) ? 'enemy' : undefined),
+        // a race the rules shape by the user (shapedByUser, Core: the Neck): when a chat first meets one, its gender is
+        // the one the user is drawn to (NPC Book's persona: gender and sexuality), and stays so in that chat
+        onInstanceCreate: ({ template, data }) => {
+            const race = Object.entries(template?.traits || {}).find(([k]) => k.toLowerCase() === 'race')?.[1];
+            if (!race || !activeRules().shapedByUser.includes(String(race).trim().toLowerCase())) return undefined;
+            return { ...(data || {}), gender: neckAppearance(api.getPersonaIdentity()) };
+        },
+        lockedTraits: ({ scope, data }) => (scope === 'instance' && data?.gender ? { gender: data.gender } : null),
         modalButton: {
             icon: 'fa-dragon',
             title: 'Bestiary: enemies and monsters (Combat Mode)',

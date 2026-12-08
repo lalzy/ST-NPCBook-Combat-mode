@@ -51,7 +51,7 @@ test('Resurrect failed: Beyond Return for good, nothing raises it again, the tra
     const cy = by(st, 'cy');
     cy.npcId = 'cy';
     killNow(st, cy, 'test');
-    let log = act(st, { action: 'cast', target: 'cy', weapon: 'Resurrect' }, 99);
+    let log = act(st, { action: 'cast', target: 'cy', weapon: 'Resurrect' }, 100); // the spell curve (2 × skill + 10) caps at 99: only 100 fails it
     assert.equal(cy.status, 'dead', log);
     assert.equal(cy.noReturn, true, log);
     assert.deepEqual(cy.gainedTraits, ['Beyond Return']);
@@ -167,11 +167,11 @@ test('Russian Doll: the shell breaks and the doll inside is whole again; sheddin
     const shed = spell(doll(), 'Shed Shell', 'shed-shell', [], { aim: 'self', range: 0, cost: 0 });
     const st = fight([[shed, 'player', 0], [plain('bo'), 'enemy', 5]]);
     const ash = by(st, 'ash');
-    ash.wounds = { 'left arm': { state: 'severed' } };
+    ash.wounds = { 'off arm': { state: 'severed' } };
     let log = act(st, { action: 'cast', target: 'ash', weapon: 'Shed Shell' }, 5);
     assert.ok(conditions(ash).some(c => c.name === 'Nested'), log);
     assert.equal(ash.hp, Math.floor(ash.maxHp / 2), log);
-    assert.ok(!ash.wounds['left arm'], log);
+    assert.ok(!ash.wounds['off arm'], log);
     // the shell is gone: dropping to 0 now is not saved by it
     ash.hp = 1;
     const was = ash.hp; ash.hp = -1; ash.status = 'down';
@@ -190,7 +190,7 @@ test('Russian Doll: the shell breaks and the doll inside is whole again; sheddin
 test('War god incarnate: risen from its own death, its lost limbs stay lost; nothing regrows them', () => {
     const st = fight([[plain('ash', [fx('no-regrow', [], 'War God Incarnate')]), 'player', 0], [plain('bo'), 'enemy', 1]]);
     const ash = by(st, 'ash');
-    ash.wounds = { 'left arm': { state: 'severed' } };
+    ash.wounds = { 'off arm': { state: 'severed' } };
     const C = normalizeRules({ ...CORE_RULES, macros: CORE_EFFECTS }).conditions.find(c => c.name === 'War-god incarnation');
     assert.equal(C.keepWounds, true);
     assert.equal(C.refresh, true);
@@ -198,7 +198,7 @@ test('War god incarnate: risen from its own death, its lost limbs stay lost; not
     const healer = spell(plain('cy'), 'Regrow', 'regrow', [], { aim: 'any', range: 5 });
     const st2 = fight([[healer, 'player', 0], [plain('ash2', [fx('no-regrow', [], 'War God Incarnate')]), 'player', 1], [plain('bo'), 'enemy', 9]]);
     const a2 = by(st2, 'ash2');
-    a2.wounds = { 'left arm': { state: 'severed' } };
+    a2.wounds = { 'off arm': { state: 'severed' } };
     st2.turnLog = []; forceDice(5); playerAction(st2, { actor: 'cy', action: 'cast', target: 'ash2', weapon: 'Regrow' }); clearForcedDice();
-    assert.equal(a2.wounds['left arm']?.state, 'severed', st2.turnLog.join('\n'));
+    assert.equal(a2.wounds['off arm']?.state, 'severed', st2.turnLog.join('\n'));
 });

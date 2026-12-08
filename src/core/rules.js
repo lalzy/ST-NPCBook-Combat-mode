@@ -132,6 +132,9 @@ function bodyOf(H0) {
             dr: numOr(l.dr, 0),
             mult: Object.fromEntries(Object.entries(l.mult && typeof l.mult === 'object' ? l.mult : {})
                 .filter(([, v]) => Number.isFinite(Number(v))).map(([k, v]) => [String(k).toLowerCase(), Number(v)])),
+            // a critical hit of these damage types does that much more here (Core: a pierce through the torso)
+            critMult: Object.fromEntries(Object.entries(l.critMult && typeof l.critMult === 'object' ? l.critMult : {})
+                .filter(([, v]) => Number.isFinite(Number(v))).map(([k, v]) => [String(k).toLowerCase(), Number(v)])),
             multOther: l.multOther === null || l.multOther === undefined || l.multOther === '' ? null : numOr(l.multOther, null),
             cap: formulaOr(l.cap, '', true),
             groups: words(l.groups),
@@ -562,6 +565,9 @@ export function normalizeRules(r) {
     // what doesn't count as living (a kill of a living being: the stage 'resolved' {KILLS_LIVING}): effect names a
     // combatant carries (Core: undead, construct, wall)
     out.nonLiving = words(src.nonLiving);
+    // races whose shape (gender) is the one the user is drawn to (Core: the Neck), from the user's gender and sexuality
+    // (NPC Book's persona); set once when a chat first meets one
+    out.shapedByUser = words(src.shapedByUser);
     out.consent = { disposition: Number.isFinite(Number(CS.disposition)) && CS.disposition !== null && CS.disposition !== '' ? Number(CS.disposition) : null };
     // the ground a fight is on (inside / outside…): picked in the setup or by the story LLM's start block; formulas read
     // {TERRAIN_<name>} (1 on that terrain). { list: [{ name, text, words }], default }

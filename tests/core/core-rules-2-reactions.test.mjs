@@ -134,7 +134,7 @@ test('Trigger-discipline: once a fight, a shot at an enemy that moves (a bow in 
 test('Field Surgery: 2d6 temporary health on an ally, and every bleeding stops (a severed limb\'s too)', () => {
     const st = fight([[ability(plain('ash'), 'Field Surgery', 'field-surgery', 1), 'player', 0], [plain('cy'), 'player', 0], [plain('bo'), 'enemy', 10]]);
     const cy = by(st, 'cy');
-    severOne(st, cy, ['left arm']);
+    severOne(st, cy, ['off arm']);
     assert.ok(conditions(cy).some(x => x.name === 'Severed limb'));
     const fp = by(st, 'ash').fp;
     const log = act(st, { action: 'cast', target: 'cy', weapon: 'Field Surgery' }, 3, 4);
@@ -147,17 +147,17 @@ test('Field Surgery: 2d6 temporary health on an ally, and every bleeding stops (
 test('Transplant: a limb severed this round or the last goes back on; the patient gets Numbness of it, for good', () => {
     const st = fight([[ability(plain('ash'), 'Transplant', 'transplant', 4), 'player', 0], [plain('cy'), 'player', 0], [plain('bo'), 'enemy', 10]]);
     const cy = by(st, 'cy');
-    severOne(st, cy, ['left arm']);
+    severOne(st, cy, ['off arm']);
     nextRound(st); // the round after
     let log = act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
-    assert.equal(cy.wounds['left arm'], undefined, log);
+    assert.equal(cy.wounds['off arm'], undefined, log);
     assert.ok(!conditions(cy).some(x => x.name === 'Severed limb'), log);
     assert.deepEqual(cy.gainedTraits, ['Numbness (arm)']);
-    // a second arm: refused (it has a numb one); a leg still goes on
-    severOne(st, cy, ['right arm']);
+    // each specific limb goes back on once: the same arm again is refused; a leg still goes on
+    severOne(st, cy, ['off arm']);
     log = act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
-    assert.equal(cy.wounds['right arm']?.state, 'severed', log);
-    assert.match(log, /can't take another limb there/, log);
+    assert.equal(cy.wounds['off arm']?.state, 'severed', log);
+    assert.match(log, /can't take another limb there: off arm \(already transplanted once\)/, log);
     nextRound(st);
     severOne(st, cy, ['left leg']);
     log = act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
@@ -171,30 +171,33 @@ test('Transplant: a limb severed this round or the last goes back on; the patien
     assert.ok(calls.some(c => c.traits?.add?.includes('Numbness (arm)') && c.traits.add.includes('Numbness (leg)')), JSON.stringify(calls));
 });
 
-test('Transplant: not on a limb lost two rounds ago, nor one missing from the start, nor an arm on one already numb there', () => {
+test('Transplant: not on a limb lost two rounds ago, nor one missing from the start; the other arm still goes on', () => {
     let st = fight([[ability(plain('ash'), 'Transplant', 'transplant', 4), 'player', 0], [plain('cy'), 'player', 0], [plain('bo'), 'enemy', 10]]);
     let cy = by(st, 'cy');
-    severOne(st, cy, ['left arm']);
+    severOne(st, cy, ['off arm']);
     nextRound(st); nextRound(st);
     let log = act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
-    assert.equal(cy.wounds['left arm']?.state, 'severed', log);
+    assert.equal(cy.wounds['off arm']?.state, 'severed', log);
     assert.match(log, /no limb severed in the last 1 round/, log);
-    st = fight([[ability(plain('ash'), 'Transplant', 'transplant', 4), 'player', 0], [plain('cy', [fx('missing', ['left arm'], 'Missing Arm')]), 'player', 0], [plain('bo'), 'enemy', 10]]);
+    st = fight([[ability(plain('ash'), 'Transplant', 'transplant', 4), 'player', 0], [plain('cy', [fx('missing', ['off arm'], 'Missing Arm')]), 'player', 0], [plain('bo'), 'enemy', 10]]);
     log = act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
-    assert.equal(by(st, 'cy').wounds['left arm']?.state, 'severed', log);
-    st = fight([[ability(plain('ash'), 'Transplant', 'transplant', 4), 'player', 0], [plain('cy', [fx('numb-arm', [], 'Numbness (arm)')]), 'player', 0], [plain('bo'), 'enemy', 10]]);
+    assert.equal(by(st, 'cy').wounds['off arm']?.state, 'severed', log);
+    // one arm transplanted: the other arm is its own limb, it goes on too
+    st = fight([[ability(plain('ash'), 'Transplant', 'transplant', 4), 'player', 0], [plain('cy'), 'player', 0], [plain('bo'), 'enemy', 10]]);
     cy = by(st, 'cy');
-    severOne(st, cy, ['left arm']);
+    severOne(st, cy, ['off arm']);
+    act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
+    severOne(st, cy, ['primary arm']);
     log = act(st, { action: 'cast', target: 'cy', weapon: 'Transplant' });
-    assert.equal(cy.wounds['left arm']?.state, 'severed', log);
-    assert.match(log, /can't take another limb there/, log);
+    assert.equal(cy.wounds['primary arm'], undefined, log);
+    assert.deepEqual(cy.gainedTraits, ['Numbness (arm)', 'Numbness (arm)']);
 });
 
-test('Numbness (arm): -40 on what the off hand does', () => {
+test('Numbness (arm): -50 on what the off hand does', () => {
     const st = fight([[plain('ash', [fx('numb-arm', [], 'Numbness (arm)')]), 'player', 0], [plain('bo'), 'enemy', 1]]);
     const sc = by(st, 'ash').homebrew.scoped.find(x => x.only.includes('off-hand'));
-    assert.equal(sc?.mods.attack, -40);
-    assert.equal(sc?.mods.skill, -40);
+    assert.equal(sc?.mods.attack, -50);
+    assert.equal(sc?.mods.skill, -50);
 });
 
 test('It was so fluffy...: no Fatigue on its attacks, Bunny lover\'s 8 neither, whichever comes first', () => {

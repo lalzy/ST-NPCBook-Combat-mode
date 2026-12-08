@@ -44,7 +44,7 @@ test('the Core head is severed like a limb: twice its Limb Health in one hit, or
     assert.equal(h.sever, '2 * {A_LIMBHEALTH}');
     assert.equal(h.severOnCrit, true);
     assert.equal(h.onSever.dead, true);
-    assert.equal(h.cripple || '', '', 'a head is never crippled');
+    assert.equal(h.cripple, '{A_LIMBHEALTH}', 'a head is crippled at Limb Health (cut damage then severs it)');
     let log = chop(st, ash, 1);
     assert.equal(ash.status, 'ok', log);
     log = chop(st, ash, 99);
@@ -68,9 +68,9 @@ test('Skeleton and Lich (survive-sever: head): decapitated, they fight on; Reatt
     assert.equal(ash.wounds.head.state, 'severed', log);
     assert.equal(ash.status, 'ok', log);
     assert.match(log, /fights on without its head/, log);
-    ash.wounds['left arm'] = { injury: 99, state: 'severed' };
+    ash.wounds['off arm'] = { injury: 99, state: 'severed' };
     log = act(st, { action: 'cast', target: 'ash', weapon: 'Reattach' }, 5);
-    assert.ok(!ash.wounds.head?.state && !ash.wounds['left arm']?.state, log);
+    assert.ok(!ash.wounds.head?.state && !ash.wounds['off arm']?.state, log);
     // other wounds still kill it: its Health
     killNow(st, ash, 'test');
     assert.equal(ash.status, 'dead');
@@ -88,6 +88,6 @@ test('War God Incarnate (final-sever: head): decapitated, it is dead for good; B
     const st2 = fight([[god, 'player', 0], [plain('bo'), 'enemy', 2]]);
     const a2 = by(st2, 'ash');
     st2.turnLog = [];
-    locationWound(st2, a2, locationList(st2, a2).find(l => l.name === 'left arm'), 99, cut, 99, null, by(st2, 'bo'));
+    locationWound(st2, a2, locationList(st2, a2).find(l => l.name === 'off arm'), 99, cut, 99, null, by(st2, 'bo'));
     assert.ok(!a2.noReturn && a2.status === 'ok', st2.turnLog.join('\n'));
 });

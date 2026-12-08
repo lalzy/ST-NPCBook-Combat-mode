@@ -53,7 +53,7 @@ test('a reaction table row is no free action: it pays its step from what the act
     pay(st.rules, by(st, 'bo'), 'primary');
     act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack' }, 10, 1, 99); // 99: ash's opportunity attack as it runs misses
     assert.match(logOf(st), /bo flees/, logOf(st));
-    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 0, minor: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 0, minor: 0, tail: 0 });
 });
 
 test("the LLM side keeps what it left unused through your turn (its actions don't come back when your turn starts)", () => {
@@ -61,11 +61,11 @@ test("the LLM side keeps what it left unused through your turn (its actions don'
     endTurn(st);
     setReview(st, { steps: [{ actor: 'bo', action: 'attack', target: 'ash', weapon: 'Sword Attack' }], reactions: [], narration: '' });
     forceDice(99); runPlan(st); clearForcedDice();
-    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 0, minor: 1 }, logOf(st));
+    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 0, minor: 1, tail: 0 }, logOf(st));
     endTurn(st);
     startPlayerTurn(st);
-    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 0, minor: 1 });
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 1, minor: 1 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 0, minor: 1, tail: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 1, minor: 1, tail: 0 });
 });
 
 test('counter-spell needs an action left unused from its own turn, and spends it', () => {
@@ -73,9 +73,9 @@ test('counter-spell needs an action left unused from its own turn, and spends it
     // it has an action: the Bolt is countered
     let st = duel(spell(plain('ash'), 'Bolt', 'damage', ['1d4'], { hits: 'auto' }), mage('bo'));
     act(st, { action: 'cast', target: 'bo', weapon: 'Bolt' }, 5, 10);
-    assert.match(logOf(st), /bo reacts: Counter-spell \(1 minor, 3 Fatigue\)/, logOf(st));
+    assert.match(logOf(st), /bo reacts: Counter-spell \(1 minor, 3 Fatigue, \d+\/\d+ left this turn\)/, logOf(st));
     assert.equal(by(st, 'bo').hp, 10, logOf(st));
-    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 1, minor: 0 }, 'its minor action is spent on it');
+    assert.deepEqual(leftOf(st.rules, by(st, 'bo')), { primary: 1, minor: 0, tail: 0 }, 'its minor action is spent on it');
     // every action spent: no counter-spell, the Bolt lands
     st = duel(spell(plain('ash'), 'Bolt', 'damage', ['1d4'], { hits: 'auto' }), mage('bo'));
     pay(st.rules, by(st, 'bo'), 'primary'); pay(st.rules, by(st, 'bo'), 'minor');

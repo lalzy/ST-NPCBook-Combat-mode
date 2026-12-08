@@ -1,7 +1,7 @@
 // Batch 15 Core changes in a fight (newchanges.md): scrolls and wands need their traits (Booksmart, You're a wizard
 // Harry!: the effects' `needs`), Makes your teeth go gray (critDice on a ranged pierce torso hit), Not my table!
-// (critRange), only cut dismembers, a piercing critical in the torso ×2 (critMult), severed-bleed (onSever effects),
-// Awesome Beast's limbs are never severed (noSever). Every name here is made up.
+// (critRange), only cut (and bites) dismember, a piercing critical in the torso ×2 (critMult), severed-bleed (onSever
+// effects), Awesome Beast's limbs are never severed (noSever). Every name here is made up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRules } from '../../src/core/rules.js';
@@ -11,8 +11,8 @@ import { startPlayerTurn, playerAction } from '../../src/engine/turns.js';
 import { forceDice, clearForcedDice } from '../setup-system.mjs';
 import { conditions } from '../../src/engine/effects.js';
 import { bindFight } from '../../src/engine/vars.js';
-import { locationList } from '../../src/engine/locations.js';
 import { locationWound } from '../../src/engine/wounds.js';
+import { locationList } from '../../src/engine/locations.js';
 import { CORE_RULES, CORE_EFFECTS } from '../../src/core/core.js';
 import { CORE_D100, normalizePack } from '../../../RollDice/src/system/packs.js';
 import { soldier } from '../core-sim.mjs';
@@ -130,13 +130,13 @@ test('a piercing critical in the torso does ×2 (an organ pierced); a cutting or
 test('only cut dismembers: a blunt or piercing critical aimed at an arm cripples it; a cutting one severs it and it bleeds (severed-bleed)', () => {
     for (const [item, type] of [['Mace', 'blunt'], ['Spear', 'pierce']]) {
         const st = fight(armed('ash', item, type, { skill: 99 }), plain('bo'));
-        const log = act(st, { action: 'attack', target: 'bo', weapon: `${item} Attack`, location: 'left arm' }, 1, 6, 6);
-        assert.notEqual(by(st, 'bo').wounds?.['left arm']?.state, 'severed', log);
+        const log = act(st, { action: 'attack', target: 'bo', weapon: `${item} Attack`, location: 'off arm' }, 1, 6, 6);
+        assert.notEqual(by(st, 'bo').wounds?.['off arm']?.state, 'severed', log);
         assert.ok(!conditions(by(st, 'bo')).some(c => c.name === 'Severed limb'), log);
     }
     const st = fight(armed('ash', 'Axe', 'cut', { skill: 99 }), plain('bo'));
-    const log = act(st, { action: 'attack', target: 'bo', weapon: 'Axe Attack', location: 'left arm' }, 1, 1, 1);
-    assert.equal(by(st, 'bo').wounds['left arm'].state, 'severed', log);
+    const log = act(st, { action: 'attack', target: 'bo', weapon: 'Axe Attack', location: 'off arm' }, 1, 1, 1);
+    assert.equal(by(st, 'bo').wounds['off arm'].state, 'severed', log);
     assert.ok(conditions(by(st, 'bo')).some(c => c.name === 'Severed limb'), log);
 });
 
@@ -149,13 +149,19 @@ test('a blunt hit of far more than twice the Limb Health on a leg cripples it, n
     locationWound(st, bo, leg, 99, { name: 'Axe', damage: { type: 'cut' } }, 99);
     assert.equal(bo.wounds['left leg'].state, 'severed');
     assert.ok(conditions(bo).some(c => c.name === 'Severed limb'));
+    // a bite severs like a cut (the bite tag on a piercing attack)
+    const st2 = fight(plain('ash'), plain('bo'));
+    const bo2 = by(st2, 'bo');
+    const leg2 = locationList(st2, bo2).find(l => l.name === 'left leg');
+    locationWound(st2, bo2, leg2, 99, { name: 'Bite (Wolf)', damage: { type: 'pierce' }, keywords: ['bite'] }, 99);
+    assert.equal(bo2.wounds['left leg'].state, 'severed');
 });
 
 // ── Awesome Beast ──
 test('Awesome Beast (no-sever): a cutting critical aimed at its arm cripples it (useless) but never severs it', () => {
     const st = fight(armed('ash', 'Axe', 'cut', { skill: 99 }), plain('bo', [trait('no-sever', [], 'Awesome Beast')]));
-    const log = act(st, { action: 'attack', target: 'bo', weapon: 'Axe Attack', location: 'left arm' }, 1, 1, 1);
-    assert.match(log, /bo's left arm can't be severed/, log);
-    assert.equal(by(st, 'bo').wounds['left arm'].state, 'crippled', log);
+    const log = act(st, { action: 'attack', target: 'bo', weapon: 'Axe Attack', location: 'off arm' }, 1, 1, 1);
+    assert.match(log, /bo's off arm can't be severed/, log);
+    assert.equal(by(st, 'bo').wounds['off arm'].state, 'crippled', log);
     assert.ok(!conditions(by(st, 'bo')).some(c => c.name === 'Severed limb'), log);
 });

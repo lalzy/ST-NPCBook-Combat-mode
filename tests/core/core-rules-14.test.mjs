@@ -52,7 +52,8 @@ test('The Ritual: one All Life Must End that kills 10 living beings sends the si
     const st = setup([[caster(), 'player', 0], ...foes(10)]);
     by(st, 'ash').hp = 3;
     const log = act(st, { action: 'cast', target: 'ash', weapon: 'All Life Must End' }, 5, ...Array(10).fill(95));
-    assert.equal(st.combatants.filter(c => /^f\d/.test(c.id) && c.status === 'dead').length, 10, log);
+    // each one dies and rises in place as a zombie on the caster's side
+    assert.equal(st.combatants.filter(c => /^f\d/.test(c.id) && c.raisedBy === 'ash').length, 10, log);
     assert.equal(got.length, 1, log);
     assert.equal(got[0].name, 'the-ritual');
     assert.equal(got[0].vars.KILLS_LIVING, 10);
@@ -142,14 +143,14 @@ test('Deathless (rise-again): once a fight, dead, it rises at full Health, every
     const st = setup([[plain('ash'), 'player', 0], [plain('bo', deathless), 'enemy', 1]]);
     const bo = by(st, 'bo');
     putCondition(st, null, bo, 'Frightened');
-    bo.wounds = { 'left arm': { state: 'severed' }, 'right leg': { state: 'crippled' } };
+    bo.wounds = { 'off arm': { state: 'severed' }, 'right leg': { state: 'crippled' } };
     st.turnLog = [];
     killNow(st, bo, 'slain');
     let log = st.turnLog.join('\n');
     assert.equal(bo.status, 'ok', log);
     assert.equal(bo.hp, bo.maxHp, log);
     assert.equal(conditions(bo).length, 0, log);
-    assert.equal(bo.wounds['left arm']?.state, 'severed', 'a lost limb stays lost');
+    assert.equal(bo.wounds['off arm']?.state, 'severed', 'a lost limb stays lost');
     assert.equal(bo.wounds['right leg'], undefined, 'its wounds closed: the crippled leg is whole');
     // once a fight
     st.turnLog = [];
@@ -243,7 +244,7 @@ test('All Life Must End: the undead, constructs, walls, the non-living and celes
         [plain('dl', tag('non-living')), 'enemy', 4], [plain('ce', tag('death-ward')), 'enemy', 5], [plain('man'), 'enemy', 6]]);
     const log = act(st, { action: 'cast', target: 'ash', weapon: 'All Life Must End' }, 5, ...Array(5).fill(95));
     for (const id of ['sk', 'go', 'dl', 'ce']) assert.equal(by(st, id).status, 'ok', `${id}\n${log}`);
-    assert.equal(by(st, 'man').status, 'dead', log);
+    assert.equal(by(st, 'man').raisedBy, 'ash', `the living one dies and rises as the caster's zombie\n${log}`);
     assert.ok(CORE_EFFECTS.find(e => e.name === 'death-ward').immuneConditions.includes('Rotting flesh'));
 }));
 

@@ -31,14 +31,16 @@ export function economyOf(rules) {
 
 /**
  * A cost `steps` actions lower (fast reload): a kind's name moves down the economy's kinds list (Core: primary →
- * minor → free); past the last kind it is free. Costs that aren't one kind ("2 primary", "turn") are kept.
+ * minor → free); past the last kind it is free. Only kinds every turn has (per > 0) are on the way down: a kind
+ * granted only by something else (Core: a tail's action) is never what a cost lowers to. Costs that aren't one kind
+ * ("2 primary", "turn") are kept.
  */
 export function lowerCost(rules, cost, steps = 0) {
   const n = Math.max(0, Math.floor(Number(steps) || 0));
   if (!n) return cost;
   const m = /^\s*(?:1\s+)?([a-z][a-z0-9_-]*)\s*$/i.exec(String(cost ?? ''));
   if (!m) return cost;
-  const kinds = economyOf(rules).kinds.map(k => lc(k.name));
+  const kinds = economyOf(rules).kinds.filter(k => !(Number(k.per) <= 0)).map(k => lc(k.name));
   const i = kinds.indexOf(lc(m[1]));
   if (i < 0) return cost;
   return kinds[i + n] || 'free';

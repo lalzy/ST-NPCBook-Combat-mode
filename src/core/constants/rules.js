@@ -5,9 +5,13 @@ import { RAISED_SKILLS } from './conditions.js';
 
 // Limb Health: the sheet's (Health / 3, changed by traits such as Undead), else worked out the same way (attrDefaults)
 const LIMB = '{A_LIMBHEALTH}';
+// only cut damage severs, and bites (the bite tag): any other blow cripples at most
+const SEVERS = ['cut', 'bite'];
+// a piercing critical in the torso: ×2 damage
+const TORSO_CRIT = { pierce: 2 };
 const arm = (name, extraGroups = []) => ({
   name, roll: '', mod: -20, groups: ['arm', 'arms', 'limb', 'limbs', ...extraGroups], holds: 1,
-  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
+  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTypes: SEVERS, severTrack: 'hit', severOnCrit: true,
   onCripple: { drop: true, text: `${name} crippled: drops what it holds` },
   onSever: { condition: ['Severed limb'], text: `${name} severed`, trait: 'Missing Arm' },
 });
@@ -15,19 +19,19 @@ const arm = (name, extraGroups = []) => ({
 // Severing ALL heads on a creature is instant death (K/O).
 const head = (mod = -40) => ({
   name: 'head', roll: '', mod, groups: ['head', 'heads', 'face', 'neck'], multOther: 2,
-  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
+  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTypes: SEVERS, severTrack: 'hit', severOnCrit: true,
   onCripple: { text: 'head crippled (0 limb health — cut damage severs it)' },
   onSever: { dead: true, text: 'head cut off: decapitated' },
 });
 const leg = (name) => ({
   name, roll: '', mod: -20, groups: ['leg', 'legs', 'limb', 'limbs'],
-  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
+  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTypes: SEVERS, severTrack: 'hit', severOnCrit: true,
   onCripple: { text: `${name} crippled (loses proportional Move)` },
   onSever: { condition: ['Severed limb'], text: `${name} severed (loses proportional Move; all legs severed = 0 Move)`, trait: 'Missing Leg' },
 });
 const tail = (name) => ({
   name, roll: '', mod: -20, groups: ['tail', 'tails', 'limb', 'limbs'],
-  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTrack: 'hit', severOnCrit: true,
+  cripple: LIMB, track: 'total', sever: `2 * ${LIMB}`, severTypes: SEVERS, severTrack: 'hit', severOnCrit: true,
   onCripple: { text: `${name} crippled: cannot use its tail action` },
   onSever: { condition: ['Severed limb'], text: `${name} severed: cannot use its tail action` },
 });
@@ -111,7 +115,7 @@ export const CORE_RULES = {
     armor: 'total',
     uncovered: 'all',
     list: [
-      { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
+      { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'], critMult: TORSO_CRIT },
       head(),
       arm('primary arm', ['primary', 'right arm']), arm('off arm', ['off', 'off-hand', 'left arm']),
       leg('left leg'), leg('right leg'),
@@ -126,7 +130,7 @@ export const CORE_RULES = {
       armor: 'total',
       uncovered: 'all',
       list: [
-        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
+        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'], critMult: TORSO_CRIT },
         head(),
         leg('left foreleg'), leg('right foreleg'),
         leg('left hind leg'), leg('right hind leg'),
@@ -139,7 +143,7 @@ export const CORE_RULES = {
       armor: 'total',
       uncovered: 'all',
       list: [
-        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
+        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'], critMult: TORSO_CRIT },
         head(),
         arm('primary arm', ['primary', 'right arm']), arm('off arm', ['off', 'off-hand', 'left arm']),
         leg('left leg'), leg('right leg'),
@@ -165,7 +169,7 @@ export const CORE_RULES = {
       armor: 'total',
       uncovered: 'all',
       list: [
-        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
+        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'], critMult: TORSO_CRIT },
         { name: 'head', roll: '', mod: -20, groups: ['head', 'heads', 'neck'], copies: 3, cripple: LIMB, sever: `2 * ${LIMB}`, severTrack: 'total', track: 'total', severOnCrit: true, onCripple: { text: 'a head is crippled (cut damage severs it)' }, onSever: { text: 'a head is cut off' } },
         leg('left leg'), leg('right leg'),
       ],
@@ -177,7 +181,7 @@ export const CORE_RULES = {
       armor: 'total',
       uncovered: 'all',
       list: [
-        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'] },
+        { name: 'torso', roll: '', mod: 0, groups: ['body', 'chest'], critMult: TORSO_CRIT },
         head(),
         leg('left foreleg'), leg('right foreleg'),
         leg('left hind leg'), leg('right hind leg'),
@@ -283,6 +287,8 @@ export const CORE_RULES = {
   consent: { disposition: 90 },
   // not living (a kill that counts as a living being's: the stage 'resolved' {KILLS_LIVING}, The Ritual): these effects
   nonLiving: ['undead', 'construct', 'wall', 'non-living'],
+  // MONSTERS.md: the Neck's shape is a young boy or a beautiful girl matching the user's sexual preference
+  shapedByUser: ['Neck'],
   defaultRangedRange: 30,
   defaultMove: 5,
   defaultHp: 10,

@@ -63,10 +63,10 @@ test('a bow reloads with the minor action (Reload): it shoots every turn; empty,
     const dry = shoot(st, 'Longbow', 30, 3);
     assert.match(dry, /ash Longbow Attack: empty \(Reload it first\) · step skipped/);
     assert.doesNotMatch(dry, /Longbow Attack → bo/);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 1, minor: 1 }, 'nothing spent');
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 1, minor: 1, tail: 0 }, 'nothing spent');
     assert.match(reload(st, 'Longbow'), /ash reloads Longbow Attack/);
     assert.match(shoot(st, 'Longbow', 30, 3), /Longbow Attack → bo/);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 0, tail: 0 });
 });
 
 test('a crossbow reloads with the primary action: it shoots every other turn', () => {
@@ -74,7 +74,7 @@ test('a crossbow reloads with the primary action: it shoots every other turn', (
     shoot(st, 'Crossbow', 30, 3);
     nextTurn(st);
     assert.match(reload(st, 'Crossbow'), /ash reloads Crossbow Attack/);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 1 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 1, tail: 0 });
 });
 
 test('a sling or thrown weapon without the reload effect never reloads', () => {
@@ -91,14 +91,14 @@ test('fast reload: crossbow reloads with the minor action, bow for free', () => 
     assert.match(reload(st, 'Crossbow'), /ash reloads Crossbow Attack/);
     let l = shoot(st, 'Crossbow', 30, 3);
     assert.match(l, /Crossbow Attack → bo/);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 0 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 0, tail: 0 });
     st = duel(shooter('ash', 'Longbow', 'minor', [trait('fast-reload')]), plain('bo'), 20);
     shoot(st, 'Longbow', 30, 3);
     nextTurn(st);
     assert.match(reload(st, 'Longbow'), /ash reloads Longbow Attack/);
     l = shoot(st, 'Longbow', 30, 3);
     assert.match(l, /Longbow Attack → bo/);
-    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 1 });
+    assert.deepEqual(leftOf(st.rules, by(st, 'ash')), { primary: 0, minor: 1, tail: 0 });
 });
 
 test('a shield blocks only while it is held', () => {

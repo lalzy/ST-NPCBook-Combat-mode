@@ -64,21 +64,24 @@ test('Blizzard zone: whoever is inside at the end of a round takes the dice and 
     assert.equal(st.zones.length, 0, 'gone after its rounds');
 });
 
-test('Animate Corpse: a fresh corpse rises for good; a destroyed one cannot; it rises again once its risen one is killed', () => {
+test('Animate Corpse: a fresh corpse rises in place for good; a destroyed one cannot; it rises again once killed again', () => {
     hooks.summon = (name) => ({ ...plain(name.toLowerCase()), name });
     try {
         const a = spell(plain('ash'), 'Animate Corpse', 'animate-corpse', ['Zombie', 'Skeleton'], { aim: 'any', hits: 'auto', range: 10 });
         const st = duel(a, plain('bo'), [{ name: 'cy', ch: plain('cy'), side: 'enemy', controller: 'llm', pos: 2 }]);
-        by(st, 'bo').status = 'dead';
+        const bo = by(st, 'bo');
+        bo.status = 'dead';
         act(st, { action: 'cast', target: 'bo', weapon: 'Animate Corpse' }, 5);
-        const z = st.combatants.find(c => c.name === 'Zombie');
-        assert.ok(z, logOf(st));
-        assert.equal(z.side, 'player');
-        assert.ok(!z.leavesIn, 'no time limit');
-        assert.match(act(st, { action: 'cast', target: 'bo', weapon: 'Animate Corpse' }, 5), /already walks/);
-        z.status = 'dead';
+        // the dead one itself rises, a zombie on the caster's side
+        assert.equal(bo.status, 'ok', logOf(st));
+        assert.equal(bo.side, 'player');
+        assert.equal(bo.raisedBy, 'ash');
+        assert.ok(has(bo, 'Zombie'), logOf(st));
+        assert.ok(!bo.leavesIn, 'no time limit');
+        assert.match(act(st, { action: 'cast', target: 'bo', weapon: 'Animate Corpse' }, 5), /no valid target \(bo\)/);
+        bo.status = 'dead';
         act(st, { action: 'cast', target: 'bo', weapon: 'Animate Corpse' }, 5);
-        assert.equal(st.combatants.filter(c => c.name === 'Zombie' && c.status === 'ok').length, 1, logOf(st));
+        assert.equal(bo.status, 'ok', logOf(st));
         const st2 = duel(a, plain('bo'), [{ name: 'cy', ch: plain('cy'), side: 'enemy', controller: 'llm', pos: 2 }]);
         by(st2, 'bo').status = 'dead';
         by(st2, 'bo').corpse = 'destroyed';
@@ -170,7 +173,7 @@ test('Quick Draw: taking another weapon in hand is a minor action, not a primary
     const { leftOf } = await import('../../src/engine/economy.js');
     const withDagger = (macros) => { const p = plain('ash', {}, macros); return { ...p, holdable: [...p.holdable, { name: 'Dagger', hands: 1 }],
         combat: [...p.combat, { group: 'Attack', kind: 'roll', name: 'Dagger Attack', target: 50, item: 'Dagger', use: 'melee', reach: 1 }] }; };
-    for (const [macros, left] of [[[], { primary: 0, minor: 1 }], [[trait('quick-draw')], { primary: 1, minor: 0 }]]) {
+    for (const [macros, left] of [[[], { primary: 0, minor: 1, tail: 0 }], [[trait('quick-draw')], { primary: 1, minor: 0, tail: 0 }]]) {
         const st = duel(withDagger(macros), plain('bo'));
         act(st, { action: 'swap', weapon: 'Dagger Attack' });
         assert.match(logOf(st), /readies/, logOf(st));
@@ -183,10 +186,10 @@ test('dismember (Executioner): a cutting hit with that weapon skill severs a lim
     const swing = (macros, dmg = 1) => { // 1d6+2 = 3: under 2 × Limb Health 3, at the halved 3
         const st = duel(sword(macros), plain('bo'));
         by(st, 'bo').hp = 50; by(st, 'bo').maxHp = 50;
-        act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'left arm' }, 2, dmg);
+        act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'off arm' }, 2, dmg);
         return st;
     };
-    const limb = (st) => by(st, 'bo').wounds?.['left arm']?.state || '';
+    const limb = (st) => by(st, 'bo').wounds?.['off arm']?.state || '';
     let st = swing([]);
     assert.notEqual(limb(st), 'severed', logOf(st));
     st = swing([trait('dismember', 'Blades')]);
@@ -198,7 +201,7 @@ test('dismember (Executioner): a cutting hit with that weapon skill severs a lim
     club.combat = club.combat.map(r => (r.kind === 'damage' ? { ...r, type: 'blunt' } : r));
     st = duel(club, plain('bo'));
     by(st, 'bo').hp = 50;
-    act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'left arm' }, 2, 1);
+    act(st, { action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'off arm' }, 2, 1);
     assert.notEqual(limb(st), 'severed', 'not a cutting strike: no');
 });
 
@@ -209,8 +212,8 @@ test('Caretaker: its risen zombies get +5 health and Tended (+4 damage); Necroma
         const st = duel(a, plain('bo'), [{ name: 'cy', ch: plain('cy'), side: 'enemy', controller: 'llm', pos: 2 }]);
         by(st, 'bo').status = 'dead';
         act(st, { action: 'cast', target: 'bo', weapon: 'Animate Corpse' }, 5);
-        const z = st.combatants.find(c => c.name === 'Zombie');
-        assert.ok(z, logOf(st));
+        const z = by(st, 'bo');
+        assert.equal(z.raisedBy, 'ash', logOf(st));
         assert.equal(z.hp, 15, logOf(st));
         assert.ok(has(z, 'Tended'), logOf(st));
         const left = leftOf(st.rules, by(st, 'ash'));

@@ -2327,6 +2327,7 @@ function applyDamageOnce(st, a, t, w, { crit = null, half = false, factor = 1, f
   const lm = locationMult(loc, type);
   // a critical hit of a type the location's critMult names: that much more (a pierce through the torso's organs)
   const cm = crit === 'success' ? locationCritMult(loc, type) : 1;
+  if (cm !== 1) log(st, `critical ${tKey} at the ${loc.name}: ×${cm}`);
   // Killing Monsters... vs Awesome Beast: 3x damage to a targeted limb
   const hunterAwesome = !!a && !!loc && !!w?.hitLoc && (a.conditions || []).some(c => c.name === "Monster Hunter's Mark") && (t?.homebrew?.list || []).some(e => e.name === 'awesome-beast');
   const hunterMult = hunterAwesome ? 3 : 1;

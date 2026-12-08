@@ -491,6 +491,10 @@ function applyEffect(st, x, other, E, ctx, vars) {
     if (E.cancel) ctx.cancel = true;
     // at 'roll': crit 'failure' makes the roll a critical failure; sure: true makes it succeed
     if (E.crit === 'failure') { ctx.crit = 'failure'; ctx.critBy = ctx.critBy || t_name(x, E); }
+    // crit 'success': a success becomes a critical one (a critical failure from another trigger stays)
+    if (E.crit === 'success' && ctx.crit !== 'failure') { ctx.crit = 'success'; ctx.critBy = ctx.critBy || t_name(x, E); }
+    // critDice: that many more of the pack's dice for a critical (Makes your teeth go gray)
+    if (E.critDice) ctx.critDice = (Number(ctx.critDice) || 0) + Math.max(0, roll(E.critDice));
     if (E.sure) { ctx.sure = true; ctx.sureBy = ctx.sureBy || t_name(x, E); }
     if (E.damage) ctx.damage = Math.max(0, roll(E.damage));
     if (ctx.stage === 'damage' && ctx.damage !== null && ctx.damage !== undefined) ctx.vars.DAMAGE = ctx.damage;

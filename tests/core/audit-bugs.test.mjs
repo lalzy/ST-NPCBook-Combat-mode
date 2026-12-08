@@ -98,7 +98,7 @@ test('regeneration: a cut does not sear it', () => {
 test('a beast body (body beast): no arms to aim at, so nothing is dropped; its legs cripple', () => {
     const st = fight([[plain('ash'), 'player', 0], [plain('bo', {}, [trait('body', 'beast')]), 'enemy', 1]]);
     startPlayerTurn(st);
-    forceDice(1, 1, 1); playerAction(st, { actor: 'ash', action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'right arm' }); clearForcedDice();
+    forceDice(1, 1, 1); playerAction(st, { actor: 'ash', action: 'attack', target: 'bo', weapon: 'Sword Attack', location: 'primary arm' }); clearForcedDice();
     assert.ok(!st.turnLog.some(l => /drops what it holds|arm (crippled|severed)/.test(l)), logOf(st));
     const st2 = fight([[plain('ash'), 'player', 0], [plain('bo', {}, [trait('body', 'beast')]), 'enemy', 1]]);
     startPlayerTurn(st2);
