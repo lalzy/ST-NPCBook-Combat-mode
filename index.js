@@ -12,7 +12,7 @@ import { waitForRollDice } from './src/bridge/rolldice.js';
 import { mountSettingsPanel } from './src/ui/settingsPanel.js';
 import { mountWandButton, startOrResume } from './src/ui/wandButton.js';
 import { watchForStart, updateStartInstruction } from './src/ui/startDetection.js';
-import { closeArena, isOpen } from './src/ui/arena.js';
+import { closeArena, isOpen, isCombatActive } from './src/ui/arena.js';
 import { openSetup } from './src/ui/setup.js';
 import { initBestiary } from './src/bestiary/npcbook.js';
 import { initReactions } from './src/reactions/npcbook.js';
@@ -47,7 +47,8 @@ import { extensionApi } from './src/api/extensions.js';
 
     // version 3: effects (the effects library, read by the character sheet's effect pickers)
     // version 4: api (spaces, events, asks, panels for other extensions: EXTENSIONS.md)
-    window.CombatMode = { version: 4, open: startOrResume, setup: openSetup, openBestiary, effects: effectsApi(), api: extensionApi(), debug: { entries: debugEntries, last: lastDebugEntry, clear: clearDebug, rolls: rollLog, rollStats, clearRolls } };
+    // version 5: isCombatActive() (verifies whether Combat Mode has an active fight running)
+    window.CombatMode = { version: 5, open: startOrResume, setup: openSetup, openBestiary, isCombatActive, effects: effectsApi(), api: extensionApi(), debug: { entries: debugEntries, last: lastDebugEntry, clear: clearDebug, rolls: rollLog, rollStats, clearRolls } };
 
     // sister extensions that loaded first redraw their effect pickers
     document.dispatchEvent(new CustomEvent(EFFECTS_EVENT, { detail: window.CombatMode.effects.list() }));

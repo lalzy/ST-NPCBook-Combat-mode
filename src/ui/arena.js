@@ -84,6 +84,13 @@ export function openArena(state) {
 /** The open fight (null when the combat screen is closed). Live: change it only through act / edit. */
 export const current = () => st;
 
+/** True when Combat Mode is running (an open non-finished fight, or a non-finished fight saved in the current chat). */
+export function isCombatActive() {
+    if (st && st.phase !== 'over') return true;
+    const saved = chatMeta?.()?.[MODULE];
+    return Boolean(saved && Array.isArray(saved.combatants) && saved.phase !== 'over');
+}
+
 /** A player-controlled combatant acts (step: { actor, action, target, weapon, yards, to, mod, … }), as the turn form does. */
 export function act(step) { change(s => playerAction(s, step)); }
 

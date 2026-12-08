@@ -149,14 +149,16 @@ The engine asks every listener and uses the answers. Empty answers (`null`, `und
 |---|---|---|---|
 | `attackMods` | `(fight, attacker, target, weapon)` | `{ label, n }` or a list of them | Added to attack rolls and to rolls of abilities aimed at an opponent (not on allies). Each modifier is named in the roll's math and the log, e.g. cover −2, flanking +1. |
 | `gate` | `(fight, step, source)` | `''`, or a reason | The first reason refuses the step before anything is paid. The log says `"<actor> <action>: <reason> · step skipped"`. Covers every step: the player's, the LLM's plan, reactions. |
-| `signal` | `(fight, { name, subject, npcId, vars })` | `{ conditions: [names], text }` | A trigger's effect `signal` (Core: *The Ritual*'s `the-ritual`, *Divinity*'s `divinity`). `npcId` is the subject's scene key (`'user'` or an NPC id). The conditions (rules conditions) go on the subject now, the text is logged. Progression's milestones answer it. |
+| `consent` | `(fight, actor, target, ability)` | `boolean` or `{ yes: boolean }` | Asked when an ability with `consent: true` targets someone other than its user. The first boolean answer decides whether `target` agrees (otherwise falls back to user/LLM prompt). |
+| `signal` | `(fight, { name, subject, npcId, vars })` | `{ conditions: [names], text }` | A trigger's effect `signal`. `npcId` is the subject's scene key (`'user'` or an NPC id). Returned `conditions` (rules conditions) are applied to the subject and `text` is logged. |
 | `prompt` | `(fight)` | A line or a list of lines | Added to the LLM's turn prompt, after the situation lines, e.g. `[Map] goblin#2 is behind the barricade (cover −2)`. Use it so the LLM plans with your map in mind. |
 
 ```js
 api.on('attackMods', (st, a, t, w) => (behindCover(t, a) ? { label: 'cover', n: -2 } : null));
 api.on('gate', (st, step) => (step.to && occupied(step.to) ? 'that square is taken' : ''));
+api.on('consent', (st, a, t, w) => (isTrustedAlly(t, a) ? true : null));
 api.on('prompt', (st) => `[Map] ${describeMap(st)}`);
-api.on('signal', (st, s) => (s.name === 'the-ritual' ? { conditions: ['Lichdom'] } : null));
+api.on('signal', (st, s) => (s.name === 'awakening' ? { conditions: ['Ascended'] } : null));
 ```
 
 ## Acting
@@ -218,3 +220,40 @@ withCombat((api) => {
     api.addPanel({ id: 'grid', title: 'Map', render: (el, st) => drawGrid(el, st, (actor, to) => api.act({ actor, action: 'move', to })) });
 });
 ```
+
+## Top-level `window.CombatMode`
+
+In addition to `window.CombatMode.api`, the global exposes:
+
+| Member | Signature / Value | Description |
+|---|---|---|
+| `version` | `4` | Extension API version (`3` added `effects`; `4` added `api`). |
+| `open()` | `() → void` | Starts or resumes the combat screen for the current chat. |
+| `setup()` | `() → void` | Opens the fight setup dialog. |
+| `openBestiary()` | `() → void` | Opens the Bestiary window. |
+| `api` | `ExtensionAPI` | Spaces, events, asks, panels, and engine queries (documented above). |
+| `effects` | `EffectsAPI` | Read-only Effects Library API (see below). |
+| `debug` | `{ entries(), last(), clear(), rolls(), rollStats(), clearRolls() }` | Diagnostic logs and roll statistics. |
+
+### Effects Library API (`window.CombatMode.effects`)
+
+| Member | Signature / Value | Description |
+|---|---|---|
+| `version` | `2` | Effects API version. |
+| `event` | `'combatmode:effects'` | Document event name dispatched whenever the effects library changes. |
+| `list()` | `() → EffectSummary[]` | Sorted summaries `[{ name, text, params, aliases, defaults, kind, damageType, ui }]`. |
+| `get(name)` | `(name: string) → EffectSummary \| null` | Summary by name or alias, or `null`. |
+| `has(name)` | `(name: string) → boolean` | Whether `name` (or alias) exists in the active template's effects library. |
+| `definition(name)` | `(name: string) → EffectDef \| null` | Deep copy of the full effect definition, or `null`. |
+| `open()` | `() → Promise` | Opens the Effects Library editor modal. |
+
+## Document Events
+
+| Event | `e.detail` | When |
+|---|---|---|
+| `combatmode:ready` | `window.CombatMode` | Dispatched once when Combat Mode finishes initializing. |
+| `combatmode:effects` | `EffectSummary[]` | Dispatched on startup and whenever the effects library changes or switches templates. |
+| `combatmode:bestiary` | `null` | Dispatched when the Bestiary is flushed or updated from settings. |
+| `combatmode:bestiary-library` | `null` | Dispatched when the Bestiary library changes. |
+| `gc-debug-changed` | `null` | Dispatched when the debug logging toggle changes in settings. |
+
